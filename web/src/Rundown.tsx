@@ -30,6 +30,7 @@ import {
   Repeat,
   Settings2,
   SkipForward,
+  SlidersHorizontal,
   Square,
   Trash2,
   UserRound,
@@ -39,7 +40,7 @@ import {
 import { Badge, Dropdown, Empty, Modal, confirmDialog, locale, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { HistoryDialog } from './History';
-import { can, loadList, open, select, send, useLive, type Block, type Op, type Rundown, type Story } from './live';
+import { can, loadList, open, roomNames, select, send, useLive, type Block, type Op, type Rundown, type Story } from './live';
 import { dropItem, elKind, isItem } from './mos';
 import { Avatar, StatusBadge, gapCls, itemState, useServerNow } from './parts';
 import { usePref } from './prefs';
@@ -210,6 +211,8 @@ function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { e
   const [start, setStart] = useState(hm(edit?.start ?? src?.start ?? 13 * 3600));
   const [end, setEnd] = useState(hm(edit?.end ?? src?.end ?? 13 * 3600 + 30 * 60));
   const [from, setFrom] = useState(from0 ?? '');
+  const rooms = roomNames(useLive((x) => x.settings));
+  const [room, setRoom] = useState(edit?.room ?? '');
   const pick = (id: string) => {
     setFrom(id);
     const r = list.find((x) => x.id === id);
@@ -229,9 +232,9 @@ function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { e
     try {
       const endSec = e! <= s! ? e! + 86400 : e!;
       if (edit) {
-        await send([{ op: 'patchRundown', name: name.trim(), ...(template ? {} : { day }), start: s!, end: endSec }]);
+        await send([{ op: 'patchRundown', name: name.trim(), ...(template ? {} : { day }), start: s!, end: endSec, ...(room !== (edit.room ?? '') ? { room } : {}) }]);
       } else {
-        const r = await api<Rundown>('POST', '/api/rundowns', { name: name.trim(), day: template ? '' : day, start: s, end: endSec, from: from || null, template });
+        const r = await api<Rundown>('POST', '/api/rundowns', { name: name.trim(), day: template ? '' : day, start: s, end: endSec, from: from || null, template, room });
         await loadList();
         await open(r.id);
       }
@@ -277,6 +280,12 @@ function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { e
           {t('End')}
           <input type="time" value={end} onChange={(x) => setEnd(x.target.value)} />
         </label>
+        {(rooms.length > 0 || room) && (
+          <label>
+            {t('Control room')}
+            <Dropdown value={room} options={[{ value: '', label: '—' }, ...[...new Set([...rooms, room].filter(Boolean))].map((r) => ({ value: r, label: r }))]} onChange={setRoom} />
+          </label>
+        )}
         {!edit && list.length > 0 && (
           <label>
             {t('Stories from')}
@@ -353,16 +362,25 @@ function OnAirBar({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: 
 
 function Picker({ onNew, onEdit, onTemplate }: { onNew: () => void; onEdit: () => void; onTemplate: (from?: string) => void }) {
   const rd = useLive((s) => s.rd);
-  const list = useLive((s) => s.list);
+  const all = useLive((s) => s.list);
+  const rooms = roomNames(useLive((s) => s.settings));
+  // Sa régie : seuls ses conducteurs (et ceux sans régie) sont proposés.
+  const [mine, setMine] = usePref<string>('room', '');
+  const room = rooms.includes(mine) ? mine : '';
+  const list = all.filter((r) => !room || !r.room || r.room === room);
   const menu = (e: React.MouseEvent) => {
     const entries: MenuEntry[] = [];
+    if (rooms.length > 1) {
+      entries.push({ note: t('Control room') });
+      for (const r of ['', ...rooms]) entries.push({ label: r || t('All'), icon: r === room ? <Check size={14} /> : <span style={{ width: 14 }} />, onClick: () => setMine(r) });
+    }
     let day = '';
     for (const r of list.filter((x) => !x.template)) {
       if (r.day !== day) {
         day = r.day;
         entries.push({ note: dayLabel(r.day, locale()) });
       }
-      entries.push({ label: r.name, side: `${hm(r.start)} – ${hm(r.end)}`, onClick: () => void open(r.id) });
+      entries.push({ label: r.name, side: `${r.room && !room ? `${r.room} · ` : ''}${hm(r.start)} – ${hm(r.end)}`, onClick: () => void open(r.id) });
     }
     const templates = list.filter((x) => x.template);
     if (templates.length) {
@@ -719,6 +737,11 @@ export function RundownView() {
           <button type="button" className="nr-chip" title={t('Send to the MOS devices')} disabled={!can('newsroom.rundown')} onClick={() => void send([{ op: 'patchRundown', mos: !rd.mos }])}>
             <span className={`st-dot ${rd.mos ? 'ok' : 'off'}`} /> MOS
           </button>
+        )}
+        {rd.room && (
+          <span className="nr-chip who" title={t('Control room')}>
+            <SlidersHorizontal size={12} /> {rd.room}
+          </span>
         )}
         {rd.presenter && (
           <span className="nr-chip who" title={t('Default presenter')}>

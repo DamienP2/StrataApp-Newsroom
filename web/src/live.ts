@@ -31,7 +31,12 @@ export interface Settings {
   kinds: string[];
   /** Les types dont le prévu fait foi (durée tenue). */
   heldKinds: string[];
+  /** Les régies : une ligne par canal réservé (`<connecteur>/<canal>`, ou vide). */
+  rooms?: { room: string; channel: string }[];
 }
+
+/** Les régies des réglages, dans l'ordre. */
+export const roomNames = (s: Settings) => [...new Set((s.rooms ?? []).map((r) => r.room).filter(Boolean))];
 
 export interface MosItem {
   slug: string;
@@ -94,6 +99,8 @@ export interface Rundown {
   template?: boolean;
   /** Le présentateur donné aux nouveaux sujets. */
   presenter?: string;
+  /** La régie qui le produit. */
+  room?: string;
 }
 
 export interface RundownInfo {
@@ -104,6 +111,7 @@ export interface RundownInfo {
   end: number;
   stories: number;
   template?: boolean;
+  room?: string;
 }
 
 export interface Person {
@@ -129,7 +137,7 @@ export type Op =
   | { op: 'replaceMos'; story: string; block: string; xml: string }
   | { op: 'addElement'; story: string; after?: string | null; kind: ElementKind; slug: string; secs: number }
   | { op: 'setElement'; story: string; block: string; slug: string; secs: number }
-  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean; presenter?: string }
+  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean; presenter?: string; room?: string }
   | { op: 'airStart' }
   | { op: 'airNext' }
   | { op: 'airSet'; story: string }

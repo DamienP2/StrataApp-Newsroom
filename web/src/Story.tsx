@@ -2,11 +2,11 @@
 // morceau par morceau (consigne à gauche, texte lu à droite). Un morceau où quelqu'un écrit est en
 // lecture seule pour les autres, avec son nom.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Clapperboard, Clock, Eye, EyeOff, Film, FileText, History as HistoryIcon, Layers, Lock, LockOpen, Mic, Pencil, Plus, Radio, Trash2, UserCheck, UserRound, Video, X, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, Clapperboard, Clock, Eye, EyeOff, Film, FileText, History as HistoryIcon, Layers, Lock, LockOpen, Mic, Pencil, Play, Plus, Radio, Trash2, UserCheck, UserRound, Video, X, type LucideIcon } from 'lucide-react';
 import { Badge, Dropdown, Empty, Modal, Segmented, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { caption, useDirectory, watchDirectory } from './directory';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type ElementKind, type Person, type Story, type StoryPatch } from './live';
-import { deviceName, editItem, elKind, graphic, graphicPreview, isItem, itemXml, pluginFor, setTab, useMos, withField, type Gfx } from './mos';
+import { deviceName, editItem, elKind, graphic, graphicPreview, graphicsOrigin, isItem, itemXml, pluginFor, setTab, useMos, withField, type Gfx } from './mos';
 import { pluginIcon } from './Panel';
 import { Avatar, STATUS_LABEL, StatusBadge, itemState } from './parts';
 import { HistoryDialog } from './History';
@@ -245,6 +245,7 @@ function GraphicCard({ s, b, g, write, lost, edit, menu, canDelete }: { s: Story
   const m = b.mos!;
   const src = graphicPreview(g, 480);
   const [broken, setBroken] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
   const secs = mosSecs(b);
   const set = (key: string, value: string) => void send([{ op: 'replaceMos', story: s.id, block: b.id, xml: itemXml({ ...b, mos: withField(m, key, value) }) }]);
   return (
@@ -272,6 +273,11 @@ function GraphicCard({ s, b, g, write, lost, edit, menu, canDelete }: { s: Story
       </div>
       <div className="end">
         {lost ? <Badge>{t('No device')}</Badge> : <ItemStatus status={m.status} />}
+        {src && (
+          <button type="button" className="st-icon-btn ghost" title={t('Test')} onClick={() => setTesting(true)}>
+            <Play size={14} />
+          </button>
+        )}
         {edit && (
           <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={edit}>
             <Pencil size={14} />
@@ -283,7 +289,53 @@ function GraphicCard({ s, b, g, write, lost, edit, menu, canDelete }: { s: Story
           </button>
         )}
       </div>
+      {testing && <GraphicTest title={m.slug || m.objId} g={g} onClose={() => setTesting(false)} />}
     </div>
+  );
+}
+
+/** Le synthé joué en grand par Graphics : son entrée, sa tenue, sa sortie. */
+function GraphicTest({ title, g, onClose }: { title: string; g: Gfx; onClose: () => void }) {
+  const origin = graphicsOrigin();
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [phase, setPhase] = useState('');
+  const play = (action: 'in' | 'out') => {
+    const data = Object.fromEntries(g.fields.map((f) => [f.key, f.value]));
+    if (origin) frame.current?.contentWindow?.postMessage({ type: 'pcg-play', projectId: g.project, templateId: g.template, data, action }, origin);
+  };
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.source !== frame.current?.contentWindow || ev.origin !== origin) return;
+      const m = ev.data as { type?: string; phase?: string } | null;
+      if (m?.type === 'pcg-ready') play('in');
+      if (m?.type === 'pcg-state') setPhase(m.phase ?? '');
+    };
+    addEventListener('message', onMessage);
+    return () => removeEventListener('message', onMessage);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!origin) return null;
+  return (
+    <Modal
+      title={title}
+      icon={<Layers size={16} />}
+      wide
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="st-btn" disabled={phase === 'in'} onClick={() => play('in')}>
+            {t('Way in')}
+          </button>
+          <button type="button" className="st-btn" disabled={phase !== 'on'} onClick={() => play('out')}>
+            {t('Way out')}
+          </button>
+          <button type="button" className="st-btn primary" onClick={onClose}>
+            {t('Close')}
+          </button>
+        </>
+      }
+    >
+      <iframe ref={frame} className="nr-gfxtest" src={`${origin}/embed/preview`} title={title} />
+    </Modal>
   );
 }
 

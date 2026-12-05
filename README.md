@@ -74,7 +74,22 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
   n'est plus là est signalé. Les objets des plugins Strata passent par l'appareil MOS du Core :
   modèles de Graphics, clips de LiveCut partagés avec tout le monde.
 
+## Régies
+
+Une régie de production se réserve des canaux des connecteurs (sorties de Graphics, enregistreurs
+de Restream… : ce que chaque plugin déclare au Core, `[mos] kind` et `channels`).
+
+- Strata Core › Newsroom › Régies : une ligne par canal réservé (régie, canal). Un appareil MOS
+  des réglages peut n'être qu'à certaines régies (colonne « Régies », vide : toutes).
+- Le conducteur prend sa régie à sa création (ou dans « Nom et horaires ») ; avec une régie, il
+  part d'emblée en MOS. Le sélecteur de conducteurs se filtre par régie.
+- Le Core reçoit la régie et ses canaux dans l'en-tête du conducteur (`mosExternalMetadata`,
+  schéma `urn:strata:room`) ; un élément sans canal prend celui de sa régie (`itemChannel`).
+- Les appareils d'une autre régie ne reçoivent pas le conducteur.
+
 ## Synthés, export, antenne
+
+- Bouton ▶ d'un synthé : Graphics le joue en grand (entrée, tenue, sortie).
 
 - Synthé Graphics dans un sujet : aperçu rendu par Graphics, champs modifiables sur place
   (texte, case à cocher) ; le crayon rouvre l'élément dans le plugin Graphics.

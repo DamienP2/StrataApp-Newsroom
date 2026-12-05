@@ -159,16 +159,21 @@ export function withField(m: MosItem, key: string, value: string): MosItem {
   return { ...m, metadata: m.metadata.map((x, j) => (j === s.i ? { ...x, payload } : x)) };
 }
 
-/** L'aperçu d'un synthé, dessiné par Graphics avec ses champs (null : Graphics n'est pas là). */
-export function graphicPreview(g: Gfx, w: number): string | null {
+/** L'adresse de Graphics pour cette personne (null : Graphics n'est pas là). */
+export function graphicsOrigin(): string | null {
   const p = useMos.getState().info?.plugins.find((x) => x.app === 'graphics');
-  if (!p || !g.project || !g.template) return null;
-  let origin: string;
+  if (!p) return null;
   try {
-    origin = new URL(p.url, location.href).origin;
+    return new URL(p.url, location.href).origin;
   } catch {
     return null;
   }
+}
+
+/** L'aperçu d'un synthé, dessiné par Graphics avec ses champs (null : Graphics n'est pas là). */
+export function graphicPreview(g: Gfx, w: number): string | null {
+  const origin = graphicsOrigin();
+  if (!origin || !g.project || !g.template) return null;
   const data = Object.fromEntries(g.fields.map((f) => [f.key, f.value]));
   return `${origin}/api/projects/${encodeURIComponent(g.project)}/templates/${encodeURIComponent(g.template)}/thumbnail.png?w=${w}&data=${encodeURIComponent(JSON.stringify(data))}`;
 }

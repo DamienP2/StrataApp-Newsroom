@@ -298,3 +298,13 @@ button.nr-chip { cursor: pointer; } button.nr-chip:hover:not(:disabled) { color:
   .nr-mos.gfx { grid-template-columns: 112px 1fr auto; }
   .nr-mos.gfx .nr-shot { width: 112px; }
 }
+
+/* Lot 11 : le synthé joué en grand. */
+.nr-gfxtest {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--st-border);
+  border-radius: 6px;
+  background: repeating-conic-gradient(#2a2c36 0% 25%, #23252e 0% 50%) 0 0 / 24px 24px;
+}

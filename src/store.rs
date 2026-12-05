@@ -22,6 +22,7 @@ pub struct RundownInfo {
     pub stories: usize,
     pub updated: u64,
     pub template: bool,
+    pub room: String,
 }
 
 type Res<T> = Result<T, String>;
@@ -81,6 +82,7 @@ impl Store {
                     stories: r.order.len(),
                     updated: r.updated,
                     template: r.template,
+                    room: r.room,
                 });
             }
         }

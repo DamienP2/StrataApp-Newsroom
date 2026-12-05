@@ -56,6 +56,17 @@ pub struct Settings {
     pub plugins: Vec<PluginLink>,
     /// Les flux des dépêches (RSS ou Atom).
     pub feeds: Vec<Feed>,
+    /// Les régies de production : une ligne par canal qu'une régie se réserve.
+    pub rooms: Vec<RoomChannel>,
+}
+
+/// Un canal d'une régie : `channel` est `<connecteur>/<canal>` (un plugin du Core et l'un de ses
+/// canaux), ou vide (la régie existe, sans canal).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RoomChannel {
+    pub room: String,
+    pub channel: String,
 }
 
 /// Un appareil MOS : la rédaction lui envoie les conducteurs et lui demande ses objets.
@@ -68,6 +79,22 @@ pub struct Device {
     pub lower_port: u16,
     pub upper_port: u16,
     pub enabled: bool,
+    /// Les régies qu'il sert (noms séparés par des virgules ; vide : toutes).
+    pub rooms: String,
+}
+
+impl Device {
+    /// Reçoit-il les conducteurs de cette régie ? (un conducteur sans régie va à tous).
+    pub fn serves(&self, room: &str) -> bool {
+        let mut mine = self
+            .rooms
+            .split(',')
+            .map(str::trim)
+            .filter(|r| !r.is_empty());
+        room.is_empty()
+            || self.rooms.trim().is_empty()
+            || mine.any(|r| r.eq_ignore_ascii_case(room))
+    }
 }
 
 /// Un flux de dépêches (RSS 2.0 ou Atom), relu chaque minute.
@@ -103,6 +130,7 @@ impl Default for Settings {
             devices: Vec::new(),
             plugins: Vec::new(),
             feeds: Vec::new(),
+            rooms: Vec::new(),
         }
     }
 }
@@ -150,6 +178,13 @@ impl Settings {
         }
         held.truncate(40);
         self.held_kinds = held;
+        for r in &mut self.rooms {
+            r.room = r.room.trim().chars().take(60).collect();
+            r.channel = r.channel.trim().chars().take(200).collect();
+        }
+        self.rooms.retain(|r| !r.room.is_empty());
+        self.rooms.dedup();
+        self.rooms.truncate(200);
         self.ncs_id = self.ncs_id.trim().to_string();
         if !mos_id_ok(&self.ncs_id) {
             self.ncs_id = Settings::default().ncs_id;
@@ -193,6 +228,27 @@ impl Settings {
     }
 
     /// Ce qui ne peut pas être gardé (dit à l'administrateur).
+    /// Les régies, dans l'ordre des réglages.
+    pub fn room_names(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for r in &self.rooms {
+            if !r.room.is_empty() && !out.contains(&r.room) {
+                out.push(r.room.clone());
+            }
+        }
+        out
+    }
+
+    /// Les canaux d'une régie : (connecteur, canal).
+    pub fn room_channels(&self, room: &str) -> Vec<(String, String)> {
+        self.rooms
+            .iter()
+            .filter(|r| !room.is_empty() && r.room == room)
+            .filter_map(|r| r.channel.split_once('/'))
+            .map(|(c, id)| (c.to_string(), id.to_string()))
+            .collect()
+    }
+
     pub(crate) fn check(&self) -> Result<(), String> {
         for d in &self.devices {
             if !d.mos_id.is_empty() && !mos_id_ok(&d.mos_id) {

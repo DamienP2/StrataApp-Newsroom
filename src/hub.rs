@@ -89,6 +89,8 @@ pub struct NewRundown {
     /// Un modèle (sans jour).
     #[serde(default)]
     pub template: bool,
+    /// La régie qui le produit (« » : celle du conducteur repris, sinon aucune).
+    pub room: String,
 }
 
 impl Inner {
@@ -245,6 +247,9 @@ impl Hub {
                 name,
                 day: if n.template { String::new() } else { n.day },
                 template: n.template,
+                room: n.room.trim().chars().take(60).collect(),
+                // Avec une régie, il part d'emblée à ses connecteurs.
+                mos: !n.template && !n.room.trim().is_empty(),
                 start: n.start.min(86399),
                 end: n.end.min(2 * 86400),
                 created: now,
@@ -261,6 +266,9 @@ impl Hub {
         if let Some(from) = n.from.filter(|f| !f.is_empty()) {
             let src = g.doc(&from)?.clone();
             doc.rundown.presenter = src.rundown.presenter.clone();
+            if doc.rundown.room.is_empty() {
+                doc.rundown.room = src.rundown.room.clone();
+            }
             for s in src.ordered() {
                 let c = copy_story(s, &doc.rundown.id, me.shown(), now);
                 doc.rundown.order.push(c.id.clone());
@@ -712,6 +720,7 @@ mod tests {
             .create(
                 &boss,
                 NewRundown {
+                    room: String::new(),
                     name: "JT 13H".into(),
                     day: "2026-12-05".into(),
                     start: 46800,
@@ -787,6 +796,7 @@ mod tests {
             .create(
                 &boss,
                 NewRundown {
+                    room: String::new(),
                     name: "JT 13H".into(),
                     day: "2026-12-06".into(),
                     start: 46800,
@@ -820,6 +830,7 @@ mod tests {
             hub.create(
                 &boss,
                 NewRundown {
+                    room: String::new(),
                     name: name.into(),
                     day: "2026-12-05".into(),
                     start: 46800,

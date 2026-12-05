@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-use crate::{user::User, ApiResult, App, Device, Feed, PluginLink};
+use crate::{user::User, ApiResult, App, Device, Feed, PluginLink, RoomChannel};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -26,6 +26,18 @@ async fn changed() -> StatusCode {
 fn doc(s: &App, fr: bool) -> Value {
     let c = s.settings();
     let w = |en: &'static str, f: &'static str| if fr { f } else { en };
+    // Les canaux des plugins du Core, et ceux déjà choisis (un plugin arrêté ne les dit plus).
+    let mut channels: Vec<Value> = Vec::new();
+    for k in s.mos.core().map(|c| c.connectors).unwrap_or_default() {
+        for ch in &k.channels {
+            channels.push(json!({ "value": format!("{}/{}", k.id, ch.id), "label": format!("{} › {}", k.name, if ch.name.is_empty() { &ch.id } else { &ch.name }) }));
+        }
+    }
+    for r in c.rooms.iter().filter(|r| !r.channel.is_empty()) {
+        if !channels.iter().any(|o| o["value"] == r.channel.as_str()) {
+            channels.push(json!({ "value": r.channel, "label": r.channel }));
+        }
+    }
     json!({ "sections": [{
         "id": "redaction",
         "name": w("Newsroom", "Rédaction"),
@@ -37,6 +49,20 @@ fn doc(s: &App, fr: bool) -> Value {
                 { "key": "readRate", "type": "number", "label": w("Reading speed", "Vitesse de lecture"), "value": c.read_rate, "min": 60, "max": 400, "step": 5, "unit": w("words/min", "mots/min") },
                 { "key": "kinds", "type": "text", "label": w("Story types", "Types de sujet"), "value": c.kinds.join(", "), "placeholder": "CAM, SUJET, DUPLEX" },
                 { "key": "heldKinds", "type": "text", "label": w("Types with a held duration", "Types à durée tenue"), "value": c.held_kinds.join(", "), "placeholder": "DUPLEX, PLATEAU, ITW" },
+            ],
+        }],
+    }, {
+        "id": "rooms",
+        "name": w("Control rooms", "Régies"),
+        "icon": "sliders-horizontal",
+        "cards": [{
+            "title": w("Control rooms", "Régies"),
+            "icon": "sliders-horizontal",
+            "fields": [
+                { "key": "rooms", "type": "list", "label": w("Channels of each control room", "Canaux de chaque régie"), "value": c.rooms, "columns": [
+                    { "key": "room", "label": w("Control room", "Régie"), "placeholder": w("Control room A", "Régie A"), "width": 2 },
+                    { "key": "channel", "label": w("Channel", "Canal"), "type": "select", "options": channels, "width": 3 },
+                ]},
             ],
         }],
     }, {
@@ -61,6 +87,7 @@ fn doc(s: &App, fr: bool) -> Value {
                     { "key": "host", "label": w("Address", "Adresse"), "placeholder": "10.0.0.20", "width": 2 },
                     { "key": "lowerPort", "label": w("Lower", "Bas"), "type": "number", "placeholder": "10540" },
                     { "key": "upperPort", "label": w("Upper", "Haut"), "type": "number", "placeholder": "10541" },
+                    { "key": "rooms", "label": w("Control rooms", "Régies"), "placeholder": w("all", "toutes"), "width": 2 },
                     { "key": "enabled", "label": w("On", "Actif"), "type": "switch" },
                 ]},
             ],
@@ -170,6 +197,10 @@ async fn put_settings(
             "plugins" => {
                 c.plugins = serde_json::from_value::<Vec<PluginLink>>(v.clone())
                     .map_err(|e| (StatusCode::BAD_REQUEST, format!("plugins: {e}")))?;
+            }
+            "rooms" => {
+                c.rooms = serde_json::from_value::<Vec<RoomChannel>>(v.clone())
+                    .map_err(|e| (StatusCode::BAD_REQUEST, format!("rooms: {e}")))?;
             }
             "feeds" => {
                 c.feeds = serde_json::from_value::<Vec<Feed>>(v.clone())

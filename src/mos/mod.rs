@@ -28,7 +28,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-use crate::{model::Doc, App, Settings};
+use crate::{model::Doc, App, Device, Settings};
 use proto::{esc, hms, text, Encoding, MosObj};
 
 /// Un message au plus (une liste d'objets de MAM peut être longue).
@@ -48,6 +48,33 @@ pub struct CoreDevice {
     pub lower_port: u16,
     pub upper_port: u16,
     pub plugins: Vec<CorePlugin>,
+    /// Les plugins Strata connectés à la rédaction, avec leurs canaux.
+    pub connectors: Vec<Connector>,
+}
+
+/// Un plugin Strata connecté à la rédaction : ce qu'il fournit et ses canaux.
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Connector {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    /// `cg`, `video`, `audio`, `record`, `stream`…
+    pub kind: String,
+    pub running: bool,
+    /// Son adresse pour la personne (`at`).
+    pub base: String,
+    /// Sa page de plugin HTML5.
+    pub url: Option<String>,
+    pub objects: bool,
+    pub channels: Vec<Channel>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Channel {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
@@ -69,6 +96,18 @@ struct Target {
     lower: u16,
     upper: u16,
     core: bool,
+    /// Les régies qu'il sert (réglage de l'appareil ; le Core : toutes).
+    serves: String,
+}
+
+impl Target {
+    fn serves(&self, room: &str) -> bool {
+        Device {
+            rooms: self.serves.clone(),
+            ..Device::default()
+        }
+        .serves(room)
+    }
 }
 
 /// L'état d'un appareil, montré dans le panneau.
@@ -260,6 +299,7 @@ fn targets(set: &Settings, core: Option<&CoreDevice>) -> Vec<Target> {
             lower: c.lower_port,
             upper: c.upper_port,
             core: true,
+            serves: String::new(),
         });
     }
     for d in set
@@ -281,6 +321,7 @@ fn targets(set: &Settings, core: Option<&CoreDevice>) -> Vec<Target> {
             lower: d.lower_port,
             upper: d.upper_port,
             core: false,
+            serves: d.rooms.clone(),
         });
     }
     out
@@ -483,9 +524,11 @@ pub struct RoView {
     air: String,
 }
 
-pub fn ro_view(d: &Doc, mos_id: &str) -> RoView {
+/// `room` : les canaux (connecteur, canal) de la régie du conducteur, pour le Core seulement —
+/// il les dit à ses plugins, et un élément sans canal prend celui de son connecteur.
+pub fn ro_view(d: &Doc, mos_id: &str, room: Option<&[(String, String)]>) -> RoView {
     let r = &d.rundown;
-    let head = format!(
+    let mut head = format!(
         "<roID>{}</roID><roSlug>{}</roSlug><roEdStart>{}T{}</roEdStart><roEdDur>{}</roEdDur>",
         esc(&r.id),
         esc(&format!("{} {}", r.name, r.day)),
@@ -493,6 +536,22 @@ pub fn ro_view(d: &Doc, mos_id: &str) -> RoView {
         hms(r.start),
         hms(r.end.saturating_sub(r.start))
     );
+    let room = room.filter(|_| !r.room.is_empty());
+    if let Some(channels) = room {
+        let list: String = channels
+            .iter()
+            .map(|(c, id)| format!("<channel connector=\"{}\" id=\"{}\"/>", esc(c), esc(id)))
+            .collect();
+        head.push_str(&format!(
+            "<mosExternalMetadata><mosScope>PLAYLIST</mosScope><mosSchema>urn:strata:room</mosSchema><mosPayload><room name=\"{}\">{list}</room></mosPayload></mosExternalMetadata>",
+            esc(&r.room)
+        ));
+    }
+    // Le canal de la régie pour un élément : celui du connecteur dont l'objet porte le préfixe.
+    let channel_of = |obj_id: &str| {
+        let (c, _) = obj_id.split_once(':')?;
+        room?.iter().find(|(k, _)| k == c).map(|(_, id)| id.clone())
+    };
     let mut stories = Vec::new();
     for s in d.ordered().into_iter().filter(|s| s.timed()) {
         let mut out = format!(
@@ -502,7 +561,16 @@ pub fn ro_view(d: &Doc, mos_id: &str) -> RoView {
         );
         for b in &s.blocks {
             if let Some(m) = b.mos.as_ref().filter(|m| m.mos_id == mos_id) {
-                out.push_str(&proto::item_xml(&b.id, m));
+                match channel_of(&m.obj_id).filter(|_| m.channel.is_empty()) {
+                    Some(channel) => out.push_str(&proto::item_xml(
+                        &b.id,
+                        &proto::MosItem {
+                            channel,
+                            ..m.clone()
+                        },
+                    )),
+                    None => out.push_str(&proto::item_xml(&b.id, m)),
+                }
             }
         }
         out.push_str("</story>");
@@ -534,10 +602,11 @@ impl RoView {
     }
 }
 
-/// `roCreate` / `roReplace` / `roList` d'un conducteur pour un appareil : ses sujets à l'antenne
-/// et, dans chacun, les éléments de cet appareil.
-pub fn ro_body(tag: &str, d: &Doc, mos_id: &str) -> String {
-    ro_view(d, mos_id).body(tag)
+/// Un conducteur tel qu'un appareil le reçoit : avec sa régie et ses canaux pour le Core.
+fn view_for(app: &App, d: &Doc, mos_id: &str) -> RoView {
+    let core = app.mos.core().is_some_and(|c| c.mos_id == mos_id);
+    let channels = app.settings().room_channels(&d.rundown.room);
+    ro_view(d, mos_id, core.then_some(channels.as_slice()))
 }
 
 /// Les changements au plus envoyés un à un ; au-delà, le conducteur entier (`roReplace`).
@@ -750,13 +819,14 @@ async fn ask_objects(app: &App, link: &mut Link) {
 /// possible, le conducteur entier sinon), leur position d'antenne, et retire ceux qui ne partent
 /// plus.
 async fn sync(app: &App, link: &mut Link, sent: &mut HashMap<String, RoView>) {
-    let docs = app.hub.mos_docs();
+    let mut docs = app.hub.mos_docs();
+    docs.retain(|d| link.t.serves(&d.rundown.room));
     let mos_id = link.t.mos_id.clone();
     let mut error = None;
     let mut talked = false;
     let mut unreachable = false;
     for d in &docs {
-        let view = ro_view(d, &mos_id);
+        let view = view_for(app, d, &mos_id);
         let id = d.rundown.id.clone();
         if sent.get(&id).is_none_or(|old| !old.same_content(&view)) {
             talked = true;
@@ -981,7 +1051,7 @@ pub fn handle(app: &App, xml: &str) -> Option<String> {
             .into_iter()
             .find(|d| d.rundown.id == ro_id)
         {
-            Some(d) => ro_body("roList", &d, &mos_id),
+            Some(d) => view_for(app, &d, &mos_id).body("roList"),
             None => proto::ro_ack(&ro_id, &format!("unknown running order {ro_id}")),
         },
         "roReqAll" => {
@@ -1125,6 +1195,7 @@ mod tests {
             lower_port: free_port(),
             upper_port: free_port(),
             devices: vec![crate::Device {
+                rooms: String::new(),
                 name: "Fake".into(),
                 mos_id: "fake.mos".into(),
                 host: "127.0.0.1".into(),
@@ -1174,6 +1245,7 @@ mod tests {
             .create(
                 &me,
                 crate::hub::NewRundown {
+                    room: String::new(),
                     name: "JT 13H".into(),
                     day: "2026-12-05".into(),
                     start: 46800,
@@ -1236,6 +1308,7 @@ mod tests {
                 &me,
                 &rd.id,
                 vec![Op::PatchRundown {
+                    room: None,
                     name: None,
                     day: None,
                     start: None,
@@ -1343,6 +1416,7 @@ mod tests {
                 &me,
                 &rd.id,
                 vec![Op::PatchRundown {
+                    room: None,
                     name: None,
                     day: None,
                     start: None,
@@ -1414,6 +1488,46 @@ mod tests {
                 other => panic!("{other}"),
             }
         }
+    }
+
+    #[test]
+    fn the_core_gets_the_room_and_its_channels() {
+        let mut d = Doc::default();
+        d.rundown.id = "R".into();
+        d.rundown.room = "Régie A".into();
+        d.rundown.order = vec!["s".into()];
+        d.stories.push(crate::model::Story {
+            id: "s".into(),
+            blocks: vec![crate::model::Block {
+                id: "b".into(),
+                kind: "mos".into(),
+                mos: Some(proto::MosItem {
+                    mos_id: "strata.mos".into(),
+                    obj_id: "graphics:jt/lower".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let ch = [
+            ("graphics".to_string(), "pgm-a".to_string()),
+            ("restream".to_string(), "p1".to_string()),
+        ];
+        let v = ro_view(&d, "strata.mos", Some(&ch));
+        assert!(v.head.contains(r#"<mosSchema>urn:strata:room</mosSchema><mosPayload><room name="Régie A"><channel connector="graphics" id="pgm-a"/><channel connector="restream" id="p1"/></room>"#), "{}", v.head);
+        assert!(v.stories[0].1.contains("<itemChannel>pgm-a</itemChannel>"));
+        assert!(roxmltree::Document::parse(&v.body("roCreate")).is_ok());
+        // Un autre appareil : ni régie, ni canal.
+        let v = ro_view(&d, "strata.mos", None);
+        assert!(!v.head.contains("room") && !v.stories[0].1.contains("itemChannel"));
+        // Un appareil d'une régie ne reçoit que les conducteurs de celle-ci, ou sans régie.
+        let dev = Device {
+            rooms: "Régie B, régie a".into(),
+            ..Default::default()
+        };
+        assert!(dev.serves("Régie A") && dev.serves("") && !dev.serves("Régie C"));
+        assert!(Device::default().serves("Régie C"));
     }
 
     #[test]

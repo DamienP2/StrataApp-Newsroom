@@ -35,6 +35,8 @@ pub struct Rundown {
     pub template: bool,
     /// Le présentateur donné aux nouveaux sujets.
     pub presenter: String,
+    /// La régie qui le produit (son nom dans les réglages ; « » : aucune).
+    pub room: String,
 }
 
 /// Le sujet à l'antenne et depuis quand (ms Unix, heure du serveur).
@@ -224,6 +226,8 @@ pub enum Op {
         mos: Option<bool>,
         #[serde(default)]
         presenter: Option<String>,
+        #[serde(default)]
+        room: Option<String>,
     },
     /// L'antenne commence au premier sujet compté.
     AirStart,
@@ -689,8 +693,12 @@ impl Doc {
                 end,
                 mos,
                 presenter,
+                room,
             } => {
                 let r = &mut self.rundown;
+                if let Some(v) = room {
+                    r.room = cut(v.trim(), 60);
+                }
                 if let Some(v) = presenter {
                     r.presenter = cut(v.trim(), MAX_FIELD);
                 }
@@ -994,6 +1002,7 @@ mod tests {
                 end: None,
                 mos: Some(true),
                 presenter: None,
+                room: None,
             },
             "a",
         )
