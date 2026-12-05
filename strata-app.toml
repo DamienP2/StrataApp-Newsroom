@@ -1,13 +1,13 @@
 id = "newsroom"
 name = "Strata Newsroom"
-version = "0.11.0"
+version = "0.12.0"
 icon = "newspaper"
 port = 8104
 access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.97, <1"
+core = ">=0.5.98, <1"
 
 [run]
 command = "bin/strata-newsroom"

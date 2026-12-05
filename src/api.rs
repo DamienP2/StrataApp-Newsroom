@@ -65,8 +65,8 @@ async fn mos(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> ApiResu
         .filter(|p| p.running)
         .map(|p| json!({ "id": format!("core:{}", p.id), "name": p.name, "icon": p.icon, "url": p.url, "mosId": core_id, "app": p.id }))
         .collect();
-    plugins.extend(set.plugins.iter().enumerate().map(|(i, p)| {
-        json!({ "id": format!("own:{i}"), "name": if p.name.is_empty() { &p.url } else { &p.name }, "icon": "", "url": p.url, "mosId": p.mos_id, "app": "" })
+    plugins.extend(set.devices.iter().enumerate().filter(|(_, d)| !d.plugin.is_empty()).map(|(i, d)| {
+        json!({ "id": format!("own:{i}"), "name": if d.name.is_empty() { &d.plugin } else { &d.name }, "icon": "", "url": d.plugin, "mosId": d.mos_id, "app": "" })
     }));
     Ok(Json(json!({
         "ncsId": set.ncs_id,

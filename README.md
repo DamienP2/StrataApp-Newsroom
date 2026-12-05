@@ -12,13 +12,14 @@ Développement : `STRATA_NEWSROOM_DEV=1 cargo run` puis `cd web && npm run dev`.
 ## MOS
 
 Newsroom est le système de rédaction (NCS) des appareils MOS : le Core d'abord, puis ceux de
-Strata Core › Newsroom › MOS. Un conducteur marqué « MOS » leur est envoyé (roCreate, roReplace,
+Strata Core › Rédaction › Connecteurs (« Appareils externes » : un appareil a une adresse, un
+plugin HTML5, ou les deux). Ses propres NCS ID et ports : Strata Core › Rédaction › Protocole. Un conducteur marqué « MOS » leur est envoyé (roCreate, roReplace,
 roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElementStat).
 
 - Écoute : ports 10640 (bas) et 10641 (haut), réglables ; seuls cette machine et les appareils
   activés des réglages peuvent s'y connecter.
 - Newsroom s'annonce au Core (`POST /api/mos/ncs`, toutes les 30 s) : rien à régler dans
-  Strata Core › MOS pour que les états reviennent.
+  le Core pour que les états reviennent.
 - Un changement part seul (roMetadataReplace, roElementAction : INSERT, DELETE, MOVE, REPLACE) ;
   au-delà de 12 messages, ou sur un refus, le conducteur entier (roReplace).
 - Antenne : roReadyToAir, puis roCtrl (EXECUTE du sujet en cours, STOP à la fin).
@@ -79,8 +80,8 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 Une régie de production se réserve des canaux des connecteurs (sorties de Graphics, enregistreurs
 de Restream… : ce que chaque plugin déclare au Core, `[mos] kind` et `channels`).
 
-- Strata Core › Newsroom › Régies : une ligne par canal réservé (régie, canal). Un appareil MOS
-  des réglages peut n'être qu'à certaines régies (colonne « Régies », vide : toutes).
+- Strata Core › Rédaction › Régies : chaque régie coche ses canaux. Un appareil externe peut
+  n'être qu'à certaines régies (colonne « Régies », vide : toutes).
 - Le conducteur prend sa régie à sa création (ou dans « Nom et horaires ») ; avec une régie, il
   part d'emblée en MOS. Le sélecteur de conducteurs se filtre par régie.
 - Le Core reçoit la régie et ses canaux dans l'en-tête du conducteur (`mosExternalMetadata`,

@@ -1278,6 +1278,7 @@ mod tests {
                 lower_port: lower,
                 upper_port: upper,
                 enabled: true,
+                plugin: String::new(),
             }],
             ..Settings::default()
         };

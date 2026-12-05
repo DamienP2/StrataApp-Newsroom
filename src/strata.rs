@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-use crate::{user::User, ApiResult, App, Device, Feed, PluginLink, RoomChannel};
+use crate::{user::User, ApiResult, App, Device, Feed, RoomChannel};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -30,17 +30,33 @@ fn doc(s: &App, fr: bool) -> Value {
     let mut channels: Vec<Value> = Vec::new();
     for k in s.mos.core().map(|c| c.connectors).unwrap_or_default() {
         for ch in &k.channels {
-            channels.push(json!({ "value": format!("{}/{}", k.id, ch.id), "label": format!("{} › {}", k.name, if ch.name.is_empty() { &ch.id } else { &ch.name }) }));
+            channels.push(json!({ "value": format!("{}/{}", k.id, ch.id), "label": if ch.name.is_empty() { &ch.id } else { &ch.name }, "group": k.name }));
         }
     }
     for r in c.rooms.iter().filter(|r| !r.channel.is_empty()) {
         if !channels.iter().any(|o| o["value"] == r.channel.as_str()) {
-            channels.push(json!({ "value": r.channel, "label": r.channel }));
+            let (app, id) = r.channel.split_once('/').unwrap_or(("", &r.channel));
+            channels.push(json!({ "value": r.channel, "label": id, "group": app }));
         }
     }
+    // Une régie et ses canaux (les lignes des réglages, regroupées).
+    let rooms: Vec<Value> = c
+        .room_names()
+        .iter()
+        .map(|n| {
+            let items: Vec<&str> = c
+                .rooms
+                .iter()
+                .filter(|r| &r.room == n && !r.channel.is_empty())
+                .map(|r| r.channel.as_str())
+                .collect();
+            json!({ "name": n, "items": items })
+        })
+        .collect();
+    // `place` : ces sections se montrent dans Réglages › Rédaction du Core, avec les siennes.
     json!({ "sections": [{
         "id": "redaction",
-        "name": w("Newsroom", "Rédaction"),
+        "name": w("Stories", "Sujets"),
         "icon": "newspaper",
         "cards": [{
             "title": w("Stories", "Sujets"),
@@ -53,53 +69,49 @@ fn doc(s: &App, fr: bool) -> Value {
         }],
     }, {
         "id": "rooms",
+        "place": "newsroom/rooms",
         "name": w("Control rooms", "Régies"),
         "icon": "sliders-horizontal",
         "cards": [{
             "title": w("Control rooms", "Régies"),
             "icon": "sliders-horizontal",
             "fields": [
-                { "key": "rooms", "type": "list", "label": w("Channels of each control room", "Canaux de chaque régie"), "value": c.rooms, "columns": [
-                    { "key": "room", "label": w("Control room", "Régie"), "placeholder": w("Control room A", "Régie A"), "width": 2 },
-                    { "key": "channel", "label": w("Channel", "Canal"), "type": "select", "options": channels, "width": 3 },
-                ]},
+                { "key": "rooms", "type": "sets", "label": "", "value": rooms, "options": channels, "placeholder": w("Control room A", "Régie A") },
             ],
         }],
     }, {
-        "id": "mos",
-        "name": "MOS",
-        "icon": "cast",
+        "id": "devices",
+        "place": "newsroom/connectors",
+        "name": w("Devices", "Appareils"),
+        "icon": "radio",
         "cards": [{
-            "title": w("Newsroom system", "Rédaction"),
-            "icon": "cast",
-            "fields": [
-                { "key": "ncsId", "type": "text", "label": "NCS ID", "value": c.ncs_id, "placeholder": "strata.newsroom" },
-                { "key": "lowerPort", "type": "number", "label": w("Lower port", "Port bas"), "value": c.lower_port, "min": 1, "max": 65535, "step": 1 },
-                { "key": "upperPort", "type": "number", "label": w("Upper port", "Port haut"), "value": c.upper_port, "min": 1, "max": 65535, "step": 1 },
-            ],
-        }, {
-            "title": w("Devices", "Appareils"),
+            "title": w("External devices", "Appareils externes"),
             "icon": "radio",
             "fields": [
-                { "key": "devices", "type": "list", "label": w("MOS devices", "Appareils MOS"), "value": c.devices, "columns": [
+                { "key": "devices", "type": "list", "label": "", "value": c.devices, "columns": [
                     { "key": "name", "label": w("Name", "Nom"), "placeholder": "Mimir", "width": 2 },
                     { "key": "mosId", "label": "MOS ID", "placeholder": "mimir.mos", "width": 2 },
                     { "key": "host", "label": w("Address", "Adresse"), "placeholder": "10.0.0.20", "width": 2 },
                     { "key": "lowerPort", "label": w("Lower", "Bas"), "type": "number", "placeholder": "10540" },
                     { "key": "upperPort", "label": w("Upper", "Haut"), "type": "number", "placeholder": "10541" },
                     { "key": "rooms", "label": w("Control rooms", "Régies"), "placeholder": w("all", "toutes"), "width": 2 },
+                    { "key": "plugin", "label": w("HTML5 plugin", "Plugin HTML5"), "placeholder": "https://…", "width": 3 },
                     { "key": "enabled", "label": w("On", "Actif"), "type": "switch" },
                 ]},
             ],
-        }, {
-            "title": w("HTML5 plugins", "Plugins HTML5"),
-            "icon": "monitor-play",
+        }],
+    }, {
+        "id": "protocol",
+        "place": "newsroom/protocol",
+        "name": w("Protocol", "Protocole"),
+        "icon": "cast",
+        "cards": [{
+            "title": "Newsroom",
+            "icon": "cast",
             "fields": [
-                { "key": "plugins", "type": "list", "label": w("Plugins", "Plugins"), "value": c.plugins, "columns": [
-                    { "key": "name", "label": w("Name", "Nom"), "placeholder": "Mimir", "width": 2 },
-                    { "key": "url", "label": "URL", "placeholder": "https://mimir.example.com/plugin", "width": 4 },
-                    { "key": "mosId", "label": "MOS ID", "placeholder": "mimir.mos", "width": 2 },
-                ]},
+                { "key": "ncsId", "type": "text", "label": "NCS ID", "value": c.ncs_id, "placeholder": "strata.newsroom" },
+                { "key": "lowerPort", "type": "number", "label": w("Lower port", "Port bas"), "value": c.lower_port, "min": 1, "max": 65535, "step": 1 },
+                { "key": "upperPort", "type": "number", "label": w("Upper port", "Port haut"), "value": c.upper_port, "min": 1, "max": 65535, "step": 1 },
             ],
         }],
     }, {
@@ -132,6 +144,15 @@ async fn get_settings(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Val
         ));
     }
     Ok(Json(doc(&s, speaks_french(&me))))
+}
+
+/// Une régie telle que le Core la renvoie : son nom et ses canaux cochés.
+#[derive(Deserialize)]
+struct RoomSet {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    items: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -194,13 +215,24 @@ async fn put_settings(
                 c.devices = serde_json::from_value::<Vec<Device>>(v.clone())
                     .map_err(|e| (StatusCode::BAD_REQUEST, format!("devices: {e}")))?;
             }
-            "plugins" => {
-                c.plugins = serde_json::from_value::<Vec<PluginLink>>(v.clone())
-                    .map_err(|e| (StatusCode::BAD_REQUEST, format!("plugins: {e}")))?;
-            }
             "rooms" => {
-                c.rooms = serde_json::from_value::<Vec<RoomChannel>>(v.clone())
+                // Une régie et ses canaux : une ligne par canal (une seule, vide, sans canal).
+                let sets = serde_json::from_value::<Vec<RoomSet>>(v.clone())
                     .map_err(|e| (StatusCode::BAD_REQUEST, format!("rooms: {e}")))?;
+                c.rooms = sets
+                    .into_iter()
+                    .flat_map(|r| {
+                        let items = if r.items.is_empty() {
+                            vec![String::new()]
+                        } else {
+                            r.items
+                        };
+                        items.into_iter().map(move |channel| RoomChannel {
+                            room: r.name.clone(),
+                            channel,
+                        })
+                    })
+                    .collect();
             }
             "feeds" => {
                 c.feeds = serde_json::from_value::<Vec<Feed>>(v.clone())

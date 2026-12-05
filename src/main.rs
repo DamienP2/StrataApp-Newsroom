@@ -52,7 +52,9 @@ pub struct Settings {
     pub upper_port: u16,
     /// Les appareils MOS en plus du Core (serveurs vidéo, MAM, prompteur…).
     pub devices: Vec<Device>,
-    /// Les plugins HTML5 en plus de ceux des plugins Strata (un MAM, par exemple).
+    /// D'avant : les plugins HTML5 à part. Chacun est maintenant sur la ligne de son appareil
+    /// (`Device::plugin`) ; relus ici, ils y sont rangés.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub plugins: Vec<PluginLink>,
     /// Les flux des dépêches (RSS ou Atom).
     pub feeds: Vec<Feed>,
@@ -69,7 +71,8 @@ pub struct RoomChannel {
     pub channel: String,
 }
 
-/// Un appareil MOS : la rédaction lui envoie les conducteurs et lui demande ses objets.
+/// Un appareil MOS : la rédaction lui envoie les conducteurs et lui demande ses objets (s'il a
+/// une adresse), et ouvre son plugin HTML5 dans le panneau de droite (s'il en a un).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Device {
@@ -81,6 +84,8 @@ pub struct Device {
     pub enabled: bool,
     /// Les régies qu'il sert (noms séparés par des virgules ; vide : toutes).
     pub rooms: String,
+    /// L'adresse de son plugin HTML5 (MOS 2.8.5) ; vide : aucun.
+    pub plugin: String,
 }
 
 impl Device {
@@ -106,7 +111,7 @@ pub struct Feed {
     pub enabled: bool,
 }
 
-/// Un plugin HTML5 (MOS 2.8.5) ouvert dans le panneau de droite.
+/// Un plugin HTML5 tel qu'il était réglé avant (à part des appareils).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PluginLink {
@@ -195,10 +200,35 @@ impl Settings {
         if self.upper_port == 0 || self.upper_port == self.lower_port {
             self.upper_port = self.lower_port.wrapping_add(1).max(1);
         }
+        // Les plugins d'avant : sur la ligne de l'appareil du même MOS ID, sinon sur la leur.
+        for p in std::mem::take(&mut self.plugins) {
+            if !(p.url.trim().starts_with("https://") || p.url.trim().starts_with("http://")) {
+                continue;
+            }
+            let mos_id = p.mos_id.trim();
+            match self
+                .devices
+                .iter_mut()
+                .find(|d| !mos_id.is_empty() && d.mos_id.trim() == mos_id && d.plugin.is_empty())
+            {
+                Some(d) => d.plugin = p.url,
+                None => self.devices.push(Device {
+                    name: p.name,
+                    mos_id: mos_id.to_string(),
+                    plugin: p.url,
+                    enabled: true,
+                    ..Device::default()
+                }),
+            }
+        }
         for d in &mut self.devices {
             d.name = d.name.trim().chars().take(60).collect();
             d.mos_id = d.mos_id.trim().to_string();
             d.host = d.host.trim().to_string();
+            d.plugin = d.plugin.trim().to_string();
+            if !(d.plugin.starts_with("https://") || d.plugin.starts_with("http://")) {
+                d.plugin.clear();
+            }
             if d.lower_port == 0 {
                 d.lower_port = 10540;
             }
@@ -206,15 +236,10 @@ impl Settings {
                 d.upper_port = 10541;
             }
         }
+        self.devices.retain(|d| {
+            !(d.name.is_empty() && d.mos_id.is_empty() && d.host.is_empty() && d.plugin.is_empty())
+        });
         self.devices.truncate(32);
-        for p in &mut self.plugins {
-            p.name = p.name.trim().chars().take(60).collect();
-            p.url = p.url.trim().to_string();
-            p.mos_id = p.mos_id.trim().to_string();
-        }
-        self.plugins
-            .retain(|p| p.url.starts_with("https://") || p.url.starts_with("http://"));
-        self.plugins.truncate(32);
         for f in &mut self.feeds {
             f.name = f.name.trim().chars().take(40).collect();
             f.url = f.url.trim().to_string();
@@ -456,11 +481,30 @@ mod tests {
             kinds: vec![" cam ".into(), "CAM".into(), "".into(), "sujet".into()],
             ncs_id: " ".into(),
             upper_port: 10640,
-            plugins: vec![PluginLink {
-                name: "x".into(),
-                url: "javascript:alert(1)".into(),
-                mos_id: String::new(),
+            devices: vec![Device {
+                name: "Mimir".into(),
+                mos_id: "mimir.mos".into(),
+                host: "10.0.0.20".into(),
+                enabled: true,
+                ..Device::default()
             }],
+            plugins: vec![
+                PluginLink {
+                    name: "x".into(),
+                    url: "javascript:alert(1)".into(),
+                    mos_id: String::new(),
+                },
+                PluginLink {
+                    name: "Mimir".into(),
+                    url: "https://mimir.example.com/plugin".into(),
+                    mos_id: "mimir.mos".into(),
+                },
+                PluginLink {
+                    name: "Prompteur".into(),
+                    url: "https://prompt.example.com/".into(),
+                    mos_id: String::new(),
+                },
+            ],
             ..Settings::default()
         };
         s.clamp();
@@ -472,6 +516,19 @@ mod tests {
             (s.ncs_id.as_str(), s.upper_port),
             ("strata.newsroom", 10641)
         );
-        assert!(s.plugins.is_empty(), "only web addresses");
+        // Les plugins d'avant : sur la ligne de leur appareil, ou sur la leur ; les adresses web seules.
+        assert!(s.plugins.is_empty());
+        let got: Vec<_> = s
+            .devices
+            .iter()
+            .map(|d| (d.name.as_str(), d.host.as_str(), d.plugin.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Mimir", "10.0.0.20", "https://mimir.example.com/plugin"),
+                ("Prompteur", "", "https://prompt.example.com/"),
+            ]
+        );
     }
 }
