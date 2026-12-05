@@ -40,7 +40,11 @@ export interface MosItem {
   tb: number;
   metadata: { scope: string; schema: string; payload: string }[];
   status: string;
+  /** Un élément à fournir (sans appareil). */
+  kind?: ElementKind;
 }
+
+export type ElementKind = 'VIDEO' | 'CG' | 'LIVE' | 'AUDIO';
 
 export interface Block {
   id: string;
@@ -77,6 +81,8 @@ export interface Rundown {
   air?: { story: string; since: number } | null;
   rev: number;
   by: string;
+  /** Un modèle (sans jour). */
+  template?: boolean;
 }
 
 export interface RundownInfo {
@@ -86,6 +92,7 @@ export interface RundownInfo {
   start: number;
   end: number;
   stories: number;
+  template?: boolean;
 }
 
 export interface Person {
@@ -109,6 +116,8 @@ export type Op =
   | { op: 'moveBlock'; story: string; block: string; before?: string | null }
   | { op: 'addMos'; story: string; after?: string | null; xml: string }
   | { op: 'replaceMos'; story: string; block: string; xml: string }
+  | { op: 'addElement'; story: string; after?: string | null; kind: ElementKind; slug: string; secs: number }
+  | { op: 'setElement'; story: string; block: string; slug: string; secs: number }
   | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean }
   | { op: 'airStart' }
   | { op: 'airNext' }

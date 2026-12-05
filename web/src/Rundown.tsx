@@ -1,34 +1,45 @@
 // Le conducteur : son choix, son minutage, ses sujets dans l'ordre (glisser pour déplacer, clic
 // droit pour le reste) et qui est dans chaque sujet.
 import { useEffect, useState } from 'react';
-import { ChevronDown, CircleDot, Clock, Copy, Eye, EyeOff, GripVertical, ListOrdered, Pencil, Plus, Radio, Repeat, SkipForward, Square, Trash2 } from 'lucide-react';
-import { Dropdown, Empty, Modal, confirmDialog, locale, openContextMenu, promptDialog, t, type MenuEntry } from '@strata/ui';
+import { ChevronDown, CircleDot, Clock, Copy, Eye, EyeOff, GripVertical, LayoutTemplate, ListOrdered, Pencil, Plus, Radio, Repeat, SkipForward, Square, Trash2 } from 'lucide-react';
+import { Badge, Dropdown, Empty, Modal, confirmDialog, locale, openContextMenu, promptDialog, t, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { can, loadList, open, select, send, useLive, type Rundown, type Story } from './live';
 import { Avatar, StatusBadge, useServerNow } from './parts';
 import { actual, dayLabel, daySecs, est, fmt, hm, hms, onAir, pages, parseHm, today } from './time';
 
 /** Créer un conducteur, ou changer son nom et ses horaires. */
-function RundownDialog({ edit, onClose }: { edit?: Rundown; onClose: () => void }) {
+function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { edit?: Rundown; template?: boolean; from?: string; onClose: () => void }) {
   const list = useLive((s) => s.list);
-  const [name, setName] = useState(edit?.name ?? '');
+  const template = edit ? !!edit.template : !!asTemplate;
+  const src = list.find((r) => r.id === from0);
+  const [name, setName] = useState(edit?.name ?? (src && asTemplate ? src.name : ''));
   const [day, setDay] = useState(edit?.day ?? today());
-  const [start, setStart] = useState(hm(edit?.start ?? 13 * 3600));
-  const [end, setEnd] = useState(hm(edit?.end ?? 13 * 3600 + 30 * 60));
-  const [from, setFrom] = useState('');
+  const [start, setStart] = useState(hm(edit?.start ?? src?.start ?? 13 * 3600));
+  const [end, setEnd] = useState(hm(edit?.end ?? src?.end ?? 13 * 3600 + 30 * 60));
+  const [from, setFrom] = useState(from0 ?? '');
+  const pick = (id: string) => {
+    setFrom(id);
+    const r = list.find((x) => x.id === id);
+    if (r?.template) {
+      setStart(hm(r.start));
+      setEnd(hm(r.end));
+      if (!name.trim()) setName(r.name);
+    }
+  };
   const [busy, setBusy] = useState(false);
   const s = parseHm(start);
   const e = parseHm(end);
-  const ok = name.trim() && day && s !== null && e !== null;
+  const ok = name.trim() && (template || day) && s !== null && e !== null;
   const submit = async () => {
     if (!ok || busy) return;
     setBusy(true);
     try {
       const endSec = e! <= s! ? e! + 86400 : e!;
       if (edit) {
-        await send([{ op: 'patchRundown', name: name.trim(), day, start: s!, end: endSec }]);
+        await send([{ op: 'patchRundown', name: name.trim(), ...(template ? {} : { day }), start: s!, end: endSec }]);
       } else {
-        const r = await api<Rundown>('POST', '/api/rundowns', { name: name.trim(), day, start: s, end: endSec, from: from || null });
+        const r = await api<Rundown>('POST', '/api/rundowns', { name: name.trim(), day: template ? '' : day, start: s, end: endSec, from: from || null, template });
         await loadList();
         await open(r.id);
       }
@@ -39,8 +50,8 @@ function RundownDialog({ edit, onClose }: { edit?: Rundown; onClose: () => void 
   };
   return (
     <Modal
-      title={edit ? t('Rundown') : t('New rundown')}
-      icon={<ListOrdered size={16} />}
+      title={template ? (edit ? t('Template') : t('New template')) : edit ? t('Rundown') : t('New rundown')}
+      icon={template ? <LayoutTemplate size={16} /> : <ListOrdered size={16} />}
       wide
       onClose={onClose}
       onSubmit={submit}
@@ -60,10 +71,12 @@ function RundownDialog({ edit, onClose }: { edit?: Rundown; onClose: () => void 
           {t('Name')}
           <input autoFocus value={name} placeholder="JT 13H" onChange={(x) => setName(x.target.value)} />
         </label>
-        <label>
-          {t('Day')}
-          <input type="date" value={day} onChange={(x) => setDay(x.target.value)} />
-        </label>
+        {!template && (
+          <label>
+            {t('Day')}
+            <input type="date" value={day} onChange={(x) => setDay(x.target.value)} />
+          </label>
+        )}
         <label>
           {t('Start')}
           <input type="time" value={start} onChange={(x) => setStart(x.target.value)} />
@@ -77,8 +90,12 @@ function RundownDialog({ edit, onClose }: { edit?: Rundown; onClose: () => void 
             {t('Stories from')}
             <Dropdown
               value={from}
-              options={[{ value: '', label: t('None') }, ...list.map((r) => ({ value: r.id, label: r.name, sub: dayLabel(r.day, locale()) }))]}
-              onChange={setFrom}
+              options={[
+                { value: '', label: t('None') },
+                ...list.filter((r) => r.template).map((r) => ({ value: r.id, label: r.name, sub: t('Template') })),
+                ...list.filter((r) => !r.template).map((r) => ({ value: r.id, label: r.name, sub: dayLabel(r.day, locale()) })),
+              ]}
+              onChange={pick}
             />
           </label>
         )}
@@ -142,25 +159,32 @@ function OnAirBar({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: 
   );
 }
 
-function Picker({ onNew, onEdit }: { onNew: () => void; onEdit: () => void }) {
+function Picker({ onNew, onEdit, onTemplate }: { onNew: () => void; onEdit: () => void; onTemplate: (from?: string) => void }) {
   const rd = useLive((s) => s.rd);
   const list = useLive((s) => s.list);
   const menu = (e: React.MouseEvent) => {
     const entries: MenuEntry[] = [];
     let day = '';
-    for (const r of list) {
+    for (const r of list.filter((x) => !x.template)) {
       if (r.day !== day) {
         day = r.day;
         entries.push({ note: dayLabel(r.day, locale()) });
       }
       entries.push({ label: r.name, side: `${hm(r.start)} – ${hm(r.end)}`, onClick: () => void open(r.id) });
     }
+    const templates = list.filter((x) => x.template);
+    if (templates.length) {
+      entries.push({ note: t('Templates') });
+      for (const r of templates) entries.push({ label: r.name, icon: <LayoutTemplate size={14} />, side: `${hm(r.start)} – ${hm(r.end)}`, onClick: () => void open(r.id) });
+    }
     if (can('newsroom.manage') || (rd && can('newsroom.rundown'))) entries.push('sep');
     if (can('newsroom.manage')) entries.push({ label: t('New rundown'), icon: <Plus size={14} />, onClick: onNew });
+    if (can('newsroom.manage')) entries.push({ label: t('New template'), icon: <LayoutTemplate size={14} />, onClick: () => onTemplate() });
+    if (rd && !rd.template && can('newsroom.manage')) entries.push({ label: t('Save as a template'), icon: <Copy size={14} />, onClick: () => onTemplate(rd.id) });
     if (rd && can('newsroom.rundown')) entries.push({ label: t('Name and times'), icon: <Clock size={14} />, onClick: onEdit });
     if (rd && can('newsroom.manage'))
       entries.push({
-        label: t('Delete this rundown'),
+        label: rd.template ? t('Delete this template') : t('Delete this rundown'),
         icon: <Trash2 size={14} />,
         danger: true,
         onClick: async () => {
@@ -194,7 +218,7 @@ export function RundownView() {
   const me = useLive((s) => s.me);
   const sel = useLive((s) => s.sel);
   const rate = useLive((s) => s.settings.readRate);
-  const [dialog, setDialog] = useState<null | 'new' | 'edit'>(null);
+  const [dialog, setDialog] = useState<null | { kind: 'new' | 'edit' | 'template'; from?: string }>(null);
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const build = can('newsroom.rundown');
@@ -214,17 +238,18 @@ export function RundownView() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  const dialogs = dialog && <RundownDialog edit={dialog === 'edit' ? (rd ?? undefined) : undefined} onClose={() => setDialog(null)} />;
+  const dialogs = dialog && <RundownDialog edit={dialog.kind === 'edit' ? (rd ?? undefined) : undefined} template={dialog.kind === 'template'} from={dialog.from} onClose={() => setDialog(null)} />;
+  const picker = <Picker onNew={() => setDialog({ kind: 'new' })} onEdit={() => setDialog({ kind: 'edit' })} onTemplate={(from) => setDialog({ kind: 'template', from })} />;
   if (!rd)
     return (
       <section className="nr-rd">
         <div className="nr-rdhead">
-          <Picker onNew={() => setDialog('new')} onEdit={() => setDialog('edit')} />
+          {picker}
         </div>
         <div className="nr-empty">
           <Empty icon={ListOrdered} text={t('No rundown open')}>
             {can('newsroom.manage') && (
-              <button type="button" className="st-btn primary" onClick={() => setDialog('new')}>
+              <button type="button" className="st-btn primary" onClick={() => setDialog({ kind: 'new' })}>
                 <Plus size={14} /> {t('New rundown')}
               </button>
             )}
@@ -321,15 +346,18 @@ export function RundownView() {
   return (
     <section className="nr-rd">
       <div className="nr-rdhead">
-        <Picker onNew={() => setDialog('new')} onEdit={() => setDialog('edit')} />
-        {can('newsroom.air') && (
+        {picker}
+        {rd.template && <Badge>{t('TEMPLATE')}</Badge>}
+        {!rd.template && can('newsroom.air') && (
           <button type="button" className={`st-btn small${rd.air ? ' danger-solid' : ''}`} onClick={() => void send([{ op: rd.air ? 'airStop' : 'airStart' }])}>
             {rd.air ? <Square size={13} /> : <CircleDot size={13} />} {rd.air ? t('End of broadcast') : t('Go on air')}
           </button>
         )}
-        <button type="button" className="nr-chip" title={t('Send to the MOS devices')} disabled={!can('newsroom.rundown')} onClick={() => void send([{ op: 'patchRundown', mos: !rd.mos }])}>
-          <span className={`st-dot ${rd.mos ? 'ok' : 'off'}`} /> MOS
-        </button>
+        {!rd.template && (
+          <button type="button" className="nr-chip" title={t('Send to the MOS devices')} disabled={!can('newsroom.rundown')} onClick={() => void send([{ op: 'patchRundown', mos: !rd.mos }])}>
+            <span className={`st-dot ${rd.mos ? 'ok' : 'off'}`} /> MOS
+          </button>
+        )}
         <div className="nr-timing">
           <div>
             {t('Planned')}

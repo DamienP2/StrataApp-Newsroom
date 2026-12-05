@@ -183,6 +183,9 @@ pub struct MosItem {
     pub metadata: Vec<Metadata>,
     /// Son état dit par l'appareil (`READY`, `PLAY`…).
     pub status: String,
+    /// Un élément à fournir (sans appareil) : `VIDEO`, `CG`, `LIVE` ou `AUDIO`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
 }
 
 impl MosItem {
@@ -219,6 +222,7 @@ pub fn parse_item(xml: &str) -> Result<MosItem, String> {
             })
             .collect(),
         status: String::new(),
+        kind: String::new(),
     };
     if it.mos_id.is_empty() || it.obj_id.is_empty() {
         return Err("a MOS item needs its mosID and objID".into());
@@ -350,6 +354,7 @@ impl MosObj {
             tb: self.tb,
             metadata: self.metadata.clone(),
             status: String::new(),
+            kind: String::new(),
         }
     }
 }

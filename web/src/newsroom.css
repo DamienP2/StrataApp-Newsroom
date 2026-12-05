@@ -198,3 +198,16 @@ button.nr-chip { cursor: pointer; } button.nr-chip:hover:not(:disabled) { color:
 .nr-kanban.week .nr-col > header button.today { color: var(--accent-2); }
 .nr-stage { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
 .nr-stage.ready { color: var(--accent-2); }
+
+/* Éléments à fournir */
+.nr-mos.todo { border-style: dashed; }
+
+/* Annuaire */
+.nr-page-head .nr-search { margin: 0; width: 260px; }
+.nr-people { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.nr-person { display: grid; grid-template-columns: 30px minmax(0, 1fr) 140px 160px; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.nr-person:last-child { border-bottom: 0; }
+.nr-person:hover { background: var(--panel-2); }
+.nr-person > div { display: flex; flex-direction: column; min-width: 0; }
+.nr-person b { font-size: 13px; }
+.nr-person small, .nr-person .role, .nr-person .phone { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

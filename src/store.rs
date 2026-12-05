@@ -20,6 +20,7 @@ pub struct RundownInfo {
     pub end: u32,
     pub stories: usize,
     pub updated: u64,
+    pub template: bool,
 }
 
 type Res<T> = Result<T, String>;
@@ -54,11 +55,11 @@ impl Store {
         Ok(Store { db })
     }
 
-    /// Les conducteurs à partir de ce jour (tous sans jour), du plus proche au plus lointain.
+    /// Les conducteurs à partir de ce jour (tous sans jour) et les modèles, du plus proche au plus lointain.
     pub fn list(&self, from: Option<&str>) -> Res<Vec<RundownInfo>> {
         let mut q = self
             .db
-            .prepare("SELECT json FROM rundowns WHERE day >= ?1 ORDER BY day, start")
+            .prepare("SELECT json FROM rundowns WHERE day >= ?1 OR day = '' ORDER BY day, start")
             .map_err(err)?;
         let rows = q
             .query_map(params![from.unwrap_or("")], |r| r.get::<_, String>(0))
@@ -74,6 +75,7 @@ impl Store {
                     end: r.end,
                     stories: r.order.len(),
                     updated: r.updated,
+                    template: r.template,
                 });
             }
         }

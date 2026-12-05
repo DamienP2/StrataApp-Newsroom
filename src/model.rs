@@ -31,6 +31,8 @@ pub struct Rundown {
     pub mos: bool,
     /// À l'antenne : le sujet en cours.
     pub air: Option<Air>,
+    /// Un modèle (une trame à reprendre, sans jour) : jamais à l'antenne ni aux appareils MOS.
+    pub template: bool,
 }
 
 /// Le sujet à l'antenne et depuis quand (ms Unix, heure du serveur).
@@ -162,6 +164,27 @@ pub enum Op {
         after: Option<String>,
         xml: String,
     },
+    /// Un élément à fournir (vidéo, synthé, direct, son), sans appareil : à remplacer ensuite par le
+    /// vrai (`replaceMos`).
+    AddElement {
+        story: String,
+        #[serde(default)]
+        after: Option<String>,
+        kind: String,
+        #[serde(default)]
+        slug: String,
+        #[serde(default)]
+        secs: u32,
+    },
+    /// Le titre et la durée d'un élément à fournir.
+    SetElement {
+        story: String,
+        block: String,
+        #[serde(default)]
+        slug: String,
+        #[serde(default)]
+        secs: u32,
+    },
     /// Un élément MOS changé (rouvert dans son plugin) : il garde sa place et son identifiant.
     ReplaceMos {
         story: String,
@@ -225,7 +248,8 @@ impl Op {
         match self {
             Op::SetBlock { story, block, .. }
             | Op::DeleteBlock { story, block }
-            | Op::ReplaceMos { story, block, .. } => Some((story, block)),
+            | Op::ReplaceMos { story, block, .. }
+            | Op::SetElement { story, block, .. } => Some((story, block)),
             _ => None,
         }
     }
@@ -246,6 +270,8 @@ pub struct Change {
 
 /// Les bornes d'un texte : un conducteur reste lisible et léger.
 const MAX_SLUG: usize = 200;
+/// Les éléments à fournir.
+const ELEMENTS: [&str; 4] = ["VIDEO", "CG", "LIVE", "AUDIO"];
 const MAX_FIELD: usize = 120;
 const MAX_TEXT: usize = 100_000;
 const MAX_BLOCKS: usize = 400;
@@ -546,6 +572,65 @@ impl Doc {
                 touch(s);
                 ch.stories.push(story);
             }
+            Op::AddElement {
+                story,
+                after,
+                kind,
+                slug,
+                secs,
+            } => {
+                if !ELEMENTS.contains(&kind.as_str()) {
+                    return Err("unknown element".into());
+                }
+                let s = self.story_mut(&story)?;
+                if s.brk {
+                    return Err("a break has no items".into());
+                }
+                if s.blocks.len() >= MAX_BLOCKS {
+                    return Err("too many blocks in this story".into());
+                }
+                let b = Block {
+                    id: new_id("b"),
+                    kind: "mos".into(),
+                    mos: Some(MosItem {
+                        slug: cut(slug.trim(), MAX_SLUG),
+                        obj_id: new_id("x"),
+                        dur: u64::from(secs.min(24 * 3600)),
+                        tb: 1,
+                        kind,
+                        ..MosItem::default()
+                    }),
+                    ..Block::default()
+                };
+                let at = after
+                    .and_then(|a| s.blocks.iter().position(|x| x.id == a))
+                    .map(|i| i + 1)
+                    .unwrap_or(s.blocks.len());
+                ch.created = Some(b.id.clone());
+                s.blocks.insert(at, b);
+                touch(s);
+                ch.stories.push(story);
+            }
+            Op::SetElement {
+                story,
+                block,
+                slug,
+                secs,
+            } => {
+                let s = self.story_mut(&story)?;
+                let m = s
+                    .blocks
+                    .iter_mut()
+                    .find(|b| b.id == block)
+                    .and_then(|b| b.mos.as_mut())
+                    .filter(|m| m.mos_id.is_empty())
+                    .ok_or("this element no longer exists")?;
+                m.slug = cut(slug.trim(), MAX_SLUG);
+                m.dur = u64::from(secs.min(24 * 3600));
+                m.tb = 1;
+                touch(s);
+                ch.stories.push(story);
+            }
             Op::ReplaceMos { story, block, xml } => {
                 let item = parse_item(&cut(&xml, MAX_TEXT))?;
                 let s = self.story_mut(&story)?;
@@ -573,7 +658,7 @@ impl Doc {
                     }
                     r.name = v;
                 }
-                if let Some(v) = day {
+                if let Some(v) = day.filter(|_| !r.template) {
                     if !valid_day(&v) {
                         return Err("the day is AAAA-MM-DD".into());
                     }
@@ -586,9 +671,12 @@ impl Doc {
                     r.end = v.min(2 * 86400);
                 }
                 if let Some(v) = mos {
-                    r.mos = v;
+                    r.mos = v && !r.template;
                 }
                 ch.rundown = true;
+            }
+            Op::AirStart | Op::AirNext | Op::AirSet { .. } if self.rundown.template => {
+                return Err("a template does not go on air".into());
             }
             Op::AirStart => {
                 let first = self
@@ -814,6 +902,59 @@ mod tests {
         assert_eq!(d.rundown.air.as_ref().unwrap().story, c);
         d.apply(Op::AirStop, "a").unwrap();
         assert!(d.rundown.air.is_none());
+    }
+
+    #[test]
+    fn elements_and_templates() {
+        let mut d = doc();
+        let s = add(&mut d, "A", None);
+        let op = |kind: &str| Op::AddElement {
+            story: s.clone(),
+            after: None,
+            kind: kind.into(),
+            slug: " Grève · gare ".into(),
+            secs: 80,
+        };
+        assert!(d.apply(op("NOPE"), "a").is_err());
+        let b = d.apply(op("VIDEO"), "a").unwrap().created.unwrap();
+        let m = d.story(&s).unwrap().blocks[1].mos.clone().unwrap();
+        assert_eq!(
+            (
+                m.slug.as_str(),
+                m.secs(),
+                m.kind.as_str(),
+                m.mos_id.as_str()
+            ),
+            ("Grève · gare", 80, "VIDEO", "")
+        );
+        d.apply(
+            Op::SetElement {
+                story: s.clone(),
+                block: b,
+                slug: "Grève".into(),
+                secs: 95,
+            },
+            "a",
+        )
+        .unwrap();
+        assert_eq!(
+            d.story(&s).unwrap().blocks[1].mos.as_ref().unwrap().secs(),
+            95
+        );
+        d.rundown.template = true;
+        assert!(d.apply(Op::AirStart, "a").is_err());
+        d.apply(
+            Op::PatchRundown {
+                name: None,
+                day: Some("2026-12-05".into()),
+                start: None,
+                end: None,
+                mos: Some(true),
+            },
+            "a",
+        )
+        .unwrap();
+        assert!(!d.rundown.mos && d.rundown.day.is_empty());
     }
 
     #[test]

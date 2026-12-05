@@ -6,6 +6,7 @@ mod api;
 mod hub;
 mod model;
 mod mos;
+mod people;
 mod plan;
 mod store;
 mod strata;
@@ -206,6 +207,7 @@ pub struct App {
     pub hub: hub::Hub,
     pub mos: mos::Mos,
     pub plans: plan::Plans,
+    pub people: people::People,
     pub wires: wires::Wires,
     settings: RwLock<Settings>,
     /// Ce que le Core partage (fuseau horaire), gardé un instant.
@@ -290,6 +292,7 @@ pub fn router(app: Arc<App>) -> axum::Router {
     api::routes()
         .merge(strata::routes())
         .merge(plan::routes())
+        .merge(people::routes())
         .merge(wires::routes())
         .fallback(web)
         .with_state(app)
@@ -323,9 +326,14 @@ async fn main() {
         }
     };
     let db = data_dir.join("newsroom.db");
-    let (plans, wires) = match (plan::Plans::open(&db), wires::Wires::open(&db)) {
-        (Ok(p), Ok(w)) => (p, w),
-        (Err(e), _) | (_, Err(e)) => {
+    let opened = (
+        plan::Plans::open(&db),
+        wires::Wires::open(&db),
+        people::People::open(&db),
+    );
+    let (plans, wires, people) = match opened {
+        (Ok(p), Ok(w), Ok(h)) => (p, w, h),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
             tracing::error!("ERROR {e}");
             std::process::exit(1);
         }
@@ -337,6 +345,7 @@ async fn main() {
         mos: mos::Mos::default(),
         plans,
         wires,
+        people,
         settings: RwLock::new(Settings::load(&data_dir)),
         shared: Mutex::new(None),
     });

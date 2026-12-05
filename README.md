@@ -38,3 +38,15 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 - Dépêches : les flux RSS ou Atom réglés dans le Core (Newsroom › Dépêches), relus chaque minute
   et gardés sept jours ; FLASH, URGENT et ALERTE repérés au titre. Recherche, filtre par source,
   « Créer un sujet » dans le conducteur ouvert. `GET /api/wires?q=&source=`.
+
+## Éléments, modèles et annuaire
+
+- Éléments d'un sujet : « Élément » sous le texte. Vidéo, Synthé, Direct ou Son crée un élément
+  « À fournir » (titre, durée) ; on le remplace en y déposant le vrai objet glissé du panneau de
+  droite (appareils MOS, plugins). Le même menu ouvre ces panneaux.
+- Modèles : la trame d'une émission (sujets, présentateurs, éléments), sans jour ni antenne.
+  « Enregistrer comme modèle » depuis un conducteur, « Nouveau modèle », puis « Sujets de » à la
+  création d'un conducteur pour repartir du modèle (horaires et nom repris).
+- Annuaire (rail de gauche) : présentateurs, journalistes, invités, technique, avec leur fonction.
+  Les présentateurs sont proposés dans les sujets, « Nom — Fonction » dans les titres des synthés.
+  Droit « Gérer l'annuaire ». `GET /api/people`, `POST/PUT/DELETE /api/people`.

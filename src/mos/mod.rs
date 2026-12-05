@@ -874,6 +874,7 @@ mod tests {
             hub: Hub::new(Store::memory()),
             mos: Mos::default(),
             plans: crate::plan::Plans::memory(),
+            people: crate::people::People::memory(),
             wires: crate::wires::Wires::memory(),
             settings: RwLock::new(set),
             shared: Mutex::new(None),
@@ -912,6 +913,7 @@ mod tests {
                     start: 46800,
                     end: 48600,
                     from: None,
+                    template: false,
                 },
             )
             .unwrap();

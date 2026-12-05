@@ -1,11 +1,12 @@
 // Le sujet ouvert : son titre, son type, son présentateur, ses durées et son état ; puis son texte,
 // morceau par morceau (consigne à gauche, texte lu à droite). Un morceau où quelqu'un écrit est en
 // lecture seule pour les autres, avec son nom.
-import { useLayoutEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Clock, Eye, EyeOff, Film, FileText, Pencil, Plus, Trash2, UserRound, Video, X } from 'lucide-react';
-import { Dropdown, Empty, openContextMenu, t, type MenuEntry } from '@strata/ui';
-import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type Person, type Story, type StoryPatch } from './live';
-import { deviceName, editItem, isItem, pluginFor, useMos } from './mos';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Clapperboard, Clock, Eye, EyeOff, Film, FileText, Layers, Mic, Pencil, Plus, Radio, Trash2, UserRound, Video, X, type LucideIcon } from 'lucide-react';
+import { Badge, Dropdown, Empty, Modal, Segmented, openContextMenu, t, type MenuEntry } from '@strata/ui';
+import { caption, useDirectory, watchDirectory } from './directory';
+import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type ElementKind, type Person, type Story, type StoryPatch } from './live';
+import { deviceName, editItem, isItem, pluginFor, setTab, useMos } from './mos';
 import { pluginIcon } from './Panel';
 import { Avatar, STATUS_LABEL, StatusBadge } from './parts';
 import { actual, fmt, mosSecs, parseDur, readSecs } from './time';
@@ -36,7 +37,7 @@ function Grow({ value, onChange, readOnly, placeholder, onFocus, onBlur }: { val
 }
 
 /** Un champ d'une ligne envoyé à la sortie (Entrée ou clic ailleurs). */
-function Inline({ value, onCommit, placeholder, className, readOnly, width }: { value: string; onCommit: (v: string) => void; placeholder?: string; className?: string; readOnly?: boolean; width?: number }) {
+function Inline({ value, onCommit, placeholder, className, readOnly, width, list }: { value: string; onCommit: (v: string) => void; placeholder?: string; className?: string; readOnly?: boolean; width?: number; list?: string }) {
   const [v, setV] = useState<string | null>(null);
   return (
     <input
@@ -44,6 +45,7 @@ function Inline({ value, onCommit, placeholder, className, readOnly, width }: { 
       value={v ?? value}
       placeholder={placeholder}
       readOnly={readOnly}
+      list={list}
       style={width ? { width } : undefined}
       onFocus={() => setV(value)}
       onChange={(e) => setV(e.target.value)}
@@ -125,7 +127,120 @@ function ItemStatus({ status }: { status: string }) {
   return <span className={`st-badge ${cls}`}>{t(label)}</span>;
 }
 
-function MosCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
+/** Les éléments à fournir. */
+export const ELEMENTS: { id: ElementKind; label: string; Icon: LucideIcon }[] = [
+  { id: 'VIDEO', label: 'Video', Icon: Film },
+  { id: 'CG', label: 'Lower third', Icon: Layers },
+  { id: 'LIVE', label: 'Live', Icon: Radio },
+  { id: 'AUDIO', label: 'Sound', Icon: Mic },
+];
+
+/** Un élément à fournir : son type, son titre, sa durée (nouveau, ou changé). */
+function ElementDialog({ s, kind: kind0, edit, after, onClose }: { s: Story; kind: ElementKind; edit?: Block; after?: string | null; onClose: () => void }) {
+  const people = useDirectory((x) => x.people);
+  const [kind, setKind] = useState<ElementKind>(edit?.mos?.kind ?? kind0);
+  const [slug, setSlug] = useState(edit?.mos?.slug ?? '');
+  const [dur, setDur] = useState(edit ? fmt(mosSecs(edit)) : kind0 === 'CG' ? '0:05' : '');
+  useEffect(watchDirectory, []);
+  const secs = dur.trim() ? parseDur(dur) : 0;
+  const ok = secs !== null;
+  const submit = () => {
+    if (!ok) return;
+    void send([edit ? { op: 'setElement', story: s.id, block: edit.id, slug, secs: secs ?? 0 } : { op: 'addElement', story: s.id, after: after ?? null, kind, slug, secs: secs ?? 0 }]);
+    onClose();
+  };
+  const E = ELEMENTS.find((x) => x.id === kind)!;
+  return (
+    <Modal
+      title={t(E.label)}
+      icon={<E.Icon size={16} />}
+      wide
+      onClose={onClose}
+      onSubmit={submit}
+      footer={
+        <>
+          <button type="button" className="st-btn" onClick={onClose}>
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="st-btn primary" disabled={!ok}>
+            {edit ? t('Save') : t('Add')}
+          </button>
+        </>
+      }
+    >
+      <div className="nr-form">
+        {!edit && (
+          <label>
+            {t('Type')}
+            <Segmented value={kind} options={ELEMENTS.map((x) => ({ value: x.id, label: t(x.label) }))} onChange={(v) => setKind(v as ElementKind)} />
+          </label>
+        )}
+        <label>
+          {t('Title')}
+          <input autoFocus value={slug} list={kind === 'CG' ? 'nr-captions' : undefined} onChange={(x) => setSlug(x.target.value)} />
+        </label>
+        <label>
+          {t('Duration')}
+          <input className="mono" value={dur} placeholder="1:20" onChange={(x) => setDur(x.target.value)} />
+        </label>
+      </div>
+      <datalist id="nr-captions">
+        {people.map((p) => (
+          <option key={p.id} value={caption(p)} />
+        ))}
+      </datalist>
+    </Modal>
+  );
+}
+
+function MosCard({ s, b, write, onEdit }: { s: Story; b: Block; write: boolean; onEdit: (b: Block) => void }) {
+  if (!b.mos?.mosId) return <ElementCard s={s} b={b} write={write} onEdit={onEdit} />;
+  return <DeviceCard s={s} b={b} write={write} />;
+}
+
+/** Un élément à fournir : on y glisse le vrai (d'un appareil ou d'un plugin). */
+function ElementCard({ s, b, write, onEdit }: { s: Story; b: Block; write: boolean; onEdit: (b: Block) => void }) {
+  const m = b.mos!;
+  const E = ELEMENTS.find((x) => x.id === m.kind) ?? ELEMENTS[0];
+  const secs = mosSecs(b);
+  const canDelete = write && s.blocks.length > 1;
+  const menu = (e: React.MouseEvent) => {
+    if (!write) return;
+    e.preventDefault();
+    openContextMenu(e, [
+      { label: t('Edit'), icon: <Pencil size={14} />, onClick: () => onEdit(b) },
+      { label: t('Text after'), icon: <Plus size={14} />, onClick: () => void send([{ op: 'addBlock', story: s.id, after: b.id }]) },
+      { label: t('Remove'), icon: <Trash2 size={14} />, danger: true, disabled: !canDelete, onClick: () => void send([{ op: 'deleteBlock', story: s.id, block: b.id }]) },
+    ]);
+  };
+  return (
+    <div className="nr-mos todo" data-blk={b.id} data-todo="1" onContextMenu={menu} onDoubleClick={() => write && onEdit(b)}>
+      <span className="nr-thumb">
+        <E.Icon size={16} />
+        {secs > 0 && <small>{fmt(secs)}</small>}
+      </span>
+      <div>
+        <b>{m.slug || t(E.label)}</b>
+        <span className="sub">{t(E.label)}</span>
+      </div>
+      <div className="end">
+        <Badge tone="warn">{t('To supply')}</Badge>
+        {write && (
+          <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => onEdit(b)}>
+            <Pencil size={14} />
+          </button>
+        )}
+        {canDelete && (
+          <button type="button" className="st-icon-btn ghost" title={t('Remove')} onClick={() => void send([{ op: 'deleteBlock', story: s.id, block: b.id }])}>
+            <X size={14} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   useMos((x) => x.info);
   const m = b.mos!;
   const plugin = pluginFor(b);
@@ -187,6 +302,10 @@ export function StoryView() {
   const me = useLive((s) => s.me);
   const settings = useLive((s) => s.settings);
   const [drop, setDrop] = useState(false);
+  const [el, setEl] = useState<{ kind: ElementKind; edit?: Block } | null>(null);
+  const info = useMos((x) => x.info);
+  const presenters = useDirectory((x) => x.people).filter((p) => p.role === 'presenter');
+  useEffect(watchDirectory, []);
   if (!sel || !story || story.brk)
     return (
       <section className="nr-story">
@@ -209,6 +328,20 @@ export function StoryView() {
       disabled: st === 'ok' && !can('newsroom.validate'),
       onClick: () => patch({ status: st }),
     }));
+    const r = e.currentTarget.getBoundingClientRect();
+    openContextMenu({ clientX: r.left, clientY: r.bottom + 4 }, items);
+  };
+  /** Ajouter un élément : à fournir, ou pris dans un appareil MOS ou un plugin (panneau de droite). */
+  const elementMenu = (e: React.MouseEvent) => {
+    const items: MenuEntry[] = ELEMENTS.map((x) => ({ label: t(x.label), icon: <x.Icon size={14} />, onClick: () => setEl({ kind: x.id }) }));
+    const sources: { id: string; name: string; Icon: LucideIcon }[] = [
+      ...(info?.devices ?? []).map((d) => ({ id: `dev:${d.mosId}`, name: d.name, Icon: Film })),
+      ...(info?.plugins ?? []).map((p) => ({ id: `plug:${p.id}`, name: p.name, Icon: pluginIcon(p.icon) })),
+    ];
+    if (sources.length) {
+      items.push('sep');
+      for (const x of sources) items.push({ label: x.name, icon: <x.Icon size={14} />, onClick: () => setTab(x.id) });
+    }
     const r = e.currentTarget.getBoundingClientRect();
     openContextMenu({ clientX: r.left, clientY: r.bottom + 4 }, items);
   };
@@ -242,7 +375,7 @@ export function StoryView() {
           <Dropdown value={s.kind} placeholder={t('Type')} options={kinds.map((k) => ({ value: k, label: k }))} onChange={(v) => patch({ kind: v })} disabled={!write} className="nr-kind" />
           <span className="nr-chip">
             <UserRound size={12} />
-            <Inline value={s.presenter} placeholder={t('Presenter')} readOnly={!write} width={110} onCommit={(v) => patch({ presenter: v })} />
+            <Inline value={s.presenter} placeholder={t('Presenter')} readOnly={!write} width={110} list="nr-presenters" onCommit={(v) => patch({ presenter: v })} />
           </span>
           <span className="nr-chip">
             <Clock size={12} /> {t('Planned')}
@@ -280,8 +413,10 @@ export function StoryView() {
           const data = e.dataTransfer.getData('text/plain');
           if (!write || !isItem(data)) return;
           e.preventDefault();
-          const at = (e.target as HTMLElement).closest('[data-blk]')?.getAttribute('data-blk');
-          void send([{ op: 'addMos', story: s.id, after: at ?? null, xml: data }]);
+          const target = (e.target as HTMLElement).closest('[data-blk]');
+          const at = target?.getAttribute('data-blk');
+          if (at && target?.hasAttribute('data-todo')) void send([{ op: 'replaceMos', story: s.id, block: at, xml: data }]);
+          else void send([{ op: 'addMos', story: s.id, after: at ?? null, xml: data }]);
         }}
       >
         {groups(s.blocks).map((g) =>
@@ -290,7 +425,7 @@ export function StoryView() {
               <div className="nr-ins" />
               <div className="nr-items">
                 {g.map((b) => (
-                  <MosCard key={b.id} s={s} b={b} write={write} />
+                  <MosCard key={b.id} s={s} b={b} write={write} onEdit={(x) => setEl({ kind: x.mos?.kind ?? 'VIDEO', edit: x })} />
                 ))}
               </div>
             </div>
@@ -306,9 +441,18 @@ export function StoryView() {
             <button type="button" className="st-btn small ghost" onClick={() => void send([{ op: 'addBlock', story: s.id, cam: 'CAM 1' }])}>
               <Video size={13} /> {t('Instruction')}
             </button>
+            <button type="button" className="st-btn small ghost" onClick={elementMenu}>
+              <Clapperboard size={13} /> {t('Element')}
+            </button>
           </div>
         )}
       </div>
+      {el && <ElementDialog s={s} kind={el.kind} edit={el.edit} onClose={() => setEl(null)} />}
+      <datalist id="nr-presenters">
+        {presenters.map((p) => (
+          <option key={p.id} value={p.name} />
+        ))}
+      </datalist>
     </section>
   );
 }

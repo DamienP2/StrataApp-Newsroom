@@ -1,13 +1,14 @@
 // La coquille de Newsroom : barre du haut (le conducteur ouvert, qui est en ligne, l'heure du
 // serveur), rail des vues, puis le conducteur et le sujet ouvert.
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, CalendarDays, ListOrdered, Moon, Rss, ScrollText, Sun, Wrench } from 'lucide-react';
+import { ArrowUpRight, BookUser, CalendarDays, ListOrdered, Moon, Rss, ScrollText, Sun, Wrench } from 'lucide-react';
 import { TopBar, UserMenu, locale, setLang, setTheme, t, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { ServerClock } from './clock';
 import { getPref, setPref, setPrefUser } from './prefs';
 import { connect, loadList, onEvent, open, useLive, type Me, type Settings } from './live';
 import { Panel } from './Panel';
+import { PeopleView } from './People';
 import { Planning } from './Planning';
 import { Prompter } from './Prompter';
 import { RundownView } from './Rundown';
@@ -73,8 +74,8 @@ function Presence({ me }: { me: Me }) {
   );
 }
 
-type View = 'rundown' | 'prompter' | 'planning' | 'wires';
-const VIEWS: View[] = ['rundown', 'prompter', 'planning', 'wires'];
+type View = 'rundown' | 'prompter' | 'planning' | 'wires' | 'people';
+const VIEWS: View[] = ['rundown', 'prompter', 'planning', 'wires', 'people'];
 
 /** Les dépêches arrivées depuis la dernière fois qu'on les a regardées. */
 function useUnread(looking: boolean) {
@@ -148,9 +149,11 @@ function Main({ me }: { me: Me }) {
         }
       >
         <div className="nr-title">
-          {rd ? (
+          {view === 'people' ? (
+            t('Directory')
+          ) : rd ? (
             <>
-              {rd.name} <small>{dayLabel(rd.day, locale())}</small>
+              {rd.name} <small>{rd.template ? t('Template') : dayLabel(rd.day, locale())}</small>
             </>
           ) : (
             t('Rundowns')
@@ -170,6 +173,9 @@ function Main({ me }: { me: Me }) {
             <Rss size={18} />
             {unread > 0 && <span className="nr-badge">{unread > 99 ? '99+' : unread}</span>}
           </button>
+          <button type="button" className={view === 'people' ? 'on' : ''} title={t('Directory')} aria-label={t('Directory')} onClick={() => go('people')}>
+            <BookUser size={18} />
+          </button>
           <span className="nr-rail-sep" />
           <button type="button" className={view === 'prompter' ? 'on' : ''} title={t('Prompter')} aria-label={t('Prompter')} onClick={() => go('prompter')}>
             <ScrollText size={18} />
@@ -184,7 +190,9 @@ function Main({ me }: { me: Me }) {
           )}
         </aside>
         <main className="nr-main">
-          {view === 'planning' ? (
+          {view === 'people' ? (
+            <PeopleView />
+          ) : view === 'planning' ? (
             <Planning toRundown={() => go('rundown')} />
           ) : view === 'wires' ? (
             <Wires toRundown={() => go('rundown')} onSeen={seenWires} />

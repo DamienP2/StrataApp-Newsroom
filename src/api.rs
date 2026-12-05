@@ -114,6 +114,7 @@ async fn me(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> Json<Val
         "newsroom.manage",
         "newsroom.air",
         "newsroom.plan",
+        "newsroom.people",
     ]
     .into_iter()
     .filter(|r| me.can(r))
@@ -213,6 +214,7 @@ mod tests {
             hub: Hub::new(Store::memory()),
             mos: crate::mos::Mos::default(),
             plans: crate::plan::Plans::memory(),
+            people: crate::people::People::memory(),
             wires: crate::wires::Wires::memory(),
             settings: RwLock::new(Settings::default()),
             shared: Mutex::new(None),

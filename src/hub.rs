@@ -86,6 +86,9 @@ pub struct NewRundown {
     pub end: u32,
     /// Reprendre les sujets de ce conducteur (un modèle, l'édition de la veille).
     pub from: Option<String>,
+    /// Un modèle (sans jour).
+    #[serde(default)]
+    pub template: bool,
 }
 
 impl Inner {
@@ -226,7 +229,7 @@ impl Hub {
         if name.is_empty() {
             return Err(fail(StatusCode::BAD_REQUEST, "a rundown needs a name"));
         }
-        if !valid_day(&n.day) {
+        if !n.template && !valid_day(&n.day) {
             return Err(fail(StatusCode::BAD_REQUEST, "the day is AAAA-MM-DD"));
         }
         let now = crate::now_ms();
@@ -235,7 +238,8 @@ impl Hub {
             rundown: Rundown {
                 id: new_id("r"),
                 name,
-                day: n.day,
+                day: if n.template { String::new() } else { n.day },
+                template: n.template,
                 start: n.start.min(86399),
                 end: n.end.min(2 * 86400),
                 created: now,
@@ -593,6 +597,7 @@ mod tests {
                     start: 46800,
                     end: 48600,
                     from: None,
+                    template: false,
                 },
             )
             .unwrap();
@@ -667,6 +672,7 @@ mod tests {
                     start: 46800,
                     end: 48600,
                     from: Some(r.id.clone()),
+                    template: false,
                 },
             )
             .unwrap();
