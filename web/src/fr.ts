@@ -156,6 +156,7 @@ export const fr: Record<string, string> = {
   'Counted in the timing': 'Compté dans le minutage',
   'Moved to preparation': 'Mis en préparation',
   'Back in the rundown': 'Remis dans le conducteur',
+  'Put back in the rundown': 'Remettre dans le conducteur',
   'Changed the story': 'A modifié le sujet',
   'No change': 'Aucun changement',
   'Copied to {name}': 'Copié dans {name}',

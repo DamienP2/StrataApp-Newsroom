@@ -540,7 +540,7 @@ export function RundownView() {
     if (s.brk && build) items.push({ label: t('Rename'), icon: <Pencil size={14} />, onClick: () => void renameBreak(s) });
     if (!s.brk && build)
       items.push({
-        label: s.prep ? t('Back in the rundown') : t('Move to preparation'),
+        label: s.prep ? t('Put back in the rundown') : t('Move to preparation'),
         icon: <Inbox size={14} />,
         onClick: () => void send([{ op: 'patchStory', id: s.id, fields: { prep: !s.prep } }]),
       });
@@ -730,6 +730,10 @@ export function RundownView() {
     <section className="nr-rd">
       <div className="nr-rdhead">
         {picker}
+        <b className="nr-print">
+          {rd.name}
+          {!rd.template && ` · ${dayLabel(rd.day, locale())} · ${hm(rd.start)} – ${hm(rd.end)}`}
+        </b>
         {rd.template && <Badge>{t('TEMPLATE')}</Badge>}
         {!rd.template && can('newsroom.air') && (
           <button type="button" className={`st-btn small${rd.air ? ' danger-solid' : ''}`} onClick={() => void send([{ op: rd.air ? 'airStop' : 'airStart' }])}>

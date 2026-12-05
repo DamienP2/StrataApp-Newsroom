@@ -80,7 +80,10 @@ svg.shut { transform: rotate(-90deg); }
 .nr-hrow .by .st-avatar { width: 20px; height: 20px; font-size: 9px; flex: none; }
 .nr-hrow .slug { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nr-hist.one .nr-hrow { grid-template-columns: 120px 170px 1fr; }
+/* Le nom du conducteur, pour l'impression seulement. */
+.nr-print { display: none; }
 @media print {
+  .nr-print { display: block; font-size: 15px; margin-right: 8px; }
   * { --bg: #fff !important; --panel: #fff !important; --panel-2: #f2f2f2 !important; --text: #000 !important; --text-2: #222 !important; --text-3: #555 !important; --line: #ccc !important; --line-2: #bbb !important; --accent-soft: transparent !important; }
   body { background: #fff !important; }
   .nr-rail, .st-topbar, .nr-story, .nr-panel, .nr-offline, .nr-rdhead button, .nr-tail, .st-toast, .st-toasts { display: none !important; }

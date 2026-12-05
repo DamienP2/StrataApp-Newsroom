@@ -770,8 +770,8 @@ async fn device_loop(app: Arc<App>, t: Target, ncs_id: String) {
             }
         }
         if objects_at.is_none_or(|t| t.elapsed() > OBJECTS_EVERY) {
-            objects_at = Some(Instant::now());
-            ask_objects(&app, &mut link).await;
+            // Un appareil qui ne répond pas : redemandés au tour suivant, pas dans cinq minutes.
+            objects_at = ask_objects(&app, &mut link).await.then(Instant::now);
         } else if beat_at.elapsed() > HEARTBEAT_EVERY {
             beat_at = Instant::now();
             let r = link.request(Port::Lower, &proto::heartbeat()).await;
@@ -860,7 +860,8 @@ pub async fn reserve(
 }
 
 /// `mosReqAll` : l'appareil répond la liste (le Core) ou l'envoie ensuite à notre port bas.
-async fn ask_objects(app: &App, link: &mut Link) {
+/// Demande ses objets à l'appareil ; faux s'il n'a pas répondu.
+async fn ask_objects(app: &App, link: &mut Link) -> bool {
     let r = link
         .request(Port::Lower, "<mosReqAll><pause>0</pause></mosReqAll>")
         .await;
@@ -881,7 +882,9 @@ async fn ask_objects(app: &App, link: &mut Link) {
         }
         Err(e) => tracing::debug!("MOS {}: objects: {e}", link.t.name),
     }
+    let ok = r.is_ok();
     seen(app, &link.t, r.err());
+    ok
 }
 
 /// Envoie à l'appareil ce qui a changé dans les conducteurs (un changement à la fois quand c'est

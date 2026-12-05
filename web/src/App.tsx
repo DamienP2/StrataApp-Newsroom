@@ -23,6 +23,8 @@ function themeNow(): 'light' | 'dark' {
 
 /** L'écran du plateau : le prompteur seul, qui suit le pilote (`?screen=1&rd=…`). */
 const SCREEN = new URLSearchParams(location.search);
+/** Le dernier conducteur ouvert a été relu (et rouvert s'il existe encore). */
+let restored = false;
 
 export function App() {
   const me = useLive((s) => s.me);
@@ -48,6 +50,7 @@ export function App() {
       await loadList();
       const last = getPref('rundown');
       const list = useLive.getState().list;
+      restored = true;
       await open(last && list.some((r) => r.id === last) ? last : null);
       connect();
     })();
@@ -117,7 +120,8 @@ function Main({ me }: { me: Me }) {
   };
   const unread = useUnread(view === 'wires');
   useEffect(() => {
-    setPref('rundown', rd?.id ?? null);
+    // Pas avant d'avoir rouvert le dernier : rien d'ouvert au démarrage ne veut pas dire fermé.
+    if (restored) setPref('rundown', rd?.id ?? null);
   }, [rd?.id]);
   const toCore = me.user.admin
     ? () => {
