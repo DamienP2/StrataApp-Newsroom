@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-use crate::{user::User, ApiResult, App, Device, PluginLink};
+use crate::{user::User, ApiResult, App, Device, Feed, PluginLink};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -71,6 +71,21 @@ fn doc(s: &App, fr: bool) -> Value {
                     { "key": "name", "label": w("Name", "Nom"), "placeholder": "Mimir", "width": 2 },
                     { "key": "url", "label": "URL", "placeholder": "https://mimir.example.com/plugin", "width": 4 },
                     { "key": "mosId", "label": "MOS ID", "placeholder": "mimir.mos", "width": 2 },
+                ]},
+            ],
+        }],
+    }, {
+        "id": "wires",
+        "name": w("Wires", "Dépêches"),
+        "icon": "rss",
+        "cards": [{
+            "title": w("Feeds", "Flux"),
+            "icon": "rss",
+            "fields": [
+                { "key": "feeds", "type": "list", "label": w("RSS or Atom feeds", "Flux RSS ou Atom"), "value": c.feeds, "columns": [
+                    { "key": "name", "label": w("Name", "Nom"), "placeholder": "AFP", "width": 2 },
+                    { "key": "url", "label": "URL", "placeholder": "https://example.com/feed.xml", "width": 5 },
+                    { "key": "enabled", "label": w("On", "Actif"), "type": "switch" },
                 ]},
             ],
         }],
@@ -149,6 +164,10 @@ async fn put_settings(
             "plugins" => {
                 c.plugins = serde_json::from_value::<Vec<PluginLink>>(v.clone())
                     .map_err(|e| (StatusCode::BAD_REQUEST, format!("plugins: {e}")))?;
+            }
+            "feeds" => {
+                c.feeds = serde_json::from_value::<Vec<Feed>>(v.clone())
+                    .map_err(|e| (StatusCode::BAD_REQUEST, format!("feeds: {e}")))?;
             }
             _ => {}
         }

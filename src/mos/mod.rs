@@ -873,6 +873,8 @@ mod tests {
             core_url: "http://127.0.0.1:1".into(),
             hub: Hub::new(Store::memory()),
             mos: Mos::default(),
+            plans: crate::plan::Plans::memory(),
+            wires: crate::wires::Wires::memory(),
             settings: RwLock::new(set),
             shared: Mutex::new(None),
         });

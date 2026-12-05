@@ -77,6 +77,13 @@ export function today(offsetDays = 0): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** Le jour d'avant ou d'après (AAAA-MM-JJ). */
+export function addDays(day: string, n: number): string {
+  const [y, m, d] = day.split('-').map(Number);
+  const x = new Date(y, m - 1, d + n);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+}
+
 /** « Ven. 5 déc. » */
 export function dayLabel(day: string, locale: string): string {
   const [y, m, d] = day.split('-').map(Number);

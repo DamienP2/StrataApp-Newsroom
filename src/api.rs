@@ -113,6 +113,7 @@ async fn me(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> Json<Val
         "newsroom.validate",
         "newsroom.manage",
         "newsroom.air",
+        "newsroom.plan",
     ]
     .into_iter()
     .filter(|r| me.can(r))
@@ -211,6 +212,8 @@ mod tests {
             core_url: "http://127.0.0.1:1".into(),
             hub: Hub::new(Store::memory()),
             mos: crate::mos::Mos::default(),
+            plans: crate::plan::Plans::memory(),
+            wires: crate::wires::Wires::memory(),
             settings: RwLock::new(Settings::default()),
             shared: Mutex::new(None),
         }))

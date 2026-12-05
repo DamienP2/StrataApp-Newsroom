@@ -1,16 +1,18 @@
 // La coquille de Newsroom : barre du haut (le conducteur ouvert, qui est en ligne, l'heure du
 // serveur), rail des vues, puis le conducteur et le sujet ouvert.
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, ListOrdered, Moon, ScrollText, Sun, Wrench } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, ListOrdered, Moon, Rss, ScrollText, Sun, Wrench } from 'lucide-react';
 import { TopBar, UserMenu, locale, setLang, setTheme, t, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { ServerClock } from './clock';
 import { getPref, setPref, setPrefUser } from './prefs';
-import { connect, loadList, open, useLive, type Me, type Settings } from './live';
+import { connect, loadList, onEvent, open, useLive, type Me, type Settings } from './live';
 import { Panel } from './Panel';
+import { Planning } from './Planning';
 import { Prompter } from './Prompter';
 import { RundownView } from './Rundown';
 import { StoryView } from './Story';
+import { Wires, type Wire } from './Wires';
 import { Avatar } from './parts';
 import { dayLabel } from './time';
 
@@ -71,16 +73,48 @@ function Presence({ me }: { me: Me }) {
   );
 }
 
+type View = 'rundown' | 'prompter' | 'planning' | 'wires';
+const VIEWS: View[] = ['rundown', 'prompter', 'planning', 'wires'];
+
+/** Les dépêches arrivées depuis la dernière fois qu'on les a regardées. */
+function useUnread(looking: boolean) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (looking) {
+      setN(0);
+      return;
+    }
+    const count = () =>
+      void api<{ wires: Wire[] }>('GET', '/api/wires')
+        .then((r) => {
+          const seen = Number(getPref('wiresSeen') || 0);
+          setN(r.wires.filter((w) => w.at > seen).length);
+        })
+        .catch(() => {});
+    count();
+    return onEvent('wires', count);
+  }, [looking]);
+  return n;
+}
+
+function seenWires(at: number) {
+  if (at > Number(getPref('wiresSeen') || 0)) setPref('wiresSeen', String(at));
+}
+
 function Main({ me }: { me: Me }) {
   useLang();
   const rd = useLive((s) => s.rd);
   const online = useLive((s) => s.online);
   const [theme, setThemeState] = useState(themeNow());
-  const [view, setView] = useState(getPref('view') === 'prompter' ? 'prompter' : 'rundown');
-  const go = (v: 'rundown' | 'prompter') => {
+  const [view, setView] = useState<View>(() => {
+    const v = getPref('view') as View;
+    return VIEWS.includes(v) ? v : 'rundown';
+  });
+  const go = (v: View) => {
     setView(v);
     setPref('view', v);
   };
+  const unread = useUnread(view === 'wires');
   useEffect(() => {
     setPref('rundown', rd?.id ?? null);
   }, [rd?.id]);
@@ -133,6 +167,13 @@ function Main({ me }: { me: Me }) {
           <button type="button" className={view === 'prompter' ? 'on' : ''} title={t('Prompter')} aria-label={t('Prompter')} onClick={() => go('prompter')}>
             <ScrollText size={18} />
           </button>
+          <button type="button" className={view === 'planning' ? 'on' : ''} title={t('Planning')} aria-label={t('Planning')} onClick={() => go('planning')}>
+            <CalendarDays size={18} />
+          </button>
+          <button type="button" className={view === 'wires' ? 'on' : ''} title={t('Wires')} aria-label={t('Wires')} onClick={() => go('wires')}>
+            <Rss size={18} />
+            {unread > 0 && <span className="nr-badge">{unread > 99 ? '99+' : unread}</span>}
+          </button>
           <span className="st-spacer" />
           <span className="nr-rail-sep" />
           {toCore && (
@@ -143,7 +184,11 @@ function Main({ me }: { me: Me }) {
           )}
         </aside>
         <main className="nr-main">
-          {view === 'prompter' && rd ? (
+          {view === 'planning' ? (
+            <Planning toRundown={() => go('rundown')} />
+          ) : view === 'wires' ? (
+            <Wires toRundown={() => go('rundown')} onSeen={seenWires} />
+          ) : view === 'prompter' && rd ? (
             <Prompter />
           ) : (
             <>

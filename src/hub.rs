@@ -179,6 +179,11 @@ impl Hub {
         Ok(())
     }
 
+    /// Dit à tous (planning, dépêches).
+    pub fn notify(&self, text: String) {
+        self.send(None, text);
+    }
+
     fn send(&self, rd: Option<&str>, text: String) {
         let _ = self.tx.send(Arc::new(Msg {
             rd: rd.map(str::to_string),

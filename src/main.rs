@@ -6,9 +6,11 @@ mod api;
 mod hub;
 mod model;
 mod mos;
+mod plan;
 mod store;
 mod strata;
 mod user;
+mod wires;
 
 use axum::{
     http::{header, StatusCode, Uri},
@@ -48,6 +50,8 @@ pub struct Settings {
     pub devices: Vec<Device>,
     /// Les plugins HTML5 en plus de ceux des plugins Strata (un MAM, par exemple).
     pub plugins: Vec<PluginLink>,
+    /// Les flux des dépêches (RSS ou Atom).
+    pub feeds: Vec<Feed>,
 }
 
 /// Un appareil MOS : la rédaction lui envoie les conducteurs et lui demande ses objets.
@@ -59,6 +63,15 @@ pub struct Device {
     pub host: String,
     pub lower_port: u16,
     pub upper_port: u16,
+    pub enabled: bool,
+}
+
+/// Un flux de dépêches (RSS 2.0 ou Atom), relu chaque minute.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Feed {
+    pub name: String,
+    pub url: String,
     pub enabled: bool,
 }
 
@@ -84,6 +97,7 @@ impl Default for Settings {
             upper_port: 10641,
             devices: Vec::new(),
             plugins: Vec::new(),
+            feeds: Vec::new(),
         }
     }
 }
@@ -152,6 +166,16 @@ impl Settings {
         self.plugins
             .retain(|p| p.url.starts_with("https://") || p.url.starts_with("http://"));
         self.plugins.truncate(32);
+        for f in &mut self.feeds {
+            f.name = f.name.trim().chars().take(40).collect();
+            f.url = f.url.trim().to_string();
+            if f.name.is_empty() {
+                f.name = f.url.split('/').nth(2).unwrap_or("").to_string();
+            }
+        }
+        self.feeds
+            .retain(|f| f.url.starts_with("https://") || f.url.starts_with("http://"));
+        self.feeds.truncate(32);
     }
 
     /// Ce qui ne peut pas être gardé (dit à l'administrateur).
@@ -181,6 +205,8 @@ pub struct App {
     pub core_url: String,
     pub hub: hub::Hub,
     pub mos: mos::Mos,
+    pub plans: plan::Plans,
+    pub wires: wires::Wires,
     settings: RwLock<Settings>,
     /// Ce que le Core partage (fuseau horaire), gardé un instant.
     shared: Mutex<Option<(Instant, Value)>>,
@@ -263,6 +289,8 @@ async fn web(uri: Uri) -> Response {
 pub fn router(app: Arc<App>) -> axum::Router {
     api::routes()
         .merge(strata::routes())
+        .merge(plan::routes())
+        .merge(wires::routes())
         .fallback(web)
         .with_state(app)
 }
@@ -294,11 +322,21 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    let db = data_dir.join("newsroom.db");
+    let (plans, wires) = match (plan::Plans::open(&db), wires::Wires::open(&db)) {
+        (Ok(p), Ok(w)) => (p, w),
+        (Err(e), _) | (_, Err(e)) => {
+            tracing::error!("ERROR {e}");
+            std::process::exit(1);
+        }
+    };
     let app = Arc::new(App {
         data_dir: data_dir.clone(),
         core_url: core_url.trim_end_matches('/').to_string(),
         hub: hub::Hub::new(store),
         mos: mos::Mos::default(),
+        plans,
+        wires,
         settings: RwLock::new(Settings::load(&data_dir)),
         shared: Mutex::new(None),
     });
@@ -314,6 +352,7 @@ async fn main() {
         }
     };
     tokio::spawn(mos::run(app.clone()));
+    tokio::spawn(wires::run(app.clone()));
     let shutdown = async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("SIGTERM");

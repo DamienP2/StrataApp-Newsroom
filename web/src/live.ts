@@ -295,8 +295,18 @@ export function sendPrompt(p: PromptState) {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'prompt', ...p }));
 }
 
+const eventSubs = new Map<string, Set<(m: Record<string, unknown>) => void>>();
+
+/** Suit un message dit à tous (`plans`, `wires`). */
+export function onEvent(kind: string, f: (m: Record<string, unknown>) => void): () => void {
+  if (!eventSubs.has(kind)) eventSubs.set(kind, new Set());
+  eventSubs.get(kind)!.add(f);
+  return () => eventSubs.get(kind)?.delete(f);
+}
+
 function onMessage(m: { t: string; rd?: string; rundown?: Rundown; stories?: Story[]; removed?: string[]; people?: Person[] }) {
   const s = get();
+  eventSubs.get(m.t)?.forEach((f) => f(m as Record<string, unknown>));
   switch (m.t) {
     case 'prompt':
       if (s.rd?.id === m.rd) promptSubs.forEach((f) => f(m as unknown as PromptState));

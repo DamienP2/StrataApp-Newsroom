@@ -27,3 +27,12 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 - Prompteur (rail de gauche) : défilement (Espace, flèches pour la vitesse, Page suivante /
   précédente), miroir. « Écran » ouvre l'écran du plateau (`/?screen=1&rd=<conducteur>`), qui
   suit le pilote depuis n'importe quel poste ; double-clic pour le plein écran.
+
+## Planning et dépêches
+
+- Planning (rail de gauche) : les sujets du jour en quatre colonnes (idées, affecté, en tournage,
+  prêt), à glisser de l'une à l'autre ; clic droit pour modifier, ajouter au conducteur ouvert ou
+  supprimer. Droit « Gérer le planning ». `GET /api/plans?day=`, `POST/PUT/DELETE /api/plans`.
+- Dépêches : les flux RSS ou Atom réglés dans le Core (Newsroom › Dépêches), relus chaque minute
+  et gardés sept jours ; FLASH, URGENT et ALERTE repérés au titre. Recherche, filtre par source,
+  « Créer un sujet » dans le conducteur ouvert. `GET /api/wires?q=&source=`.
