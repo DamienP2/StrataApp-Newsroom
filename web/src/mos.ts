@@ -5,7 +5,7 @@
 // sujet ; pour changer un élément, on lui envoie son `ncsItem`.
 import { create } from 'zustand';
 import { api } from './api';
-import { send, useLive, type Block } from './live';
+import { select, send, useLive, type Block } from './live';
 import { getPref, setPref } from './prefs';
 
 export interface Device {
@@ -122,17 +122,37 @@ export function itemXml(b: Block): string {
 /** Ce qu'un plugin ou un glisser apporte : un `<item>` (seul ou dans un `ncsItem`). */
 export const isItem = (data: string) => /<item[\s>]/.test(data) && data.includes('objID');
 
+/** Le nom d'un élément (`itemSlug`, sinon `objSlug`). */
+function itemSlug(xml: string): string {
+  const m = /<(?:itemSlug|objSlug)>([^<]*)</.exec(xml);
+  const el = document.createElement('textarea');
+  el.innerHTML = m?.[1] ?? '';
+  return el.value.trim();
+}
+
+/** Met un élément dans un sujet ; sans sujet, en crée un à la fin du conducteur, ouvert ensuite. */
+export async function dropItem(xml: string, story: string | null, after: string | null = null) {
+  if (!story) {
+    const { stories, settings } = useLive.getState();
+    const r = await send([{ op: 'addStory', after: stories.at(-1)?.id ?? null, slug: itemSlug(xml).toUpperCase().slice(0, 200), kind: settings.kinds[0] ?? '' }]);
+    story = r?.created[0] ?? null;
+    if (!story) return;
+  }
+  await send([{ op: 'addMos', story, after, xml }]);
+  select(story);
+}
+
 /** Met un élément dans le sujet ouvert (après `after`), ou remplace celui qu'on rouvre. */
 export async function putItem(xml: string, after?: string | null) {
   const { editing } = useMos.getState();
-  const story = useLive.getState().sel;
   if (editing) {
     useMos.setState({ editing: null });
     await send([{ op: 'replaceMos', story: editing.story, block: editing.block, xml }]);
     return;
   }
-  if (!story) return;
-  await send([{ op: 'addMos', story, after: after ?? null, xml }]);
+  const { sel, stories } = useLive.getState();
+  const open = stories.find((x) => x.id === sel && !x.brk);
+  await dropItem(xml, open?.id ?? null, after ?? null);
 }
 
 /** Rouvre un élément dans son plugin. */

@@ -41,7 +41,8 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 
 ## Éléments, modèles et annuaire
 
-- Éléments d'un sujet : « Élément » sous le texte. Vidéo, Synthé, Direct ou Son crée un élément
+- Éléments d'un sujet : « Élément » sous le texte, ou un objet glissé du panneau de droite sur le
+  sujet ouvert, sur une ligne du conducteur ou en fin de liste (nouveau sujet). Vidéo, Synthé, Direct ou Son crée un élément
   « À fournir » (titre, durée) ; on le remplace en y déposant le vrai objet glissé du panneau de
   droite (appareils MOS, plugins). Le même menu ouvre ces panneaux.
 - Modèles : la trame d'une émission (sujets, présentateurs, éléments), sans jour ni antenne.

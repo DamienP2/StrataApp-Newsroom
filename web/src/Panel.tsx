@@ -17,9 +17,7 @@ const kindIcon = (k: string): LucideIcon => (k === 'VIDEO' ? Film : k === 'AUDIO
 function Objects({ d }: { d: Device }) {
   const [q, setQ] = useState('');
   const [list, setList] = useState<MosObj[]>([]);
-  const sel = useLive((s) => s.sel);
-  const story = useLive((s) => s.stories.find((x) => x.id === s.sel));
-  const canAdd = !!sel && !!story && !story.brk && can('newsroom.write');
+  const canAdd = useLive((s) => !!s.rd) && can('newsroom.write');
   useEffect(() => {
     let live = true;
     const load = () =>

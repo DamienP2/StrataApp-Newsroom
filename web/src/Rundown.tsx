@@ -5,8 +5,11 @@ import { ChevronDown, CircleDot, Clock, Copy, Eye, EyeOff, GripVertical, LayoutT
 import { Badge, Dropdown, Empty, Modal, confirmDialog, locale, openContextMenu, promptDialog, t, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { can, loadList, open, select, send, useLive, type Rundown, type Story } from './live';
+import { dropItem, isItem } from './mos';
 import { Avatar, StatusBadge, useServerNow } from './parts';
 import { actual, dayLabel, daySecs, est, fmt, hm, hms, onAir, pages, parseHm, today } from './time';
+
+const NO_ITEM = { onDragOver: () => {}, onDragLeave: () => {}, onDrop: () => {} };
 
 /** Créer un conducteur, ou changer son nom et ses horaires. */
 function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { edit?: Rundown; template?: boolean; from?: string; onClose: () => void }) {
@@ -221,6 +224,8 @@ export function RundownView() {
   const [dialog, setDialog] = useState<null | { kind: 'new' | 'edit' | 'template'; from?: string }>(null);
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  const [into, setInto] = useState<string | null>(null);
+  const write = can('newsroom.write');
   const build = can('newsroom.rundown');
   // Flèches haut / bas : sujet précédent / suivant (hors champs de texte).
   useEffect(() => {
@@ -318,7 +323,30 @@ export function RundownView() {
     setDrag(null);
     setOver(null);
   };
-  const dnd = (id: string) =>
+  // Un élément MOS (appareil, plugin) glissé sur une ligne va dans ce sujet ; en fin de liste, il
+  // devient un nouveau sujet.
+  const mayDrop = (e: React.DragEvent) => !drag && write && e.dataTransfer.types.includes('text/plain');
+  const itemDnd = (id: string | null) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!mayDrop(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      setInto(id ?? '__end');
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) setInto(null);
+    },
+    onDrop: (e: React.DragEvent) => {
+      setInto(null);
+      if (drag) return;
+      const data = e.dataTransfer.getData('text/plain');
+      if (!write || !isItem(data)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void dropItem(data, id);
+    },
+  });
+  const dnd = (id: string, takes = true, item = takes ? itemDnd(id) : NO_ITEM) =>
     build
       ? {
           draggable: true,
@@ -328,11 +356,13 @@ export function RundownView() {
             e.dataTransfer.setData('text/plain', id);
           },
           onDragOver: (e: React.DragEvent) => {
-            if (!drag) return;
+            if (!drag) return item.onDragOver(e);
             e.preventDefault();
             setOver(id);
           },
+          onDragLeave: item.onDragLeave,
           onDrop: (e: React.DragEvent) => {
+            if (!drag) return item.onDrop(e);
             e.preventDefault();
             drop(id);
           },
@@ -341,7 +371,10 @@ export function RundownView() {
             setOver(null);
           },
         }
-      : {};
+      : takes
+        ? item
+        : {};
+  const tail = itemDnd(null);
   let clock = rd.start;
   return (
     <section className="nr-rd">
@@ -399,7 +432,7 @@ export function RundownView() {
         {stories.map((s) => {
           if (s.brk)
             return (
-              <div key={s.id} className={`nr-break${over === s.id ? ' drop' : ''}`} onContextMenu={(e) => rowMenu(e, s)} onDoubleClick={() => build && void renameBreak(s)} {...dnd(s.id)}>
+              <div key={s.id} className={`nr-break${over === s.id ? ' drop' : ''}`} onContextMenu={(e) => rowMenu(e, s)} onDoubleClick={() => build && void renameBreak(s)} {...dnd(s.id, false)}>
                 <Repeat size={12} /> {s.slug || t('Break')}
               </div>
             );
@@ -412,7 +445,7 @@ export function RundownView() {
           return (
             <div
               key={s.id}
-              className={`nr-row${airCls}${sel === s.id ? ' sel' : ''}${s.float ? ' float' : ''}${over === s.id ? ' drop' : ''}${drag === s.id ? ' dragging' : ''}`}
+              className={`nr-row${airCls}${sel === s.id ? ' sel' : ''}${s.float ? ' float' : ''}${over === s.id ? ' drop' : ''}${into === s.id ? ' into' : ''}${drag === s.id ? ' dragging' : ''}`}
               onClick={() => select(s.id)}
               onContextMenu={(e) => rowMenu(e, s)}
               {...dnd(s.id)}
@@ -434,7 +467,12 @@ export function RundownView() {
             </div>
           );
         })}
-        <div className={`nr-tail${over === '__end' ? ' drop' : ''}`} onDragOver={(e) => drag && (e.preventDefault(), setOver('__end'))} onDrop={(e) => (e.preventDefault(), drop(null))}>
+        <div
+          className={`nr-tail${over === '__end' || into === '__end' ? ' drop' : ''}`}
+          onDragOver={(e) => (drag ? (e.preventDefault(), setOver('__end')) : tail.onDragOver(e))}
+          onDragLeave={tail.onDragLeave}
+          onDrop={(e) => (drag ? (e.preventDefault(), drop(null)) : tail.onDrop(e))}
+        >
           {build && (
             <>
               <button type="button" className="st-btn small ghost" onClick={() => void add(null)}>

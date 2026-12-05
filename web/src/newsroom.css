@@ -211,3 +211,4 @@ button.nr-chip { cursor: pointer; } button.nr-chip:hover:not(:disabled) { color:
 .nr-person > div { display: flex; flex-direction: column; min-width: 0; }
 .nr-person b { font-size: 13px; }
 .nr-person small, .nr-person .role, .nr-person .phone { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nr-row.into { background: var(--panel-2); }
