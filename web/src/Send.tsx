@@ -1,8 +1,8 @@
 // L'envoi en régie : un récapitulatif avant d'envoyer, puis le journal des changements partis
 // depuis (chaque changement suit tout seul).
 import { useEffect, useState } from 'react';
-import { RefreshCw, Send as SendIcon } from 'lucide-react';
-import { Dropdown, Modal, locale, t, toast } from '@strata/ui';
+import { CircleAlert, RefreshCw, Send as SendIcon } from 'lucide-react';
+import { Dropdown, Modal, Segmented, locale, t, toast } from '@strata/ui';
 import { api } from './api';
 import { can, roomNames, send, useLive, type Block, type Rundown, type Story } from './live';
 import { elKind, loadMos, useMos } from './mos';
@@ -39,9 +39,13 @@ function SendModal({ rd, stories, onClose }: { rd: Rundown; stories: Story[]; on
   const pg = pages(stories.filter((s) => !s.prep));
   const items: [Story, Block][] = ready.flatMap((s) => s.blocks.filter((b) => b.mos).map((b) => [s, b] as [Story, Block]));
   const todo = items.filter(([, b]) => !b.mos!.mosId);
+  const waiting = ready.filter((s) => s.status !== 'ok');
+  const gfx = useMos((s) => (s.info?.connectors ?? []).some((c) => c.id === 'graphics'));
+  const [byPage, setByPage] = useState(!!rd.gfxPages);
   const submit = async () => {
+    if (waiting.length) return;
     setBusy(true);
-    const r = await send([{ op: 'sendRoom', room: room || undefined }]);
+    const r = await send([{ op: 'sendRoom', room: room || undefined, gfxPages: gfx ? byPage : undefined }]);
     setBusy(false);
     if (r) onClose();
   };
@@ -57,7 +61,7 @@ function SendModal({ rd, stories, onClose }: { rd: Rundown; stories: Story[]; on
           <button type="button" className="st-btn" onClick={onClose}>
             {t('Cancel')}
           </button>
-          <button type="submit" className="st-btn primary" disabled={busy}>
+          <button type="submit" className="st-btn primary" disabled={busy || waiting.length > 0}>
             <SendIcon size={14} /> {t('Send')}
           </button>
         </>
@@ -78,6 +82,10 @@ function SendModal({ rd, stories, onClose }: { rd: Rundown; stories: Story[]; on
             <b className={todo.length ? 'warn' : ''}>{todo.length}</b>
           </div>
           <div>
+            {t('Not validated')}
+            <b className={waiting.length ? 'warn' : ''}>{waiting.length}</b>
+          </div>
+          <div>
             {t('On air')}
             <b>{hm(rd.start)}</b>
           </div>
@@ -88,6 +96,33 @@ function SendModal({ rd, stories, onClose }: { rd: Rundown; stories: Story[]; on
             <div>
               <Dropdown value={room} options={rooms.map((r) => ({ value: r, label: r }))} onChange={setRoom} />
             </div>
+          </div>
+        )}
+        {gfx && (
+          <div className="nr-set">
+            <span>{t('Graphics playlists')}</span>
+            <div>
+              <Segmented
+                value={byPage ? 'p' : 'o'}
+                options={[
+                  { value: 'o', label: t('One playlist') },
+                  { value: 'p', label: t('One per page') },
+                ]}
+                onChange={(v) => setByPage(v === 'p')}
+              />
+            </div>
+          </div>
+        )}
+        {waiting.length > 0 && (
+          <div className="mk-sec">
+            <span>{t('Not validated')}</span>
+            {waiting.map((s) => (
+              <div key={s.id} className="mk-todo">
+                <CircleAlert size={14} />
+                <span>{s.slug || t('Untitled')}</span>
+                <small>{pg.get(s.id) ?? ''}</small>
+              </div>
+            ))}
           </div>
         )}
         {devs.length > 0 && (

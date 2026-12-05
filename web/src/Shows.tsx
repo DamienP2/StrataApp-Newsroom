@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Clapperboard, Plus, Trash2, Upload, X } from 'lucide-react';
 import { Dropdown, Empty, confirmDialog, t, toast } from '@strata/ui';
 import { api } from './api';
-import { useDirectory, watchDirectory } from './directory';
+import { watchDirectory } from './directory';
 import { can, roomNames, useLive } from './live';
 import { allObjects, loadMos, objKind, playerChannels, useMos, type MosObj } from './mos';
 import { initials, useShows, watchShows, type Show } from './shows';
+import { PeoplePick } from './pick';
 import { hm, parseHm } from './time';
 
 /** Le logo d'une émission (ses initiales sans image). */
@@ -45,7 +46,6 @@ function ShowForm({ show, write }: { show: Show; write: boolean }) {
   const timer = useRef(0);
   const list = useLive((x) => x.list);
   const rooms = roomNames(useLive((x) => x.settings));
-  const people = useDirectory((x) => x.people);
   const info = useMos((x) => x.info);
   const [templates, setTemplates] = useState<MosObj[]>([]);
   useEffect(() => setS(show), [show.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -65,7 +65,6 @@ function ShowForm({ show, write }: { show: Show; write: boolean }) {
   const toggle = (k: 'graphics' | 'players', v: string) => set(k, s[k].includes(v) ? s[k].filter((x) => x !== v) : [...s[k], v]);
   const players = playerChannels();
   void info;
-  const rest = people.filter((p) => !s.presenters.includes(p.name)).sort((a, b) => Number(b.role === 'presenter') - Number(a.role === 'presenter'));
   const row = (label: string, body: React.ReactNode) => (
     <div className="nr-set">
       <span>{t(label)}</span>
@@ -126,20 +125,8 @@ function ShowForm({ show, write }: { show: Show; write: boolean }) {
           </div>,
         )}
         {row('Control room', <Dropdown value={s.room} options={[{ value: '', label: '—' }, ...[...new Set([...rooms, s.room].filter(Boolean))].map((r) => ({ value: r, label: r }))]} onChange={(v) => set('room', v)} />)}
-        {row(
-          'Presenters',
-          <div className="nr-chips">
-            {s.presenters.map((p) => (
-              <span key={p} className="c">
-                {p}
-                <button type="button" title={t('Remove')} onClick={() => set('presenters', s.presenters.filter((x) => x !== p))}>
-                  <X size={13} />
-                </button>
-              </span>
-            ))}
-            {rest.length > 0 && <Dropdown value="" placeholder={`+ ${t('Add')}`} options={rest.map((p) => ({ value: p.name, label: p.name }))} onChange={(v) => v && set('presenters', [...s.presenters, v])} className="nr-addpres" />}
-          </div>,
-        )}
+        {row('Presenters', <PeoplePick list={s.presenters} prefer="presenter" onChange={(v) => set('presenters', v)} disabled={!write} />)}
+        {row('Editors-in-chief', <PeoplePick list={s.chiefs ?? []} prefer="journalist" onChange={(v) => set('chiefs', v)} disabled={!write} />)}
         {row(
           'Rundown template',
           <Dropdown

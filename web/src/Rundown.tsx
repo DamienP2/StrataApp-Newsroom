@@ -48,6 +48,7 @@ import { Avatar, StatusBadge, gapCls, itemState, useServerNow } from './parts';
 import { usePref } from './prefs';
 import { MediaList } from './Media';
 import { Paper } from './Paper';
+import { PersonPick } from './pick';
 import { SendButton } from './Send';
 import { ShowLogo } from './Shows';
 import { showOf, useShow, useShows } from './shows';
@@ -477,6 +478,7 @@ export function RundownView({ width: fixed }: { width?: number }) {
   const [copy, setCopy] = useState<string[] | null>(null);
   const [hist, setHist] = useState<{ story?: string; title: string } | null>(null);
   const [media, setMedia] = useState(false);
+  const [pres, setPres] = useState(false);
   const [paper, setPaper] = useState(false);
   const [brkEdit, setBrkEdit] = useState<string | null>(null);
   const [shown, setShown] = usePref<string[]>('cols', DEFAULT_COLS);
@@ -781,10 +783,7 @@ export function RundownView({ width: fixed }: { width?: number }) {
         label: t('Default presenter'),
         icon: <UserRound size={14} />,
         side: rd.presenter || undefined,
-        onClick: async () => {
-          const v = await promptDialog({ title: t('Default presenter'), value: rd.presenter ?? '', confirm: t('Save') });
-          if (v !== null) void send([{ op: 'patchRundown', presenter: v }]);
-        },
+        onClick: () => setPres(true),
       });
     if (can('newsroom.manage')) items.push({ label: t('Duplicate'), icon: <Copy size={14} />, onClick: () => setDialog({ kind: 'new', from: rd.id }) });
     if (build && ready.some((x) => !x.brk)) items.push({ label: t('Copy the stories to…'), icon: <CopyPlus size={14} />, onClick: () => setCopy(ready.filter((x) => !x.brk).map((x) => x.id)) });
@@ -914,6 +913,20 @@ export function RundownView({ width: fixed }: { width?: number }) {
       {copy && <CopyDialog ids={copy} onClose={() => setCopy(null)} />}
       {hist && <HistoryDialog story={hist.story} title={hist.title} onClose={() => setHist(null)} />}
       {paper && <Paper rd={rd} stories={stories} onClose={() => setPaper(false)} />}
+      {pres && (
+        <Modal title={t('Default presenter')} icon={<UserRound size={16} />} onClose={() => setPres(false)}>
+          <div className="mk-modal-body">
+            <PersonPick
+              value={rd.presenter ?? ''}
+              prefer="presenter"
+              onChange={(v) => {
+                void send([{ op: 'patchRundown', presenter: v }]);
+                setPres(false);
+              }}
+            />
+          </div>
+        </Modal>
+      )}
       {media && <MediaList stories={stories.filter((x) => !x.prep)} onClose={() => setMedia(false)} />}
       {dialogs}
     </section>

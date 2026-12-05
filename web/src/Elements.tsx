@@ -3,7 +3,7 @@
 // d'entrée et de sortie, écoute et lecteur d'une vidéo ou d'un son). Ouverte depuis une place à
 // fournir : son titre et sa durée.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CircleDashed, Film, Layers, Mic, Pause, Play, Radio, Volume2, type LucideIcon } from 'lucide-react';
+import { ChevronFirst, ChevronLast, CircleDashed, Film, Layers, Mic, Pause, Play, Radio, StepBack, StepForward, Volume1, Volume2, VolumeX, type LucideIcon } from 'lucide-react';
 import { Badge, Dropdown, Modal, Switch, t, toast } from '@strata/ui';
 import { api } from './api';
 import { send, useLive, type Block, type ElementKind } from './live';
@@ -113,18 +113,39 @@ function Timeline({ len, inAt, outAt, at, peaks, tall, onIn, onOut, onSeek }: { 
   );
 }
 
-/** Une vidéo ou un son : lu dans la page avec le son, ses points d'entrée et de sortie. */
-function Clip({ kind, url, thumb, len: len0, inAt, outAt, setIn, setOut }: { kind: 'VIDEO' | 'AUDIO'; url: string | null; thumb: string | null; len: number; inAt: number; outAt: number; setIn: (v: number) => void; setOut: (v: number) => void }) {
+/** hh:mm:ss:ii (les heures seulement s'il y en a). */
+function tcode(f: number, fps: number) {
+  const r = Math.round(fps) || 25;
+  const s = Math.floor(f / r);
+  const p = (n: number) => String(n).padStart(2, '0');
+  const h = Math.floor(s / 3600);
+  return `${h ? `${p(h)}:` : ''}${p(Math.floor(s / 60) % 60)}:${p(s % 60)}:${p(f % r)}`;
+}
+
+/** Une vidéo ou un son : le lecteur de LiveCut (image, tête de lecture, timecode, image par image,
+ *  volume, raccourcis), lu par le navigateur ; ses points d'entrée et de sortie dessous. */
+function Clip({ kind, url, thumb, len: len0, fps, inAt, outAt, setIn, setOut }: { kind: 'VIDEO' | 'AUDIO'; url: string | null; thumb: string | null; len: number; fps: number; inAt: number; outAt: number; setIn: (v: number) => void; setOut: (v: number) => void }) {
   const media = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  const scrub = useRef<HTMLDivElement>(null);
+  const drag = useRef(false);
   const [len, setLen] = useState(len0);
   const [at, setAt] = useState(inAt);
   const [playing, setPlaying] = useState(false);
   const [vol, setVol] = useState(0.8);
+  const [muted, setMuted] = useState(false);
   const peaks = usePeaks(url);
   const end = outAt > 0 ? outAt : len;
-  const seek = (v: number) => {
-    setAt(v);
-    if (media.current) media.current.currentTime = v;
+  const frames = Math.max(1, Math.round(len * fps));
+  const last = frames - 1;
+  const frame = Math.min(last, Math.max(0, Math.floor(at * fps + 0.001)));
+  const seekT = (v: number) => {
+    const x = Math.min(len, Math.max(0, v));
+    setAt(x);
+    if (media.current) media.current.currentTime = x;
+  };
+  const seek = (f: number) => {
+    media.current?.pause();
+    seekT(Math.min(last, Math.max(0, Math.round(f))) / fps + 0.001);
   };
   const toggle = () => {
     const m = media.current;
@@ -133,6 +154,54 @@ function Clip({ kind, url, thumb, len: len0, inAt, outAt, setIn, setOut }: { kin
       if (m.currentTime >= end - 0.05 || m.currentTime < inAt) m.currentTime = inAt;
       void m.play();
     } else m.pause();
+  };
+  // Pendant la lecture, la tête suit chaque image (et s'arrête au point de sortie).
+  useEffect(() => {
+    if (!playing) return;
+    let id = 0;
+    const tick = () => {
+      const m = media.current;
+      if (m) {
+        setAt(m.currentTime);
+        if (m.currentTime >= end) m.pause();
+      }
+      id = requestAnimationFrame(tick);
+    };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [playing, end]);
+  useEffect(() => {
+    const m = media.current;
+    if (m) {
+      m.volume = vol;
+      m.muted = muted;
+    }
+  }, [vol, muted]);
+  // Les raccourcis de LiveCut.
+  const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  keys.current = (e) => {
+    const el = e.target as HTMLElement;
+    if (!url || el.closest('input, textarea, select, [contenteditable="true"]') || e.ctrlKey || e.metaKey || e.altKey) return;
+    const big = Math.round(fps);
+    const k = e.key.toLowerCase();
+    if (e.key === ' ' || k === 'k') toggle();
+    else if (e.key === 'ArrowLeft') seek(frame - (e.shiftKey ? big : 1));
+    else if (e.key === 'ArrowRight') seek(frame + (e.shiftKey ? big : 1));
+    else if (e.key === 'Home') seek(0);
+    else if (e.key === 'End') seek(last);
+    else if (k === 'm') setMuted((x) => !x);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => keys.current(e);
+    addEventListener('keydown', on, true);
+    return () => removeEventListener('keydown', on, true);
+  }, []);
+  const scrubTo = (e: React.PointerEvent) => {
+    const r = scrub.current!.getBoundingClientRect();
+    seek(((e.clientX - r.left) / r.width) * last);
   };
   const common = {
     ref: media,
@@ -143,58 +212,94 @@ function Clip({ kind, url, thumb, len: len0, inAt, outAt, setIn, setOut }: { kin
       if (Number.isFinite(v.duration) && v.duration > 0) setLen(v.duration);
       v.currentTime = inAt;
       v.volume = vol;
+      v.muted = muted;
     },
-    onTimeUpdate: (e: React.SyntheticEvent<HTMLMediaElement>) => {
-      const v = e.currentTarget;
-      setAt(v.currentTime);
-      if (v.currentTime >= end && !v.paused) v.pause();
-    },
+    onSeeked: (e: React.SyntheticEvent<HTMLMediaElement>) => setAt(e.currentTarget.currentTime),
     onPlay: () => setPlaying(true),
-    onPause: () => setPlaying(false),
+    onPause: (e: React.SyntheticEvent<HTMLMediaElement>) => {
+      setPlaying(false);
+      setAt(e.currentTarget.currentTime);
+    },
   };
+  const VolIcon = muted || vol === 0 ? VolumeX : vol < 0.5 ? Volume1 : Volume2;
+  const pos = `${(last ? frame / last : 0) * 100}%`;
   return (
     <div className="nr-clipview">
-      {kind === 'VIDEO' && (
-        <div className="nr-vp" onClick={toggle}>
+      {kind === 'VIDEO' ? (
+        <div className="nr-cv" onClick={toggle}>
           {url ? <video {...common} poster={thumb ?? undefined} playsInline /> : thumb ? <img src={thumb} alt="" /> : <Film size={26} />}
-          {url && !playing && (
-            <span className="big">
-              <Play size={24} />
-            </span>
-          )}
-          <span className="tc mono">{clock(at)}</span>
         </div>
+      ) : (
+        url && <audio {...common} />
       )}
-      {kind === 'AUDIO' && url && <audio {...common} />}
-      <Timeline len={len} inAt={inAt} outAt={end} at={at} peaks={peaks} tall={kind === 'AUDIO'} onIn={(v) => setIn(Math.min(v, end - 0.2))} onOut={(v) => setOut(Math.max(v, inAt + 0.2))} onSeek={seek} />
-      <div className="nr-vctl">
-        <button type="button" className="st-icon-btn" disabled={!url} onClick={toggle} title={playing ? t('Pause') : t('Play')}>
-          {playing ? <Pause size={15} /> : <Play size={15} />}
-        </button>
+      <div
+        ref={scrub}
+        className="nr-scrub"
+        role="slider"
+        tabIndex={0}
+        aria-valuemin={0}
+        aria-valuemax={last}
+        aria-valuenow={frame}
+        onPointerDown={(e) => {
+          if (!url) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.current = true;
+          scrubTo(e);
+        }}
+        onPointerMove={(e) => drag.current && scrubTo(e)}
+        onPointerUp={() => {
+          drag.current = false;
+        }}
+      >
+        <span className="done" style={{ width: pos }} />
+        <span className="head" style={{ left: pos }} />
+      </div>
+      <div className="nr-cbar">
+        <div className="tc">{tcode(frame, fps)}</div>
+        <span className="st-muted n">{t('Frame {n} of {total}', { n: frame + 1, total: frames })}</span>
+        <div className="ctrls">
+          <button type="button" className="st-icon-btn ghost" disabled={!url} title={`${t('First frame')}  (Home)`} onClick={() => seek(0)}>
+            <ChevronFirst size={16} />
+          </button>
+          <button type="button" className="st-icon-btn ghost" disabled={!url} title={`${t('Previous frame')}  (←)`} onClick={() => seek(frame - 1)}>
+            <StepBack size={16} />
+          </button>
+          <button type="button" className="st-icon-btn play" disabled={!url} title={`${t('Play / pause')}  (K, Space)`} onClick={toggle}>
+            {playing ? <Pause size={16} /> : <Play size={16} />}
+          </button>
+          <button type="button" className="st-icon-btn ghost" disabled={!url} title={`${t('Next frame')}  (→)`} onClick={() => seek(frame + 1)}>
+            <StepForward size={16} />
+          </button>
+          <button type="button" className="st-icon-btn ghost" disabled={!url} title={`${t('Last frame')}  (End)`} onClick={() => seek(last)}>
+            <ChevronLast size={16} />
+          </button>
+        </div>
         <button type="button" className="st-btn small" disabled={!url} onClick={() => setIn(Math.min(at, end - 0.2))}>
           In
         </button>
         <button type="button" className="st-btn small" disabled={!url} onClick={() => setOut(Math.max(at, inAt + 0.2))}>
           Out
         </button>
-        <span className="mono st-muted">
-          {clock(at)} / {clock(len)}
-        </span>
         <span className="st-spacer" />
-        <Volume2 size={15} />
-        <input
-          type="range"
-          min={0}
-          max={1}
-          step={0.01}
-          value={vol}
-          onChange={(e) => {
-            const v = Number(e.target.value);
-            setVol(v);
-            if (media.current) media.current.volume = v;
-          }}
-        />
+        <div className="vol">
+          <button type="button" className={`st-icon-btn ghost${muted ? ' on' : ''}`} title={`${muted ? t('Sound on') : t('Mute')}  (M)`} aria-pressed={muted} onClick={() => setMuted(!muted)}>
+            <VolIcon size={18} />
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={muted ? 0 : vol}
+            aria-label={t('Volume')}
+            onChange={(e) => {
+              setVol(Number(e.target.value));
+              setMuted(false);
+            }}
+          />
+        </div>
       </div>
+      <Timeline len={len} inAt={inAt} outAt={end} at={at} peaks={peaks} tall={kind === 'AUDIO'} onIn={(v) => setIn(Math.min(v, end - 0.2))} onOut={(v) => setOut(Math.max(v, inAt + 0.2))} onSeek={seekT} />
     </div>
   );
 }
@@ -398,8 +503,8 @@ function ElementModal({ o }: { o: ElOpen }) {
         )}
         {k === 'VIDEO' && !o.block && places.length > 0 && (
           <label>
-            {t('Reserve at')}
-            <Dropdown value={place} options={[{ value: '', label: '—' }, ...places.map((p) => ({ value: p.id, label: p.name }))]} onChange={setPlace} />
+            {t('Source')}
+            <Dropdown value={place} options={[{ value: '', label: 'MAM' }, ...places.map((p) => ({ value: p.id, label: p.name }))]} onChange={setPlace} />
           </label>
         )}
         {chanField}
@@ -444,7 +549,7 @@ function ElementModal({ o }: { o: ElOpen }) {
   } else {
     const url = mediaUrl({ objId: tg.objId }, tg.proxy);
     const thumb = mediaUrl({ objId: tg.objId }, tg.thumb);
-    main = <Clip kind={k as 'VIDEO' | 'AUDIO'} url={url} thumb={thumb} len={len} inAt={inAt} outAt={outAt} setIn={setIn} setOut={setOut} />;
+    main = <Clip kind={k as 'VIDEO' | 'AUDIO'} url={url} thumb={thumb} len={len} fps={tb} inAt={inAt} outAt={outAt} setIn={setIn} setOut={setOut} />;
     const num = (v: number, set: (x: number) => void) => (
       <input
         key={v}

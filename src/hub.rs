@@ -65,6 +65,8 @@ pub struct Hub {
     tx: broadcast::Sender<Arc<Msg>>,
     /// Monte à chaque changement d'un conducteur : les liens MOS regardent s'il faut renvoyer.
     pub changed: watch::Sender<u64>,
+    /// Les rédacteurs en chef de chaque émission (en minuscules) : eux seuls valident ses sujets.
+    chiefs: Mutex<HashMap<String, Vec<String>>>,
 }
 
 fn fail(code: StatusCode, e: impl Into<String>) -> (StatusCode, String) {
@@ -133,6 +135,35 @@ impl Hub {
             }),
             tx,
             changed: watch::Sender::new(0),
+            chiefs: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Les rédacteurs en chef des émissions, relus quand une émission change.
+    pub fn set_chiefs(&self, shows: &[crate::shows::Show]) {
+        *self.chiefs.lock().unwrap() = shows
+            .iter()
+            .filter(|s| !s.chiefs.is_empty())
+            .map(|s| {
+                (
+                    s.id.clone(),
+                    s.chiefs.iter().map(|c| c.to_lowercase()).collect(),
+                )
+            })
+            .collect();
+    }
+
+    /// Peut valider les sujets de cette émission : un de ses rédacteurs en chef (ou un
+    /// administrateur) ; sans rédacteur en chef nommé, le droit de valider.
+    fn may_validate(&self, me: &User, show: &str) -> bool {
+        match self.chiefs.lock().unwrap().get(show) {
+            Some(list) => {
+                me.admin
+                    || [me.name.to_lowercase(), me.display.to_lowercase()]
+                        .iter()
+                        .any(|n| !n.is_empty() && list.contains(n))
+            }
+            None => me.can("newsroom.validate"),
         }
     }
 
@@ -433,6 +464,17 @@ impl Hub {
         Ok(copies.len())
     }
 
+    /// Un sujet d'un conducteur, tel qu'il est.
+    pub fn story(&self, rd: &str, id: &str) -> Option<crate::model::Story> {
+        let mut g = self.inner.lock().unwrap();
+        g.doc(rd)
+            .ok()?
+            .ordered()
+            .into_iter()
+            .find(|s| s.id == id)
+            .cloned()
+    }
+
     /// L'historique d'un conducteur, ou d'un de ses sujets.
     pub fn history(&self, rd: &str, story: Option<&str>) -> ApiResult<Vec<crate::audit::Entry>> {
         let mut g = self.inner.lock().unwrap();
@@ -459,7 +501,8 @@ impl Hub {
             let right = match op.need() {
                 Need::Write => "newsroom.write",
                 Need::Rundown => "newsroom.rundown",
-                Need::Validate => "newsroom.validate",
+                // Vérifié plus bas, d'après l'émission du conducteur.
+                Need::Validate => continue,
                 Need::Air => "newsroom.air",
             };
             if !me.can(right) {
@@ -484,6 +527,13 @@ impl Hub {
                     ));
                 }
             }
+        }
+        let show = g.doc(rd)?.rundown.show.clone();
+        if ops.iter().any(|o| o.need() == Need::Validate) && !self.may_validate(me, &show) {
+            return Err(fail(
+                StatusCode::FORBIDDEN,
+                "only the editors-in-chief validate the stories",
+            ));
         }
         let before = g.doc(rd)?.clone();
         let doc = g.doc(rd)?;

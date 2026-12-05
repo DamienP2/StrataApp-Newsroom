@@ -43,6 +43,8 @@ pub struct Rundown {
     /// à l'heure, et les appareils reçoivent alors le conducteur entier.
     pub sent_at: u64,
     pub sent_by: String,
+    /// Les habillages vont aux appareils dans une playlist par page (sinon une seule).
+    pub gfx_pages: bool,
 }
 
 /// Le sujet à l'antenne et depuis quand (ms Unix, heure du serveur).
@@ -256,10 +258,14 @@ pub enum Op {
         #[serde(default)]
         show: Option<String>,
     },
-    /// Envoyé en régie (cette régie, si elle est dite), ou renvoyé en entier.
+    /// Envoyé en régie (cette régie, si elle est dite), ou renvoyé en entier. `gfxPages` : une
+    /// playlist Graphics par page (sinon une seule).
+    #[serde(rename_all = "camelCase")]
     SendRoom {
         #[serde(default)]
         room: Option<String>,
+        #[serde(default)]
+        gfx_pages: Option<bool>,
     },
     /// L'antenne commence au premier sujet compté.
     AirStart,
@@ -510,7 +516,7 @@ impl Doc {
                     s.prep = v && !s.brk;
                 }
                 if let Some(v) = fields.assignee {
-                    s.assignee = cut(v.trim(), MAX_FIELD);
+                    s.assignee = cut(v.trim(), 600);
                 }
                 if let Some(v) = fields.hold {
                     s.hold = Some(v);
@@ -825,10 +831,23 @@ impl Doc {
                 }
                 ch.rundown = true;
             }
-            Op::SendRoom { room } => {
-                let r = &mut self.rundown;
-                if r.template {
+            Op::SendRoom { room, gfx_pages } => {
+                if self.rundown.template {
                     return Err("a template does not go to a control room".into());
+                }
+                let waiting = self
+                    .ordered()
+                    .into_iter()
+                    .filter(|s| !s.brk && !s.prep && s.status != "ok")
+                    .count();
+                if waiting > 0 {
+                    return Err(format!(
+                        "{waiting} stories are not validated: every story must be validated before sending"
+                    ));
+                }
+                let r = &mut self.rundown;
+                if let Some(v) = gfx_pages {
+                    r.gfx_pages = v;
                 }
                 if let Some(v) = room {
                     r.room = cut(v.trim(), 60);
@@ -1132,8 +1151,38 @@ mod tests {
         let mut d = doc();
         let room = |r: &str| Op::SendRoom {
             room: Some(r.into()),
+            gfx_pages: Some(true),
         };
+        d.apply(
+            Op::AddStory {
+                after: None,
+                brk: false,
+                slug: "A".into(),
+                kind: String::new(),
+                presenter: String::new(),
+                plan: 0,
+                text: String::new(),
+            },
+            "Ada",
+        )
+        .unwrap();
+        // Pas tant qu'un sujet n'est pas validé.
+        assert!(d.apply(room("Régie A"), "Ada").is_err());
+        let ids: Vec<String> = d
+            .ordered()
+            .iter()
+            .filter(|s| !s.brk)
+            .map(|s| s.id.clone())
+            .collect();
+        for id in ids {
+            let fields = StoryFields {
+                status: Some("ok".into()),
+                ..StoryFields::default()
+            };
+            d.apply(Op::PatchStory { id, fields }, "Chef").unwrap();
+        }
         d.apply(room("Régie A"), "Ada").unwrap();
+        assert!(d.rundown.gfx_pages);
         let at = d.rundown.sent_at;
         assert!(d.rundown.mos && at > 0 && d.rundown.room == "Régie A");
         assert_eq!(d.rundown.sent_by, "Ada");

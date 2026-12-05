@@ -1,20 +1,61 @@
-// Le conducteur imprimé : l'en-tête de l'émission, une ligne par sujet (sources, durée, cumul,
-// heure), les pauses en gris, le total et l'écart.
+// Le conducteur imprimé : l'en-tête de l'émission, une ligne par sujet avec tout son contenu
+// (textes, vidéos, sons, Graphics, directs), sa durée, son cumul et son heure ; les pauses en gris,
+// le total et l'écart.
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import { locale, t } from '@strata/ui';
-import { useLive, type Rundown, type Story } from './live';
-import { elKind } from './mos';
+import { useLive, type Block, type Rundown, type Story } from './live';
+import { channelName, elKind, graphic, graphicPreview } from './mos';
+import { loadSources, useSources } from './Media';
 import { ShowLogo } from './Shows';
 import { useShow } from './shows';
-import { dayLabel, est, fmt, hms, onAir, pages } from './time';
+import { dayLabel, est, fmt, hms, mosSecs, onAir, pages } from './time';
 
-const SRC: Record<string, string> = { VIDEO: 'VID', CG: 'GFX', LIVE: 'DIR', AUDIO: 'SON' };
+/** Une vidéo ou un son : son nom, son lecteur, sa durée. */
+function Media({ b }: { b: Block }) {
+  const m = b.mos!;
+  const d = mosSecs(b);
+  return (
+    <div className="pr-el">
+      <b>{m.slug || m.objId || '—'}</b>
+      <small>{[channelName(m.channel), d ? fmt(d) : ''].filter(Boolean).join(' · ')}</small>
+    </div>
+  );
+}
+
+/** Un Graphics : son aperçu et ses données. */
+function Gfx({ b }: { b: Block }) {
+  const m = b.mos!;
+  const g = graphic(m);
+  const img = g ? graphicPreview(g, 320) : null;
+  return (
+    <div className="pr-el">
+      {img && <img src={img} alt="" />}
+      {g ? (
+        g.fields
+          .filter((f) => f.value && f.kind !== 'image' && f.kind !== 'table')
+          .map((f) => (
+            <small key={f.key}>
+              {f.label || f.key} : <b>{f.value}</b>
+            </small>
+          ))
+      ) : (
+        <b>{m.slug || '—'}</b>
+      )}
+    </div>
+  );
+}
 
 export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[]; onClose: () => void }) {
   const show = useShow();
   const me = useLive((s) => s.me);
   const rate = useLive((s) => s.settings.readRate);
+  const sources = useSources((x) => x.sources);
+  useEffect(() => {
+    if (stories.some((s) => s.blocks.some((b) => b.mos?.source))) loadSources();
+  }, [stories]);
+  const live = (k?: string) => (k ? (sources.find((x) => x.key === k)?.label ?? k) : '');
   const list = stories.filter((s) => !s.prep);
   const pg = pages(list);
   let at = rd.start;
@@ -26,11 +67,10 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
       cum += s.plan;
       return (
         <tr key={s.id} className="b">
-          <td colSpan={6}>{s.slug || t('Break')}</td>
+          <td colSpan={7}>{s.slug || t('Break')}</td>
           <td className="n">{s.plan ? fmt(s.plan) : ''}</td>
           <td className="n">{fmt(cum)}</td>
           <td className="n">{hms(at - s.plan)}</td>
-          <td />
         </tr>
       );
     }
@@ -41,24 +81,35 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
       at += d;
       cum += d;
     }
-    const items = s.blocks.filter((b) => b.mos);
-    const srcs = [...new Set(items.map((b) => SRC[elKind(b.mos!.objId, b.mos!.kind)]).filter(Boolean))].join(' · ');
-    const detail = items.map((b) => b.mos!.slug).filter(Boolean).join(' / ');
+    const of = (k: string) => s.blocks.filter((b) => b.mos && elKind(b.mos.objId, b.mos.kind) === k);
+    const texts = s.blocks.filter((b) => !b.mos && (b.text.trim() || b.cam.trim()));
     return (
       <tr key={s.id}>
         <td className="n">{++n}</td>
         <td className="n">{counted ? pg.get(s.id) : '—'}</td>
         <td className="t">
-          <b>{s.slug || t('Untitled')}</b>
-          {detail && <small>{detail}</small>}
+          <b>{(s.slug || t('Untitled')).toUpperCase()}</b>
+          <small>{[s.kind, s.presenter].filter(Boolean).join(' · ')}</small>
+          {texts.map((b) => (
+            <p key={b.id}>
+              {b.cam.trim() && <em>{b.cam}</em>}
+              {b.text}
+            </p>
+          ))}
         </td>
-        <td className="k">{s.kind}</td>
-        <td>{s.presenter}</td>
-        <td className="k">{srcs}</td>
+        <td>{of('VIDEO').map((b) => <Media key={b.id} b={b} />)}</td>
+        <td>{of('AUDIO').map((b) => <Media key={b.id} b={b} />)}</td>
+        <td>{of('CG').map((b) => <Gfx key={b.id} b={b} />)}</td>
+        <td>
+          {of('LIVE').map((b) => (
+            <div key={b.id} className="pr-el">
+              <b>{b.mos!.slug || live(b.mos!.source) || '—'}</b>
+            </div>
+          ))}
+        </td>
         <td className="n">{d ? fmt(d) : ''}</td>
         <td className="n">{counted ? fmt(cum) : ''}</td>
         <td className="n">{counted ? hms(start) : ''}</td>
-        <td className="o" />
       </tr>
     );
   });
@@ -111,14 +162,14 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
             <tr>
               <th className="n">{t('No.')}</th>
               <th className="n">{t('Page')}</th>
-              <th>{t('Story')}</th>
-              <th>{t('Type')}</th>
-              <th>{t('Presenter')}</th>
-              <th>{t('Sources')}</th>
+              <th className="s">{t('Story')}</th>
+              <th className="m">{t('Video')}</th>
+              <th className="m">{t('Sound')}</th>
+              <th className="m">{t('Graphics')}</th>
+              <th className="m">{t('Live')}</th>
               <th className="n">{t('Duration')}</th>
               <th className="n">{t('Cumulative')}</th>
               <th className="n">{t('Time')}</th>
-              <th>{t('Notes')}</th>
             </tr>
           </thead>
           <tbody>{rows}</tbody>

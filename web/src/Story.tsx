@@ -2,16 +2,18 @@
 // morceau par morceau (consigne à gauche, texte lu à droite). Un morceau où quelqu'un écrit est en
 // lecture seule pour les autres, avec son nom.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Clock, Eye, EyeOff, Film, FileText, History as HistoryIcon, Layers, Lock, LockOpen, Pencil, Play, Plus, Trash2, UserCheck, UserRound, X } from 'lucide-react';
+import { Check, ChevronDown, Clock, Eye, EyeOff, Film, FileText, GripVertical, History as HistoryIcon, Layers, Lock, LockOpen, Pencil, Play, Plus, Scissors, Trash2, UserCheck, UserRound, X } from 'lucide-react';
 import { Badge, Dropdown, Empty, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { useDirectory, watchDirectory } from './directory';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type Person, type Story, type StoryPatch } from './live';
 import { loadSources, mediaUrl, SourceThumb, useSources } from './Media';
 import { EL, editElement, GraphicTest } from './Elements';
-import { deviceName, editItem, elKind, gfxTiming, graphic, graphicPreview, isItem, itemXml, openEl, pluginFor, srcOf, SRC_LABEL, useMos, withField, type Gfx } from './mos';
+import { channelName, deviceName, editItem, elKind, extractUrl, gfxTiming, graphic, graphicPreview, isItem, itemXml, openEl, pluginFor, srcOf, SRC_LABEL, useMos, withField, type Gfx } from './mos';
 import { DRAG, pluginIcon, type Drag } from './Panel';
 import { Avatar, STATUS_LABEL, StatusBadge, itemState } from './parts';
 import { HistoryDialog } from './History';
+import { PeoplePick, PersonPick, names } from './pick';
+import { mayValidate, useShow } from './shows';
 import { actual, clipSecs, fmt, held, mosSecs, parseDur, readSecs, speakSecs } from './time';
 
 /** Un texte qui grandit avec son contenu. */
@@ -132,16 +134,6 @@ function ItemStatus({ status }: { status: string }) {
 function MosCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   if (!b.mos?.mosId) return <ElementCard s={s} b={b} write={write} onEdit={() => editElement(s.id, b)} />;
   return <DeviceCard s={s} b={b} write={write} />;
-}
-
-/** Le nom d'un lecteur ou d'une sortie (son canal). */
-function channelName(id: string): string {
-  if (!id) return '';
-  for (const c of useMos.getState().info?.connectors ?? []) {
-    const ch = c.channels.find((x) => x.id === id);
-    if (ch) return ch.name || ch.id;
-  }
-  return id;
 }
 
 /** Ce qu'on lit sous le titre d'un élément : d'où il vient, ses points, son lecteur ou sa tenue. */
@@ -282,6 +274,7 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   const edit = write ? (own ? () => editElement(s.id, b) : plugin ? () => editItem(s.id, b) : undefined) : undefined;
   const thumb = mediaUrl(m, m.thumb);
   const [noThumb, setNoThumb] = useState(false);
+  const cut = m.objId.startsWith('livecut:') && m.status.toUpperCase() !== 'READY' ? extractUrl() : null;
   const menu = (e: React.MouseEvent) => {
     if (!write) return;
     e.preventDefault();
@@ -305,6 +298,11 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
       </div>
       <div className="end">
         {lost ? <Badge>{t('No device')}</Badge> : <ItemStatus status={m.status} />}
+        {cut && (
+          <a className="st-btn small" href={cut} target="_blank" rel="noreferrer">
+            <Scissors size={13} /> {t('Extract')}
+          </a>
+        )}
         {edit && (
           <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={edit}>
             <Pencil size={14} />
@@ -321,6 +319,33 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
 }
 
 /** Les morceaux du sujet : un texte par ligne, les éléments MOS qui se suivent groupés. */
+/** Un morceau du sujet glissé pour le déplacer. */
+const BLK = 'application/x-strata-block';
+
+/** Un morceau qu'on déplace par sa poignée (le texte reste sélectionnable). */
+function Reorder({ id, write, at, children }: { id: string; write: boolean; at: boolean; children: React.ReactNode }) {
+  const [armed, setArmed] = useState(false);
+  return (
+    <div
+      className={`nr-ro${at ? ' at' : ''}`}
+      data-ro={id}
+      draggable={write && armed}
+      onDragStart={(e) => {
+        e.dataTransfer.setData(BLK, id);
+        e.dataTransfer.effectAllowed = 'move';
+      }}
+      onDragEnd={() => setArmed(false)}
+    >
+      {write && (
+        <span className="nr-grip" title={t('Move')} onPointerDown={() => setArmed(true)} onPointerUp={() => setArmed(false)}>
+          <GripVertical size={13} />
+        </span>
+      )}
+      {children}
+    </div>
+  );
+}
+
 function groups(blocks: Block[]): Block[][] {
   const out: Block[][] = [];
   for (const b of blocks) {
@@ -338,10 +363,11 @@ export function StoryView() {
   const me = useLive((s) => s.me);
   const settings = useLive((s) => s.settings);
   const [drop, setDrop] = useState(false);
-  const directory = useDirectory((x) => x.people);
-  const presenters = directory.filter((p) => p.role === 'presenter');
-  const journalists = directory.filter((p) => p.role === 'journalist');
+  /** Où va le morceau glissé : avant celui-ci (null : à la fin) ; undefined : rien de glissé. */
+  const [moveAt, setMoveAt] = useState<string | null | undefined>(undefined);
+  useDirectory((x) => x.people);
   const [hist, setHist] = useState(false);
+  const show = useShow();
   useEffect(watchDirectory, []);
   if (!sel || !story || story.brk)
     return (
@@ -362,7 +388,7 @@ export function StoryView() {
     const items: MenuEntry[] = (['draft', 'review', 'ok'] as const).map((st) => ({
       label: t(STATUS_LABEL[st]),
       icon: s.status === st ? <Check size={14} /> : undefined,
-      disabled: st === 'ok' && !can('newsroom.validate'),
+      disabled: st === 'ok' && !mayValidate(show),
       onClick: () => patch({ status: st }),
     }));
     const r = e.currentTarget.getBoundingClientRect();
@@ -404,13 +430,13 @@ export function StoryView() {
         </div>
         <div className="nr-meta">
           <Dropdown value={s.kind} placeholder={t('Type')} options={kinds.map((k) => ({ value: k, label: k }))} onChange={(v) => patch({ kind: v })} disabled={!write} className="nr-kind" />
-          <span className="nr-chip">
+          <span className="nr-chip nr-pick" title={t('Presenter')}>
             <UserRound size={12} />
-            <Inline value={s.presenter} placeholder={t('Presenter')} readOnly={!write} width={110} list="nr-presenters" onCommit={(v) => patch({ presenter: v })} />
+            <PersonPick value={s.presenter} prefer="presenter" placeholder={t('Presenter')} disabled={!write} onChange={(v) => patch({ presenter: v })} />
           </span>
-          <span className="nr-chip" title={t('Assigned')}>
+          <span className="nr-chip nr-pick nr-assign" title={t('Assigned')}>
             <UserCheck size={12} />
-            <Inline value={s.assignee ?? ''} placeholder={t('Assigned')} readOnly={!write} width={110} list="nr-journalists" onCommit={(v) => patch({ assignee: v })} />
+            <PeoplePick list={names(s.assignee)} prefer="journalist" add="Assign" disabled={!write} onChange={(v) => patch({ assignee: v.join(', ') })} />
           </span>
           <span className="nr-chip">
             <Clock size={12} /> {t('Planned')}
@@ -435,7 +461,19 @@ export function StoryView() {
       </div>
       <div
         className={`nr-script${drop ? ' drop' : ''}`}
+        onDragEnd={() => setMoveAt(undefined)}
         onDragOver={(e) => {
+          if (write && e.dataTransfer.types.includes(BLK)) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            const el = (e.target as HTMLElement).closest('[data-ro]') as HTMLElement | null;
+            if (!el) return setMoveAt(null);
+            const id = el.dataset.ro!;
+            const r = el.getBoundingClientRect();
+            const i = s.blocks.findIndex((b) => b.id === id);
+            setMoveAt(e.clientY < r.top + r.height / 2 ? id : (s.blocks[i + 1]?.id ?? null));
+            return;
+          }
           if (!write || !(e.dataTransfer.types.includes(DRAG) || e.dataTransfer.types.includes('text/plain'))) return;
           e.preventDefault();
           setDrop(true);
@@ -446,10 +484,19 @@ export function StoryView() {
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node)) {
             setDrop(false);
+            setMoveAt(undefined);
             document.querySelectorAll('.nr-mos.over').forEach((x) => x.classList.remove('over'));
           }
         }}
         onDrop={(e) => {
+          const moved = e.dataTransfer.getData(BLK);
+          if (moved) {
+            e.preventDefault();
+            const before = moveAt ?? null;
+            setMoveAt(undefined);
+            if (write && moved !== before) void send([{ op: 'moveBlock', story: s.id, block: moved, before }]);
+            return;
+          }
           setDrop(false);
           document.querySelectorAll('.nr-mos.over').forEach((x) => x.classList.remove('over'));
           const el = e.dataTransfer.getData(DRAG);
@@ -478,16 +525,20 @@ export function StoryView() {
               <div className="nr-ins" />
               <div className="nr-items">
                 {g.map((b) => (
-                  <MosCard key={b.id} s={s} b={b} write={write} />
+                  <Reorder key={b.id} id={b.id} write={write} at={moveAt === b.id}>
+                    <MosCard s={s} b={b} write={write} />
+                  </Reorder>
                 ))}
               </div>
             </div>
           ) : (
-            <BlockRow key={g[0].id} s={s} b={g[0]} writer={writerOf(g[0])} rate={rate} write={write} />
+            <Reorder key={g[0].id} id={g[0].id} write={write} at={moveAt === g[0].id}>
+              <BlockRow s={s} b={g[0]} writer={writerOf(g[0])} rate={rate} write={write} />
+            </Reorder>
           ),
         )}
         {write && (
-          <div className="nr-add">
+          <div className={`nr-add${moveAt === null ? ' at' : ''}`}>
             <button type="button" className="st-btn small ghost" onClick={() => void send([{ op: 'addBlock', story: s.id }])}>
               <Plus size={13} /> {t('Text')}
             </button>
@@ -509,16 +560,6 @@ export function StoryView() {
         </span>
       </div>
       {hist && <HistoryDialog story={s.id} title={s.slug || t('Untitled')} onClose={() => setHist(false)} />}
-      <datalist id="nr-journalists">
-        {journalists.map((p) => (
-          <option key={p.id} value={p.name} />
-        ))}
-      </datalist>
-      <datalist id="nr-presenters">
-        {presenters.map((p) => (
-          <option key={p.id} value={p.name} />
-        ))}
-      </datalist>
     </section>
   );
 }

@@ -110,7 +110,7 @@ pub fn describe(op: &Op, doc: &Doc) -> Option<Entry> {
             mos: Some(false), ..
         } => e("", "room.unsend", Value::Null),
         Op::PatchRundown { .. } => e("", "rundown.patch", Value::Null),
-        Op::SendRoom { room } => e("", "room.send", json!({ "room": room })),
+        Op::SendRoom { room, .. } => e("", "room.send", json!({ "room": room })),
         Op::AirStart => e("", "air.start", Value::Null),
         Op::AirNext => e("", "air.next", Value::Null),
         Op::AirSet { story } => e(story, "air.set", Value::Null),

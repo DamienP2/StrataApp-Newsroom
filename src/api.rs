@@ -135,6 +135,20 @@ async fn reserve(
         .find(|r| r.id == id)
         .map(|r| r.name)
         .ok_or((StatusCode::NOT_FOUND, "unknown rundown".to_string()))?;
+    // Pour le plugin qui la remplit : le sujet et ceux qui le font (sa liste de tâches).
+    let about = s
+        .hub
+        .story(&id, &b.story)
+        .map(|st| {
+            let who: Vec<&str> = st
+                .assignee
+                .split(',')
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .collect();
+            json!({ "story": st.slug, "for": who }).to_string()
+        })
+        .unwrap_or_default();
     let o = crate::mos::reserve(
         &s,
         &b.connector,
@@ -142,6 +156,7 @@ async fn reserve(
         &group,
         b.secs.min(24 * 3600),
         &me.display,
+        &about,
     )
     .await
     .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;

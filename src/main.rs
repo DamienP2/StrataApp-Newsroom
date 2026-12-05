@@ -448,6 +448,9 @@ async fn main() {
         settings: RwLock::new(Settings::load(&data_dir)),
         shared: Mutex::new(None),
     });
+    if let Ok(all) = app.shows.all() {
+        app.hub.set_chiefs(&all);
+    }
     tracing::info!(
         "Strata Newsroom {} on {bind}, Core {core_url}",
         env!("CARGO_PKG_VERSION")

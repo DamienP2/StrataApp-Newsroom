@@ -559,8 +559,46 @@ pub fn ro_view(d: &Doc, mos_id: &str, room: Option<&[(String, String)]>) -> RoVi
         let (c, _) = obj_id.split_once(':')?;
         room?.iter().find(|(k, _)| k == c).map(|(_, id)| id.clone())
     };
+    // Une playlist Graphics par page (« A01 TITRES ») : dite dans le payload de chaque habillage.
+    let mut pages = std::collections::HashMap::new();
+    if r.gfx_pages {
+        let (mut part, mut n) = (0u8, 0u32);
+        for s in d.ordered().into_iter().filter(|s| !s.prep) {
+            if s.brk {
+                if n > 0 {
+                    part += 1;
+                    n = 0;
+                }
+                continue;
+            }
+            n += 1;
+            let page = format!("{}{n:02}", (b'A' + part % 26) as char);
+            pages.insert(
+                s.id.clone(),
+                format!("{page} {}", s.slug.to_uppercase())
+                    .trim()
+                    .to_string(),
+            );
+        }
+    }
+    let with_page = |m: &proto::MosItem, page: Option<&String>| -> proto::MosItem {
+        let mut m = m.clone();
+        if let Some(p) = page.filter(|_| m.obj_id.starts_with("graphics:")) {
+            for x in m.metadata.iter_mut() {
+                if !x.payload.contains(" playlist=\"") {
+                    x.payload = x.payload.replacen(
+                        "<strata ",
+                        &format!("<strata playlist=\"{}\" ", esc(p)),
+                        1,
+                    );
+                }
+            }
+        }
+        m
+    };
     let mut stories = Vec::new();
     for s in d.ordered().into_iter().filter(|s| s.timed()) {
+        let page = pages.get(&s.id);
         let mut out = format!(
             "<story><storyID>{}</storyID><storySlug>{}</storySlug>",
             esc(&s.id),
@@ -568,6 +606,7 @@ pub fn ro_view(d: &Doc, mos_id: &str, room: Option<&[(String, String)]>) -> RoVi
         );
         for b in &s.blocks {
             if let Some(m) = b.mos.as_ref().filter(|m| m.mos_id == mos_id) {
+                let m = &with_page(m, page);
                 match channel_of(&m.obj_id).filter(|_| m.channel.is_empty()) {
                     Some(channel) => out.push_str(&proto::item_xml(
                         &b.id,
@@ -818,6 +857,7 @@ pub async fn reserve(
     group: &str,
     secs: u32,
     by: &str,
+    about: &str,
 ) -> Result<MosObj, String> {
     let set = app.settings();
     let core = app.mos.core();
@@ -833,11 +873,12 @@ pub async fn reserve(
         id: crate::now_ms() % 1_000_000_000,
     };
     let body = format!(
-        "<mosObjCreate><objSlug>{}</objSlug><objGroup>{}</objGroup><objType>VIDEO</objType><objTB>25</objTB><objDur>{}</objDur><createdBy>{}</createdBy><description></description><mosExternalMetadata><mosScope>OBJECT</mosScope><mosSchema>urn:strata:connector</mosSchema><mosPayload><connector id=\"{}\"/></mosPayload></mosExternalMetadata></mosObjCreate>",
+        "<mosObjCreate><objSlug>{}</objSlug><objGroup>{}</objGroup><objType>VIDEO</objType><objTB>25</objTB><objDur>{}</objDur><createdBy>{}</createdBy><description>{}</description><mosExternalMetadata><mosScope>OBJECT</mosScope><mosSchema>urn:strata:connector</mosSchema><mosPayload><connector id=\"{}\"/></mosPayload></mosExternalMetadata></mosObjCreate>",
         esc(slug),
         esc(group),
         u64::from(secs) * 25,
         esc(by),
+        esc(about),
         esc(connector)
     );
     let reply = link.request(Port::Lower, &body).await?;

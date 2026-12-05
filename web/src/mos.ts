@@ -190,6 +190,29 @@ export function graphicsOrigin(): string | null {
   }
 }
 
+/** Le nom d'un canal (un lecteur, une sortie). */
+export function channelName(id: string): string {
+  if (!id) return '';
+  for (const c of useMos.getState().info?.connectors ?? []) {
+    const ch = c.channels.find((x) => x.id === id);
+    if (ch) return ch.name || ch.id;
+  }
+  return id;
+}
+
+/** Où extraire une place réservée chez LiveCut (null : LiveCut n'est pas là). */
+export function extractUrl(): string | null {
+  const p = useMos.getState().info?.plugins.find((x) => x.app === 'livecut');
+  if (!p) return null;
+  try {
+    const u = new URL(p.url, location.href);
+    u.pathname = `${u.pathname.replace(/\/+$/, '')}/extract`;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
 /** L'aperçu d'un synthé, dessiné par Graphics avec ses champs (null : Graphics n'est pas là). */
 export function graphicPreview(g: Gfx, w: number): string | null {
   const origin = graphicsOrigin();

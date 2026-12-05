@@ -2,7 +2,7 @@
 // relues quand quelqu'un en change une.
 import { create } from 'zustand';
 import { api } from './api';
-import { onEvent, useLive } from './live';
+import { can, onEvent, useLive } from './live';
 
 export interface Show {
   id: string;
@@ -16,6 +16,8 @@ export interface Show {
   template: string;
   graphics: string[];
   players: string[];
+  /** Les rédacteurs en chef : eux seuls valident les sujets. */
+  chiefs?: string[];
 }
 
 export const useShows = create<{ list: Show[] }>(() => ({ list: [] }));
@@ -45,6 +47,15 @@ export const showOf = (id?: string | null) => (id ? useShows.getState().list.fin
 export function useShow(): Show | undefined {
   const id = useLive((s) => s.rd?.show);
   return useShows((s) => s.list.find((x) => x.id === id));
+}
+
+/** Peut valider les sujets de cette émission : un de ses rédacteurs en chef (ou un administrateur) ;
+ *  sans rédacteur en chef nommé, le droit de valider. */
+export function mayValidate(show?: Show): boolean {
+  const chiefs = (show?.chiefs ?? []).map((c) => c.toLowerCase());
+  if (!chiefs.length) return can('newsroom.validate');
+  const u = useLive.getState().me?.user;
+  return !!u && (u.admin || [u.name, u.display].some((n) => !!n && chiefs.includes(n.toLowerCase())));
 }
 
 export const initials = (name: string) =>

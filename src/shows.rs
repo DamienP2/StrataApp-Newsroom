@@ -45,6 +45,8 @@ pub struct Show {
     pub graphics: Vec<String>,
     /// Les lecteurs vidéo (`<connecteur>/<canal>`).
     pub players: Vec<String>,
+    /// Les rédacteurs en chef (noms de l'annuaire) : eux seuls valident les sujets.
+    pub chiefs: Vec<String>,
     pub updated: u64,
 }
 
@@ -80,6 +82,7 @@ impl Show {
         list(&mut self.presenters, 20);
         list(&mut self.graphics, 200);
         list(&mut self.players, 40);
+        list(&mut self.chiefs, 20);
         Ok(())
     }
 }
@@ -166,6 +169,9 @@ fn db(e: String) -> (StatusCode, String) {
 }
 
 fn told(s: &App) {
+    if let Ok(all) = s.shows.all() {
+        s.hub.set_chiefs(&all);
+    }
     s.hub.notify(json!({ "t": "shows" }).to_string());
 }
 
