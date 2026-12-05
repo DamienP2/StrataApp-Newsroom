@@ -29,6 +29,16 @@ pub struct Rundown {
     pub rev: u64,
     /// Envoyé aux appareils MOS (le Core, les serveurs vidéo, le prompteur…).
     pub mos: bool,
+    /// À l'antenne : le sujet en cours.
+    pub air: Option<Air>,
+}
+
+/// Le sujet à l'antenne et depuis quand (ms Unix, heure du serveur).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Air {
+    pub story: String,
+    pub since: u64,
 }
 
 /// Un sujet, ou une pause (`brk`) qui sépare les parties du conducteur.
@@ -170,6 +180,16 @@ pub enum Op {
         #[serde(default)]
         mos: Option<bool>,
     },
+    /// L'antenne commence au premier sujet compté.
+    AirStart,
+    /// Le sujet compté suivant passe à l'antenne.
+    AirNext,
+    /// Ce sujet passe à l'antenne.
+    AirSet {
+        story: String,
+    },
+    /// Fin d'antenne.
+    AirStop,
 }
 
 /// Ce dont un changement a besoin, pour vérifier les droits.
@@ -181,6 +201,8 @@ pub enum Need {
     Rundown,
     /// Valider un sujet.
     Validate,
+    /// Piloter l'antenne.
+    Air,
 }
 
 impl Op {
@@ -193,6 +215,7 @@ impl Op {
             Op::PatchStory { fields, .. } if fields.status.as_deref() == Some("ok") => {
                 Need::Validate
             }
+            Op::AirStart | Op::AirNext | Op::AirSet { .. } | Op::AirStop => Need::Air,
             _ => Need::Write,
         }
     }
@@ -270,6 +293,15 @@ impl Doc {
             .iter_mut()
             .find(|s| s.id == id)
             .ok_or_else(|| "this story no longer exists".to_string())
+    }
+
+    /// Les sujets comptés à l'antenne (ni pauses ni hors antenne), dans l'ordre.
+    pub fn on_air(&self) -> Vec<String> {
+        self.ordered()
+            .into_iter()
+            .filter(|s| !s.brk && !s.float)
+            .map(|s| s.id.clone())
+            .collect()
     }
 
     /// Les sujets dans l'ordre du conducteur (ceux que l'ordre oublierait, à la fin).
@@ -384,6 +416,16 @@ impl Doc {
                 ch.stories.push(id);
             }
             Op::DeleteStory { id } => {
+                // Le sujet à l'antenne retiré : le suivant y passe.
+                if self.rundown.air.as_ref().is_some_and(|a| a.story == id) {
+                    let live = self.on_air();
+                    let next = live
+                        .iter()
+                        .position(|x| *x == id)
+                        .and_then(|i| live.get(i + 1))
+                        .cloned();
+                    self.rundown.air = next.map(|story| Air { story, since: now });
+                }
                 let n = self.stories.len();
                 self.stories.retain(|s| s.id != id);
                 if self.stories.len() == n {
@@ -548,6 +590,44 @@ impl Doc {
                 }
                 ch.rundown = true;
             }
+            Op::AirStart => {
+                let first = self
+                    .on_air()
+                    .into_iter()
+                    .next()
+                    .ok_or("no story to put on air")?;
+                self.rundown.air = Some(Air {
+                    story: first,
+                    since: now,
+                });
+                ch.rundown = true;
+            }
+            Op::AirNext => {
+                let live = self.on_air();
+                let cur = self.rundown.air.as_ref().ok_or("not on air")?;
+                let next = live
+                    .iter()
+                    .position(|x| *x == cur.story)
+                    .map_or(live.first(), |i| live.get(i + 1))
+                    .cloned()
+                    .ok_or("this is the last story")?;
+                self.rundown.air = Some(Air {
+                    story: next,
+                    since: now,
+                });
+                ch.rundown = true;
+            }
+            Op::AirSet { story } => {
+                if self.story_mut(&story)?.brk {
+                    return Err("a break does not go on air".into());
+                }
+                self.rundown.air = Some(Air { story, since: now });
+                ch.rundown = true;
+            }
+            Op::AirStop => {
+                self.rundown.air = None;
+                ch.rundown = true;
+            }
         }
         self.rundown.updated = now;
         self.rundown.rev += 1;
@@ -701,6 +781,39 @@ mod tests {
                 "a"
             )
             .is_err());
+    }
+
+    #[test]
+    fn on_air() {
+        let mut d = doc();
+        let a = add(&mut d, "A", None);
+        let b = add(&mut d, "B", Some(&a));
+        let c = add(&mut d, "C", Some(&b));
+        assert_eq!(Op::AirNext.need(), Need::Air);
+        assert!(d.apply(Op::AirNext, "a").is_err());
+        let fields = StoryFields {
+            float: Some(true),
+            ..StoryFields::default()
+        };
+        d.apply(
+            Op::PatchStory {
+                id: b.clone(),
+                fields,
+            },
+            "a",
+        )
+        .unwrap();
+        d.apply(Op::AirStart, "a").unwrap();
+        assert_eq!(d.rundown.air.as_ref().unwrap().story, a);
+        // B est hors antenne : on passe à C, le dernier.
+        d.apply(Op::AirNext, "a").unwrap();
+        assert_eq!(d.rundown.air.as_ref().unwrap().story, c);
+        assert!(d.apply(Op::AirNext, "a").is_err());
+        d.apply(Op::AirSet { story: a.clone() }, "a").unwrap();
+        d.apply(Op::DeleteStory { id: a }, "a").unwrap();
+        assert_eq!(d.rundown.air.as_ref().unwrap().story, c);
+        d.apply(Op::AirStop, "a").unwrap();
+        assert!(d.rundown.air.is_none());
     }
 
     #[test]

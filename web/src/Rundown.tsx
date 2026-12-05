@@ -1,12 +1,12 @@
 // Le conducteur : son choix, son minutage, ses sujets dans l'ordre (glisser pour déplacer, clic
 // droit pour le reste) et qui est dans chaque sujet.
 import { useEffect, useState } from 'react';
-import { ChevronDown, Clock, Copy, Eye, EyeOff, GripVertical, ListOrdered, Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
+import { ChevronDown, CircleDot, Clock, Copy, Eye, EyeOff, GripVertical, ListOrdered, Pencil, Plus, Radio, Repeat, SkipForward, Square, Trash2 } from 'lucide-react';
 import { Dropdown, Empty, Modal, confirmDialog, locale, openContextMenu, promptDialog, t, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { can, loadList, open, select, send, useLive, type Rundown, type Story } from './live';
-import { Avatar, StatusBadge } from './parts';
-import { actual, dayLabel, est, fmt, hm, hms, onAir, pages, parseHm, today } from './time';
+import { Avatar, StatusBadge, useServerNow } from './parts';
+import { actual, dayLabel, daySecs, est, fmt, hm, hms, onAir, pages, parseHm, today } from './time';
 
 /** Créer un conducteur, ou changer son nom et ses horaires. */
 function RundownDialog({ edit, onClose }: { edit?: Rundown; onClose: () => void }) {
@@ -88,6 +88,60 @@ function RundownDialog({ edit, onClose }: { edit?: Rundown; onClose: () => void 
 }
 
 /** Le choix du conducteur (les sept derniers jours et la suite). */
+/** À l'antenne, la fin et l'écart d'après l'heure : le reste du sujet en cours puis les suivants. */
+function LiveEnd({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: number }) {
+  const now = useServerNow(1000);
+  const air = rd.air!;
+  const live = stories.filter(onAir);
+  const i = live.findIndex((x) => x.id === air.story);
+  const cur = live[i];
+  const rest = Math.max(0, (cur ? est(cur, rate) : 0) - (now - air.since) / 1000) + live.slice(i + 1).reduce((n, s) => n + est(s, rate), 0);
+  let end = daySecs(now) + rest;
+  if (end < rd.start - 43200) end += 86400;
+  const diff = end - rd.end;
+  return (
+    <>
+      <div>
+        {t('Over/under')}
+        <b className={diff > 0 ? 'over' : 'under'}>{fmt(diff, true)}</b>
+      </div>
+      <div>
+        {t('Ends')}
+        <b>{hms(end)}</b>
+      </div>
+    </>
+  );
+}
+
+/** Le bandeau de l'antenne : le sujet en cours, son temps restant, le suivant. */
+function OnAirBar({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: number }) {
+  const now = useServerNow();
+  const air = rd.air!;
+  const live = stories.filter(onAir);
+  const s = stories.find((x) => x.id === air.story);
+  const i = live.findIndex((x) => x.id === air.story);
+  const next = live[i + 1];
+  const left = (s ? est(s, rate) : 0) - Math.max(0, now - air.since) / 1000;
+  return (
+    <div className="nr-onair">
+      <span className="tag">{t('ON AIR')}</span>
+      <b>{s?.slug || t('Untitled')}</b>
+      <span className={`clk${left < 0 ? ' neg' : ''}`}>{left < 0 ? fmt(left, true) : fmt(left)}</span>
+      <span className="st-spacer" />
+      {next && (
+        <small>
+          {t('Next')} : {next.slug || t('Untitled')}
+        </small>
+      )}
+      {can('newsroom.air') && next && (
+        <button type="button" className="st-btn small" onClick={() => void send([{ op: 'airNext' }])}>
+          <SkipForward size={14} /> {t('Next')}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function Picker({ onNew, onEdit }: { onNew: () => void; onEdit: () => void }) {
   const rd = useLive((s) => s.rd);
   const list = useLive((s) => s.list);
@@ -184,6 +238,7 @@ export function RundownView() {
   const planned = live.reduce((n, s) => n + s.plan, 0);
   const total = live.reduce((n, s) => n + est(s, rate), 0);
   const diff = total - (rd.end - rd.start);
+  const airIdx = rd.air ? live.findIndex((s) => s.id === rd.air!.story) : -1;
   const others = (id: string) => {
     const seen = new Map<string, string>();
     for (const p of people) if (p.rd === rd.id && p.story === id && p.id !== me?.user.id) seen.set(p.id, p.name);
@@ -201,6 +256,8 @@ export function RundownView() {
       items.push({ label: t('Add a break after'), icon: <Repeat size={14} />, onClick: () => void add(s.id, true) });
       items.push({ label: t('Duplicate'), icon: <Copy size={14} />, onClick: () => void duplicate(s) });
     }
+    if (rd.air && !s.brk && can('newsroom.air') && s.id !== rd.air.story)
+      items.push({ label: t('Put on air'), icon: <Radio size={14} />, onClick: () => void send([{ op: 'airSet', story: s.id }]) });
     if (s.brk && build) items.push({ label: t('Rename'), icon: <Pencil size={14} />, onClick: () => void renameBreak(s) });
     if (!s.brk && can('newsroom.write'))
       items.push({
@@ -265,6 +322,11 @@ export function RundownView() {
     <section className="nr-rd">
       <div className="nr-rdhead">
         <Picker onNew={() => setDialog('new')} onEdit={() => setDialog('edit')} />
+        {can('newsroom.air') && (
+          <button type="button" className={`st-btn small${rd.air ? ' danger-solid' : ''}`} onClick={() => void send([{ op: rd.air ? 'airStop' : 'airStart' }])}>
+            {rd.air ? <Square size={13} /> : <CircleDot size={13} />} {rd.air ? t('End of broadcast') : t('Go on air')}
+          </button>
+        )}
         <button type="button" className="nr-chip" title={t('Send to the MOS devices')} disabled={!can('newsroom.rundown')} onClick={() => void send([{ op: 'patchRundown', mos: !rd.mos }])}>
           <span className={`st-dot ${rd.mos ? 'ok' : 'off'}`} /> MOS
         </button>
@@ -277,16 +339,23 @@ export function RundownView() {
             {t('Estimated')}
             <b>{fmt(total)}</b>
           </div>
-          <div>
-            {t('Over/under')}
-            <b className={diff > 0 ? 'over' : 'under'}>{fmt(diff, true)}</b>
-          </div>
-          <div>
-            {t('Ends')}
-            <b>{hms(rd.start + total)}</b>
-          </div>
+          {rd.air ? (
+            <LiveEnd rd={rd} stories={stories} rate={rate} />
+          ) : (
+            <>
+              <div>
+                {t('Over/under')}
+                <b className={diff > 0 ? 'over' : 'under'}>{fmt(diff, true)}</b>
+              </div>
+              <div>
+                {t('Ends')}
+                <b>{hms(rd.start + total)}</b>
+              </div>
+            </>
+          )}
         </div>
       </div>
+      {rd.air && <OnAirBar rd={rd} stories={stories} rate={rate} />}
       <div className="nr-table">
         <div className="nr-row h">
           <span />
@@ -310,10 +379,12 @@ export function RundownView() {
           const at = clock;
           if (onAir(s)) clock += est(s, rate);
           const eds = others(s.id);
+          const li = live.indexOf(s);
+          const airCls = !rd.air ? '' : s.id === rd.air.story ? ' air' : li > -1 && li < airIdx ? ' done' : '';
           return (
             <div
               key={s.id}
-              className={`nr-row${sel === s.id ? ' sel' : ''}${s.float ? ' float' : ''}${over === s.id ? ' drop' : ''}${drag === s.id ? ' dragging' : ''}`}
+              className={`nr-row${airCls}${sel === s.id ? ' sel' : ''}${s.float ? ' float' : ''}${over === s.id ? ' drop' : ''}${drag === s.id ? ' dragging' : ''}`}
               onClick={() => select(s.id)}
               onContextMenu={(e) => rowMenu(e, s)}
               {...dnd(s.id)}

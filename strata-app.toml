@@ -1,6 +1,6 @@
 id = "newsroom"
 name = "Strata Newsroom"
-version = "0.2.0"
+version = "0.3.0"
 icon = "newspaper"
 port = 8104
 access = "/strata/access"
@@ -38,3 +38,8 @@ name = "Valider les sujets"
 id = "newsroom.manage"
 group = "Rédaction"
 name = "Créer et supprimer les conducteurs"
+
+[[rights]]
+id = "newsroom.air"
+group = "Rédaction"
+name = "Piloter l'antenne et le prompteur"

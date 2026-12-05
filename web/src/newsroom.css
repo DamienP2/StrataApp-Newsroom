@@ -124,6 +124,34 @@ button.nr-chip { cursor: pointer; } button.nr-chip:hover:not(:disabled) { color:
 .nr-clip b { font-size: 12.5px; display: block; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nr-clip small { font-size: 11px; color: var(--text-3); }
 
+/* Antenne */
+.nr-row { position: relative; }
+.nr-row.air { background: var(--live-soft); }
+.nr-row.air::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--live); }
+.nr-row.done { opacity: .5; }
+.nr-onair { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--live-soft); border-bottom: 1px solid var(--line); }
+.nr-onair .tag { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; color: #fff; background: var(--live); border-radius: 4px; padding: 2px 6px; }
+.nr-onair b { font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nr-onair .clk { font: 600 18px var(--mono); font-variant-numeric: tabular-nums; }
+.nr-onair .clk.neg { color: var(--t-red); }
+.nr-onair small { color: var(--text-2); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nr-onair .st-spacer { flex: 1; }
+
+/* Prompteur */
+.nr-prompt { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #000; color: #fff; }
+.nr-prompt.screen { height: 100%; cursor: none; }
+.nr-pbar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); color: var(--text); }
+.nr-pbar .sp { flex: 1; }
+.nr-pscroll { flex: 1; overflow: hidden; position: relative; }
+.nr-ptext { position: absolute; left: 12%; right: 12%; top: 0; padding-bottom: 100vh; font-size: clamp(28px, 4vw, 96px); line-height: 1.35; font-weight: 600; will-change: transform; transform-origin: center top; }
+.nr-ptext .ps { padding-bottom: 1.2em; }
+.nr-ptext .ps h3 { font-size: .45em; color: #ffd84d; letter-spacing: .06em; margin: 0 0 .4em; font-weight: 700; text-transform: uppercase; }
+.nr-ptext .ps.cur h3 { color: #ff6b6b; }
+.nr-ptext p { margin: 0 0 .4em; white-space: pre-wrap; }
+.nr-ptext i { color: #8fa3ff; font-style: normal; font-size: .55em; display: block; margin-bottom: .2em; }
+.nr-pline { position: absolute; left: 0; right: 0; top: 30%; height: 0; border-top: 2px solid rgba(255,255,255,.25); pointer-events: none; }
+.nr-pline::before { content: ''; position: absolute; left: 14px; top: -9px; border: 8px solid transparent; border-left: 12px solid #ffd84d; }
+
 /* Fenêtres */
 .nr-form { display: flex; flex-direction: column; gap: 12px; }
 .nr-form label { display: grid; grid-template-columns: 180px 1fr; align-items: center; gap: 12px; font-size: 13px; color: var(--text-2); }

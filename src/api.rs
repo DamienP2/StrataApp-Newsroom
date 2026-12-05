@@ -112,6 +112,7 @@ async fn me(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> Json<Val
         "newsroom.rundown",
         "newsroom.validate",
         "newsroom.manage",
+        "newsroom.air",
     ]
     .into_iter()
     .filter(|r| me.can(r))

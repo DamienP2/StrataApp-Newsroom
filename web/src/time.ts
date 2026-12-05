@@ -1,5 +1,6 @@
 // Le minutage : durée lue d'un texte, durées du conducteur, pages, heures.
 import type { Block, Story } from './live';
+import { serverTz } from './servertime';
 
 export const words = (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0);
 
@@ -95,4 +96,16 @@ export function colorOf(id: string): string {
 export function initials(name: string): string {
   const p = name.trim().split(/[\s._-]+/).filter(Boolean);
   return ((p[0]?.[0] ?? '?') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
+}
+
+/** Les secondes depuis minuit d'un instant (ms), dans le fuseau du serveur. */
+export function daySecs(ms: number): number {
+  try {
+    const p = new Intl.DateTimeFormat('en-GB', { timeZone: serverTz(), hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms));
+    const n = (k: string) => Number(p.find((x) => x.type === k)?.value ?? 0);
+    return n('hour') * 3600 + n('minute') * 60 + n('second');
+  } catch {
+    const d = new Date(ms);
+    return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
+  }
 }

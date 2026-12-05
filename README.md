@@ -19,3 +19,11 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 - Dans Strata Core › MOS, l'adresse de la rédaction est `127.0.0.1:10641`.
 - Panneau de droite : les objets de chaque appareil (mosReqAll) et les plugins HTML5 (ceux des
   plugins Strata, puis ceux des réglages), qui envoient leurs éléments par postMessage (`ncsItem`).
+
+## Antenne et prompteur
+
+- « Antenne » (droit « Piloter l'antenne et le prompteur ») : le sujet en cours, son temps restant,
+  le suivant ; la fin et l'écart suivent l'heure du serveur. Tout le monde le voit en direct.
+- Prompteur (rail de gauche) : défilement (Espace, flèches pour la vitesse, Page suivante /
+  précédente), miroir. « Écran » ouvre l'écran du plateau (`/?screen=1&rd=<conducteur>`), qui
+  suit le pilote depuis n'importe quel poste ; double-clic pour le plein écran.

@@ -73,6 +73,8 @@ export interface Rundown {
   end: number;
   order: string[];
   mos?: boolean;
+  /** À l'antenne : le sujet en cours, depuis quand (ms, heure du serveur). */
+  air?: { story: string; since: number } | null;
   rev: number;
   by: string;
 }
@@ -107,7 +109,11 @@ export type Op =
   | { op: 'moveBlock'; story: string; block: string; before?: string | null }
   | { op: 'addMos'; story: string; after?: string | null; xml: string }
   | { op: 'replaceMos'; story: string; block: string; xml: string }
-  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean };
+  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean }
+  | { op: 'airStart' }
+  | { op: 'airNext' }
+  | { op: 'airSet'; story: string }
+  | { op: 'airStop' };
 
 export type StoryPatch = Extract<Op, { op: 'patchStory' }>['fields'];
 
@@ -266,9 +272,35 @@ function where() {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'where', rd: rd?.id ?? null, story: sel, block }));
 }
 
+/** Où en est le prompteur : le sujet à la ligne de lecture, la part lue de ce sujet. */
+export interface PromptState {
+  rd: string;
+  story: string;
+  at: number;
+  playing: boolean;
+  speed: number;
+  mirror: boolean;
+}
+
+const promptSubs = new Set<(p: PromptState) => void>();
+
+/** Suit le prompteur piloté depuis une autre fenêtre. */
+export function onPrompt(f: (p: PromptState) => void): () => void {
+  promptSubs.add(f);
+  return () => promptSubs.delete(f);
+}
+
+/** Dit aux autres fenêtres où en est le prompteur. */
+export function sendPrompt(p: PromptState) {
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'prompt', ...p }));
+}
+
 function onMessage(m: { t: string; rd?: string; rundown?: Rundown; stories?: Story[]; removed?: string[]; people?: Person[] }) {
   const s = get();
   switch (m.t) {
+    case 'prompt':
+      if (s.rd?.id === m.rd) promptSubs.forEach((f) => f(m as unknown as PromptState));
+      break;
     case 'presence':
       set({ people: m.people ?? [] });
       break;

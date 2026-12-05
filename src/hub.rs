@@ -34,6 +34,8 @@ use crate::{
 pub struct Msg {
     pub rd: Option<String>,
     pub text: String,
+    /// La fenêtre qui l'a envoyé (0 : personne), qui ne le reçoit pas.
+    pub from: u64,
 }
 
 /// Quelqu'un de connecté (une fenêtre ouverte).
@@ -54,6 +56,8 @@ struct Inner {
     docs: HashMap<String, Doc>,
     people: BTreeMap<u64, Person>,
     next: u64,
+    /// Le dernier état du prompteur de chaque conducteur (pour un écran qui s'ouvre).
+    prompts: HashMap<String, String>,
 }
 
 pub struct Hub {
@@ -115,6 +119,7 @@ impl Hub {
                 store,
                 docs: HashMap::new(),
                 people: BTreeMap::new(),
+                prompts: HashMap::new(),
                 next: 1,
             }),
             tx,
@@ -178,7 +183,28 @@ impl Hub {
         let _ = self.tx.send(Arc::new(Msg {
             rd: rd.map(str::to_string),
             text,
+            from: 0,
         }));
+    }
+
+    /// Le prompteur piloté depuis une fenêtre : les autres (écrans du plateau) le suivent.
+    pub fn prompt(&self, conn: u64, p: &Prompt) {
+        let text = json!({ "t": "prompt", "rd": p.rd, "story": p.story, "at": p.at.clamp(0.0, 1.0), "playing": p.playing, "speed": p.speed.min(9), "mirror": p.mirror }).to_string();
+        self.inner
+            .lock()
+            .unwrap()
+            .prompts
+            .insert(p.rd.clone(), text.clone());
+        let _ = self.tx.send(Arc::new(Msg {
+            rd: Some(p.rd.clone()),
+            text,
+            from: conn,
+        }));
+    }
+
+    /// Le dernier état du prompteur d'un conducteur.
+    pub fn last_prompt(&self, rd: &str) -> Option<String> {
+        self.inner.lock().unwrap().prompts.get(rd).cloned()
     }
 
     pub fn list(&self, from: Option<&str>) -> ApiResult<Vec<RundownInfo>> {
@@ -279,6 +305,7 @@ impl Hub {
                 Need::Write => "newsroom.write",
                 Need::Rundown => "newsroom.rundown",
                 Need::Validate => "newsroom.validate",
+                Need::Air => "newsroom.air",
             };
             if !me.can(right) {
                 return Err(fail(
@@ -426,6 +453,22 @@ impl Hub {
     }
 }
 
+/// Où en est le prompteur : le sujet à la ligne de lecture et la part déjà lue de ce sujet.
+#[derive(Deserialize)]
+pub struct Prompt {
+    pub rd: String,
+    #[serde(default)]
+    pub story: String,
+    #[serde(default)]
+    pub at: f64,
+    #[serde(default)]
+    pub playing: bool,
+    #[serde(default)]
+    pub speed: u8,
+    #[serde(default)]
+    pub mirror: bool,
+}
+
 #[derive(Deserialize)]
 struct Where {
     t: String,
@@ -456,6 +499,7 @@ async fn run(app: Arc<App>, me: User, sock: WebSocket) {
     let mut sub = app.hub.subscribe();
     let conn = app.hub.join(&me);
     let can_write = me.can("newsroom.write");
+    let can_air = me.can("newsroom.air");
     let mut rd: Option<String> = None;
     let mut ping = tokio::time::interval(Duration::from_secs(25));
     loop {
@@ -464,8 +508,20 @@ async fn run(app: Arc<App>, me: User, sock: WebSocket) {
                 Some(Ok(Message::Text(t))) => {
                     if let Ok(w) = serde_json::from_str::<Where>(&t) {
                         if w.t == "where" {
+                            let opened = w.rd.is_some() && w.rd != rd;
                             rd = w.rd.clone();
                             app.hub.set_where(conn, w.rd, w.story, if can_write { w.block } else { None });
+                            if let Some(last) = rd.as_deref().filter(|_| opened).and_then(|r| app.hub.last_prompt(r)) {
+                                if tx.send(Message::Text(last.into())).await.is_err() {
+                                    break;
+                                }
+                            }
+                        } else if w.t == "prompt" && can_air {
+                            if let Ok(p) = serde_json::from_str::<Prompt>(&t) {
+                                if rd.as_deref() == Some(p.rd.as_str()) {
+                                    app.hub.prompt(conn, &p);
+                                }
+                            }
                         }
                     }
                 }
@@ -474,7 +530,7 @@ async fn run(app: Arc<App>, me: User, sock: WebSocket) {
             },
             e = sub.recv() => match e {
                 Ok(m) => {
-                    if (m.rd.is_none() || m.rd == rd) && tx.send(Message::Text(m.text.clone().into())).await.is_err() {
+                    if (m.rd.is_none() || m.rd == rd) && m.from != conn && tx.send(Message::Text(m.text.clone().into())).await.is_err() {
                         break;
                     }
                 }
