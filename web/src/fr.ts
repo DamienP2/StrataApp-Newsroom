@@ -94,8 +94,6 @@ export const fr: Record<string, string> = {
   'Live link': 'Duplex',
   'Notes': 'Notes',
   'Add to {name}': 'Ajouter à {name}',
-  'Previous day': 'Jour précédent',
-  'Next day': 'Jour suivant',
   'Today': "Aujourd'hui",
   'All sources': 'Toutes les sources',
   'Create a story in {name}': 'Créer un sujet dans {name}',
@@ -103,4 +101,8 @@ export const fr: Record<string, string> = {
   'Copied': 'Copié',
   'Copy failed': 'Copie impossible',
   'No wires': 'Aucune dépêche',
+  'Week': 'Semaine',
+  'Previous': 'Précédent',
+  'Open in {name}': 'Ouvrir dans {name}',
+  'This rundown no longer exists': "Ce conducteur n'existe plus",
 };

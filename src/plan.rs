@@ -1,7 +1,7 @@
 //! Le planning : les sujets à couvrir, jour par jour, du premier jet au sujet prêt (idée, affecté,
 //! en tournage, prêt), avec leur lieu, leur équipe, leurs journalistes et s'il y a un duplex.
 //!
-//! - `GET /api/plans?day=` : ceux d'un jour ;
+//! - `GET /api/plans?day=` : ceux d'un jour ; `?from=&to=` : ceux de plusieurs (31 au plus) ;
 //! - `POST /api/plans`, `PUT /api/plans/{id}`, `DELETE /api/plans/{id}` (droit
 //!   `newsroom.plan`) ; chaque changement est dit à tous (`{"t":"plans","day":…}`).
 use axum::{
@@ -39,6 +39,10 @@ pub struct Plan {
     /// Un duplex est prévu.
     pub live: bool,
     pub notes: String,
+    /// Le sujet du conducteur fait à partir de celui-ci (vide : aucun).
+    pub story: String,
+    pub rundown: String,
+    pub rundown_name: String,
     pub created: u64,
     pub updated: u64,
     pub by: String,
@@ -58,6 +62,9 @@ impl Plan {
         self.place = cut(&self.place, 120);
         self.team = cut(&self.team, 120);
         self.notes = self.notes.chars().take(10_000).collect();
+        self.story = cut(&self.story, 40);
+        self.rundown = cut(&self.rundown, 40);
+        self.rundown_name = cut(&self.rundown_name, 120);
         self.people = self
             .people
             .iter()
@@ -100,18 +107,19 @@ impl Plans {
         Ok(Plans { db: Mutex::new(db) })
     }
 
-    pub fn day(&self, day: &str) -> Result<Vec<Plan>, String> {
+    /// Ceux des jours `from` à `to` (compris).
+    pub fn days(&self, from: &str, to: &str) -> Result<Vec<Plan>, String> {
         let db = self.db.lock().unwrap();
         let mut q = db
-            .prepare("SELECT json FROM plans WHERE day = ?1")
+            .prepare("SELECT json FROM plans WHERE day >= ?1 AND day <= ?2")
             .map_err(err)?;
         let rows = q
-            .query_map(params![day], |r| r.get::<_, String>(0))
+            .query_map(params![from, to], |r| r.get::<_, String>(0))
             .map_err(err)?;
         let mut out: Vec<Plan> = rows
             .filter_map(|j| j.ok().and_then(|j| serde_json::from_str(&j).ok()))
             .collect();
-        out.sort_by_key(|p| p.created);
+        out.sort_by(|a, b| a.day.cmp(&b.day).then(a.created.cmp(&b.created)));
         Ok(out)
     }
 
@@ -173,7 +181,26 @@ fn told(s: &App, day: &str) {
 
 #[derive(Deserialize)]
 struct DayQ {
+    #[serde(default)]
     day: String,
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    to: String,
+}
+
+/// Les jours d'écart entre deux dates valides (AAAA-MM-JJ).
+fn span(from: &str, to: &str) -> i64 {
+    let n = |d: &str| -> i64 {
+        let p: Vec<i64> = d.split('-').filter_map(|x| x.parse().ok()).collect();
+        let (y, m, d) = (p[0], p[1], p[2]);
+        let y = if m <= 2 { y - 1 } else { y };
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+        era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy
+    };
+    n(to) - n(from)
 }
 
 async fn list(
@@ -182,10 +209,20 @@ async fn list(
     Query(q): Query<DayQ>,
 ) -> ApiResult<Json<Value>> {
     need(&me, "newsroom.access")?;
-    if !valid_day(&q.day) {
+    let (from, to) = if q.day.is_empty() {
+        (q.from, q.to)
+    } else {
+        (q.day.clone(), q.day)
+    };
+    if !valid_day(&from) || !valid_day(&to) {
         return Err((StatusCode::BAD_REQUEST, "day: AAAA-MM-JJ".into()));
     }
-    Ok(Json(json!({ "plans": s.plans.day(&q.day).map_err(db)? })))
+    if !(0..31).contains(&span(&from, &to)) {
+        return Err((StatusCode::BAD_REQUEST, "31 days at most".into()));
+    }
+    Ok(Json(
+        json!({ "plans": s.plans.days(&from, &to).map_err(db)? }),
+    ))
 }
 
 async fn create(
@@ -263,8 +300,11 @@ mod tests {
         assert_eq!(p.stage, "idea");
         assert_eq!(p.people, ["Thomas"]);
         ps.put(&p).unwrap();
-        assert_eq!(ps.day("2026-12-05").unwrap().len(), 1);
-        assert!(ps.day("2026-12-06").unwrap().is_empty());
+        assert_eq!(ps.days("2026-12-05", "2026-12-05").unwrap().len(), 1);
+        assert_eq!(ps.days("2026-11-30", "2026-12-06").unwrap().len(), 1);
+        assert!(ps.days("2026-12-06", "2026-12-12").unwrap().is_empty());
+        assert_eq!(span("2026-11-30", "2026-12-06"), 6);
+        assert_eq!(span("2026-12-28", "2027-01-03"), 6);
         ps.delete("p1").unwrap();
         assert!(ps.get("p1").unwrap().is_none());
         let mut bad = Plan {

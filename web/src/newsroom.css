@@ -192,3 +192,9 @@ button.nr-chip { cursor: pointer; } button.nr-chip:hover:not(:disabled) { color:
 .nr-wprev p { font-size: 14.5px; line-height: 1.65; color: var(--text-2); max-width: 760px; margin: 0 0 10px; }
 .nr-wprev .acts { display: flex; gap: 8px; margin-top: 16px; }
 .nr-badge { position: absolute; top: 2px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--live); color: #fff; font-size: 9.5px; font-weight: 700; line-height: 16px; text-align: center; }
+.nr-kanban.week { grid-template-columns: repeat(7, minmax(150px, 1fr)); gap: 10px; }
+.nr-kanban.week .nr-col > header button { border: 0; background: none; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; }
+.nr-kanban.week .nr-col > header button:hover { color: var(--text); }
+.nr-kanban.week .nr-col > header button.today { color: var(--accent-2); }
+.nr-stage { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
+.nr-stage.ready { color: var(--accent-2); }

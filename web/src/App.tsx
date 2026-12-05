@@ -163,16 +163,16 @@ function Main({ me }: { me: Me }) {
           <button type="button" className={view === 'rundown' ? 'on' : ''} title={t('Rundowns')} aria-label={t('Rundowns')} onClick={() => go('rundown')}>
             <ListOrdered size={19} />
           </button>
-          <span className="nr-rail-sep" />
-          <button type="button" className={view === 'prompter' ? 'on' : ''} title={t('Prompter')} aria-label={t('Prompter')} onClick={() => go('prompter')}>
-            <ScrollText size={18} />
-          </button>
           <button type="button" className={view === 'planning' ? 'on' : ''} title={t('Planning')} aria-label={t('Planning')} onClick={() => go('planning')}>
             <CalendarDays size={18} />
           </button>
           <button type="button" className={view === 'wires' ? 'on' : ''} title={t('Wires')} aria-label={t('Wires')} onClick={() => go('wires')}>
             <Rss size={18} />
             {unread > 0 && <span className="nr-badge">{unread > 99 ? '99+' : unread}</span>}
+          </button>
+          <span className="nr-rail-sep" />
+          <button type="button" className={view === 'prompter' ? 'on' : ''} title={t('Prompter')} aria-label={t('Prompter')} onClick={() => go('prompter')}>
+            <ScrollText size={18} />
           </button>
           <span className="st-spacer" />
           <span className="nr-rail-sep" />
