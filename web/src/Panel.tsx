@@ -18,6 +18,7 @@ function Objects({ d }: { d: Device }) {
   const [q, setQ] = useState('');
   const [list, setList] = useState<MosObj[]>([]);
   const canAdd = useLive((s) => !!s.rd) && can('newsroom.write');
+  const admin = useLive((s) => !!s.me?.user.admin);
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -68,7 +69,7 @@ function Objects({ d }: { d: Device }) {
       })}
       {!list.length && (
         <div className="nr-pempty">
-          <Empty icon={Database} text={d.connected ? t('No object') : d.error || t('Not connected')} />
+          <Empty icon={Database} text={d.connected ? t('No object') : t('Device unreachable')}>{!d.connected && admin && d.error && <small className="nr-errdetail">{d.error}</small>}</Empty>
         </div>
       )}
     </>

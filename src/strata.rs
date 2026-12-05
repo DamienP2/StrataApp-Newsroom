@@ -36,6 +36,7 @@ fn doc(s: &App, fr: bool) -> Value {
             "fields": [
                 { "key": "readRate", "type": "number", "label": w("Reading speed", "Vitesse de lecture"), "value": c.read_rate, "min": 60, "max": 400, "step": 5, "unit": w("words/min", "mots/min") },
                 { "key": "kinds", "type": "text", "label": w("Story types", "Types de sujet"), "value": c.kinds.join(", "), "placeholder": "CAM, SUJET, DUPLEX" },
+                { "key": "heldKinds", "type": "text", "label": w("Types with a held duration", "Types à durée tenue"), "value": c.held_kinds.join(", "), "placeholder": "DUPLEX, PLATEAU, ITW" },
             ],
         }],
     }, {
@@ -137,6 +138,11 @@ async fn put_settings(
             "kinds" => {
                 if let Some(t) = v.as_str() {
                     c.kinds = t.split([',', ';', '\n']).map(str::to_string).collect();
+                }
+            }
+            "heldKinds" => {
+                if let Some(t) = v.as_str() {
+                    c.held_kinds = t.split([',', ';', '\n']).map(str::to_string).collect();
                 }
             }
             "ncsId" => {

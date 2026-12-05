@@ -106,14 +106,7 @@ export function withMosId(xml: string, mosId: string): string {
   return head + item;
 }
 
-/** Le type d'un élément pour sa couleur : celui donné (à fournir), sinon d'après le plugin Strata
- *  qui l'a fait (`graphics:` synthé, `livecut:` vidéo), sinon le type de l'objet. */
-export function elKind(objId: string, kind = ''): string {
-  if (kind === 'VIDEO' || kind === 'CG' || kind === 'LIVE' || kind === 'AUDIO') return kind;
-  if (objId.startsWith('graphics:')) return 'CG';
-  if (objId.startsWith('livecut:')) return 'VIDEO';
-  return '';
-}
+export { elKind } from './time';
 
 /** Un champ d'un synthé de Graphics (son libellé et son type, si Graphics les a donnés). */
 export interface GfxField {

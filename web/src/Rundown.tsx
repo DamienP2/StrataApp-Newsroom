@@ -1,7 +1,8 @@
 // Le conducteur : son choix, son minutage, ses sujets dans l'ordre (glisser pour déplacer, clic
 // droit pour le reste) et qui est dans chaque sujet.
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  AlertTriangle,
   Box,
   Check,
   ChevronDown,
@@ -19,6 +20,7 @@ import {
   LayoutTemplate,
   Layers,
   ListOrdered,
+  Lock,
   Mic,
   MoreVertical,
   Pencil,
@@ -39,9 +41,9 @@ import { api } from './api';
 import { HistoryDialog } from './History';
 import { can, loadList, open, select, send, useLive, type Block, type Op, type Rundown, type Story } from './live';
 import { dropItem, elKind, isItem } from './mos';
-import { Avatar, StatusBadge, useServerNow } from './parts';
+import { Avatar, StatusBadge, gapCls, itemState, useServerNow } from './parts';
 import { usePref } from './prefs';
-import { actual, clipSecs, dayLabel, daySecs, est, fmt, hm, hms, mosSecs, onAir, pages, parseHm, speakSecs, today } from './time';
+import { actual, clipSecs, dayLabel, daySecs, est, fmt, held, hm, hms, mosSecs, onAir, pages, parseHm, speakSecs, today } from './time';
 
 /** Ce qu'une case de la ligne reçoit. */
 interface Cell {
@@ -52,44 +54,55 @@ interface Cell {
   tm?: { at: number; cume: number; back: number };
   eds: [string, string][];
   build: boolean;
+  /** Le présentateur par défaut du conducteur. */
+  dp: string;
 }
 
 const EL_ICON: Record<string, LucideIcon> = { VIDEO: Film, CG: Layers, LIVE: Radio, AUDIO: Mic };
 
-/** Les éléments d'un sujet en icônes : la consigne caméra, puis chaque élément (à fournir en pâle). */
+/** Un élément pas prêt : à fournir, ou que son appareil dit pas prêt ou en erreur. */
+const pending = (b: Block) => !!b.mos && (!b.mos.mosId || ['NOT READY', 'ERROR'].includes(b.mos.status.toUpperCase()));
+const hasPending = (s: Story) => s.blocks.some(pending);
+
+/** Les éléments d'un sujet en icônes : la consigne caméra, puis chaque élément (à fournir en pâle)
+ *  avec l'état dit par son appareil. */
 function Items({ s }: { s: Story }) {
-  const out: { key: string; Icon: LucideIcon; todo: boolean; tip: string; k: string }[] = [];
+  const out: { key: string; Icon: LucideIcon; todo: boolean; tip: string; k: string; st: string }[] = [];
   const cam = s.blocks.find((b) => b.kind === 'text' && b.cam);
-  if (cam) out.push({ key: 'cam', Icon: Video, todo: false, tip: cam.cam, k: 'CAM' });
+  if (cam) out.push({ key: 'cam', Icon: Video, todo: false, tip: cam.cam, k: 'CAM', st: '' });
   for (const b of s.blocks as Block[]) {
     if (b.kind !== 'mos' || !b.mos) continue;
     const todo = !b.mos.mosId;
     const k = elKind(b.mos.objId, b.mos.kind);
-    out.push({ key: b.id, Icon: EL_ICON[k] || Box, todo, k, tip: `${b.mos.slug}${mosSecs(b) ? ` · ${fmt(mosSecs(b))}` : ''}` });
+    const [st, label] = todo ? ['', 'To supply'] : itemState(b.mos.status);
+    out.push({ key: b.id, Icon: EL_ICON[k] || Box, todo, k, st, tip: [b.mos.slug, mosSecs(b) ? fmt(mosSecs(b)) : '', label && t(label)].filter(Boolean).join(' · ') });
   }
   return (
     <span className="items">
-      {out.slice(0, 5).map(({ key, Icon, todo, tip, k }) => (
+      {out.slice(0, out.length > 4 ? 3 : 4).map(({ key, Icon, todo, tip, k, st }) => (
         <span key={key} className={`it${k ? ` k-${k}` : ''}${todo ? ' todo' : ''}`} title={tip}>
           <Icon size={12} />
+          {st && <i className={`st-dot ${st}`} />}
         </span>
       ))}
-      {out.length > 5 && <small>+{out.length - 5}</small>}
+      {out.length > 4 && <small>+{out.length - 3}</small>}
     </span>
   );
 }
 
 const T = (n: number | undefined, cls = 't') => <span className={cls}>{n === undefined ? '' : fmt(n)}</span>;
 
-/** Les colonnes du conducteur ; `fixed` : toujours là. */
-const COLS: { id: string; label: string; w: string; t?: boolean; fixed?: boolean; head?: false; cell: (c: Cell) => ReactNode }[] = [
-  { id: 'grip', label: 'Columns', w: '16px', fixed: true, head: false, cell: (c) => <span className="grip">{c.build && <GripVertical size={13} />}</span> },
-  { id: 'page', label: 'Page', w: '42px', cell: (c) => <span className="pg">{c.pg}</span> },
-  { id: 'items', label: 'Items', w: '78px', cell: (c) => <Items s={c.s} /> },
+/** Les colonnes du conducteur ; `fixed` : toujours là ; `px` : sa largeur (au moins) ; `drop` :
+ *  l'ordre où elle s'efface quand la place manque (le plus petit d'abord). */
+const COLS: { id: string; label: string; w: string; px: number; drop?: number; t?: boolean; fixed?: boolean; head?: false; cell: (c: Cell) => ReactNode }[] = [
+  { id: 'grip', label: 'Columns', w: '16px', px: 16, fixed: true, head: false, cell: (c) => <span className="grip">{c.build && <GripVertical size={13} />}</span> },
+  { id: 'page', label: 'Page', w: '42px', px: 42, drop: 9, cell: (c) => <span className="pg">{c.pg}</span> },
+  { id: 'items', label: 'Items', w: '86px', px: 86, drop: 10, cell: (c) => <Items s={c.s} /> },
   {
     id: 'slug',
     label: 'Story',
-    w: 'minmax(120px, 1fr)',
+    w: 'minmax(150px, 1fr)',
+    px: 150,
     fixed: true,
     cell: (c) => (
       <span className="slug">
@@ -100,26 +113,34 @@ const COLS: { id: string; label: string; w: string; t?: boolean; fixed?: boolean
       </span>
     ),
   },
-  { id: 'kind', label: 'Type', w: 'minmax(0, 74px)', cell: (c) => <span className="ty">{c.s.kind}</span> },
-  { id: 'presenter', label: 'Presenter', w: 'minmax(0, 90px)', cell: (c) => <span className="who">{c.s.presenter}</span> },
-  { id: 'assignee', label: 'Assigned', w: 'minmax(0, 90px)', cell: (c) => <span className="who">{c.s.assignee}</span> },
-  { id: 'plan', label: 'Planned', w: '54px', t: true, cell: (c) => T(c.s.plan) },
-  { id: 'speak', label: 'Read', w: '54px', t: true, cell: (c) => T(speakSecs(c.s, c.rate)) },
-  { id: 'clip', label: 'Clips', w: '54px', t: true, cell: (c) => T(clipSecs(c.s)) },
+  { id: 'kind', label: 'Type', w: '74px', px: 74, drop: 7, cell: (c) => <span className="ty">{c.s.kind}</span> },
+  { id: 'presenter', label: 'Presenter', w: '96px', px: 96, drop: 6, cell: (c) => <span className={`who${c.s.presenter === c.dp ? ' dim' : ''}`}>{c.s.presenter}</span> },
+  { id: 'assignee', label: 'Assigned', w: '96px', px: 96, drop: 5, cell: (c) => <span className="who">{c.s.assignee}</span> },
+  { id: 'plan', label: 'Planned', w: '54px', px: 54, drop: 8, t: true, cell: (c) => T(c.s.plan) },
+  { id: 'speak', label: 'Read', w: '54px', px: 54, drop: 3, t: true, cell: (c) => T(speakSecs(c.s, c.rate)) },
+  { id: 'clip', label: 'Clips', w: '54px', px: 54, drop: 4, t: true, cell: (c) => T(clipSecs(c.s)) },
   {
     id: 'total',
     label: 'Est.',
-    w: '54px',
+    w: '62px',
+    px: 62,
+    drop: 12,
     t: true,
     cell: (c) => {
+      if (held(c.s))
+        return (
+          <span className="t held" title={t('Held duration')}>
+            <Lock size={10} /> {fmt(c.s.plan)}
+          </span>
+        );
       const a = actual(c.s, c.rate);
       return <span className={`t${c.s.plan && a > c.s.plan + 5 ? ' over' : ''}`}>{a ? fmt(a) : '—'}</span>;
     },
   },
-  { id: 'cume', label: 'Cumulative', w: '58px', t: true, cell: (c) => T(c.tm?.cume, 't bt') },
-  { id: 'time', label: 'Time', w: '64px', t: true, cell: (c) => <span className="t bt">{c.tm ? hms(c.tm.at) : ''}</span> },
-  { id: 'back', label: 'Back time', w: '64px', t: true, cell: (c) => <span className="t bt">{c.tm ? hms(c.tm.back) : ''}</span> },
-  { id: 'status', label: 'Status', w: '78px', fixed: true, cell: (c) => <StatusBadge s={c.s.status} /> },
+  { id: 'cume', label: 'Cumulative', w: '58px', px: 58, drop: 2, t: true, cell: (c) => T(c.tm?.cume, 't bt') },
+  { id: 'time', label: 'Time', w: '64px', px: 64, drop: 11, t: true, cell: (c) => <span className="t bt">{c.tm ? hms(c.tm.at) : ''}</span> },
+  { id: 'back', label: 'Back time', w: '64px', px: 64, drop: 1, t: true, cell: (c) => <span className="t bt">{c.tm ? hms(c.tm.back) : ''}</span> },
+  { id: 'status', label: 'Status', w: '84px', px: 84, fixed: true, cell: (c) => <StatusBadge s={c.s.status} /> },
 ];
 const DEFAULT_COLS = ['page', 'items', 'kind', 'presenter', 'plan', 'total', 'time'];
 
@@ -291,7 +312,7 @@ function LiveEnd({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: n
     <>
       <div>
         {t('Over/under')}
-        <b className={diff > 0 ? 'over' : 'under'}>{fmt(diff, true)}</b>
+        <b className={gapCls(diff)}>{fmt(diff, true)}</b>
       </div>
       <div>
         {t('Ends')}
@@ -399,6 +420,20 @@ export function RundownView() {
   const [prepOpen, setPrepOpen] = usePref<boolean>('prepOpen', true);
   const [size, setSize] = usePref<'' | 'l' | 'xl'>('textSize', '');
   const [follow, setFollow] = usePref<boolean>('followAir', true);
+  /** N'afficher que les sujets dont un élément n'est pas prêt. */
+  const [todoOnly, setTodoOnly] = useState(false);
+  // La largeur du tableau : les colonnes les moins utiles s'effacent quand la place manque.
+  const table = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const open_ = !!rd;
+  useEffect(() => {
+    const el = table.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    setWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, [open_]);
   const airStory = rd?.air?.story;
   useEffect(() => {
     if (follow && airStory) document.querySelector('.nr-row.air')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -449,6 +484,20 @@ export function RundownView() {
   const total = live.reduce((n, s) => n + est(s, rate), 0);
   const diff = total - (rd.end - rd.start);
   const airIdx = rd.air ? live.findIndex((s) => s.id === rd.air!.story) : -1;
+  const nextId = airIdx > -1 ? live[airIdx + 1]?.id : undefined;
+  const todoCount = ready.filter((x) => !x.brk && hasPending(x)).length;
+  const keep = (x: Story) => !todoOnly || (!x.brk && hasPending(x));
+  // La durée de chaque partie, dite sur la pause qui la ferme.
+  const parts = new Map<string, number>();
+  {
+    let n = 0;
+    for (const x of ready) {
+      if (x.brk) {
+        parts.set(x.id, n);
+        n = 0;
+      } else if (onAir(x)) n += est(x, rate);
+    }
+  }
   const others = (id: string) => {
     const seen = new Map<string, string>();
     for (const p of people) if (p.rd === rd.id && p.story === id && p.id !== me?.user.id) seen.set(p.id, p.name);
@@ -570,7 +619,13 @@ export function RundownView() {
         ? item
         : {};
   const tail = itemDnd(null);
-  const cols = COLS.filter((c) => c.fixed || shown.includes(c.id));
+  let cols = COLS.filter((c) => c.fixed || shown.includes(c.id));
+  const need = () => cols.reduce((n, c) => n + c.px + 8, 16);
+  while (width && need() > width) {
+    const out = cols.filter((c) => !c.fixed).sort((a, b) => (a.drop ?? 0) - (b.drop ?? 0))[0];
+    if (!out) break;
+    cols = cols.filter((c) => c !== out);
+  }
   const grid = { gridTemplateColumns: cols.map((c) => c.w).join(' ') };
   const colMenu = (e: React.MouseEvent) => {
     const items: MenuEntry[] = COLS.filter((c) => !c.fixed).map((c) => ({
@@ -602,13 +657,15 @@ export function RundownView() {
       return (
         <div key={s.id} className={`nr-break${over === s.id ? ' drop' : ''}`} onContextMenu={(e) => rowMenu(e, s)} onDoubleClick={() => build && void renameBreak(s)} {...dnd(s.id, false)}>
           <Repeat size={12} /> {s.slug || t('Break')}
+          <span className="st-spacer" />
+          {!!parts.get(s.id) && <span className="sub">{fmt(parts.get(s.id)!)}</span>}
         </div>
       );
     const tm = times.get(s.id);
     const eds = others(s.id);
     const li = live.indexOf(s);
-    const airCls = !rd.air ? '' : s.id === rd.air.story ? ' air' : li > -1 && li < airIdx ? ' done' : '';
-    const ctx: Cell = { s, rate, pg: s.float || s.prep ? '—' : (pg.get(s.id) ?? ''), tm: s.float || s.prep ? undefined : tm, eds, build };
+    const airCls = !rd.air ? '' : s.id === rd.air.story ? ' air' : s.id === nextId ? ' next' : li > -1 && li < airIdx ? ' done' : '';
+    const ctx: Cell = { s, rate, pg: s.float || s.prep ? '—' : (pg.get(s.id) ?? ''), tm: s.float || s.prep ? undefined : tm, eds, build, dp: rd.presenter ?? '' };
     return (
       <div
         key={s.id}
@@ -664,9 +721,14 @@ export function RundownView() {
           </button>
         )}
         {rd.presenter && (
-          <span className="nr-chip" title={t('Default presenter')}>
-            <UserRound size={12} /> {rd.presenter}
+          <span className="nr-chip who" title={t('Default presenter')}>
+            <UserRound size={12} /> <span>{rd.presenter}</span>
           </span>
+        )}
+        {(todoCount > 0 || todoOnly) && (
+          <button type="button" className={`nr-chip${todoOnly ? ' on' : ''}`} title={t('Items not ready')} onClick={() => setTodoOnly(!todoOnly)}>
+            <AlertTriangle size={12} /> {todoCount}
+          </button>
         )}
         <button type="button" className="st-icon-btn ghost nr-more" title={t('More')} onClick={more}>
           <MoreVertical size={16} />
@@ -686,7 +748,7 @@ export function RundownView() {
             <>
               <div>
                 {t('Over/under')}
-                <b className={diff > 0 ? 'over' : 'under'}>{fmt(diff, true)}</b>
+                <b className={gapCls(diff)}>{fmt(diff, true)}</b>
               </div>
               <div>
                 {t('Ends')}
@@ -697,7 +759,7 @@ export function RundownView() {
         </div>
       </div>
       {rd.air && <OnAirBar rd={rd} stories={stories} rate={rate} />}
-      <div className={`nr-table${size ? ` big-${size}` : ''}`}>
+      <div ref={table} className={`nr-table${size ? ` big-${size}` : ''}`}>
         <div className="nr-row h" style={grid}>
           {cols.map((c) =>
             c.id === 'grip' ? (
@@ -711,7 +773,7 @@ export function RundownView() {
             ),
           )}
         </div>
-        {ready.map(row)}
+        {ready.filter(keep).map(row)}
         <div
           className={`nr-tail${over === '__end' || into === '__end' ? ' drop' : ''}`}
           onDragOver={(e) => (drag ? (e.preventDefault(), setOver('__end')) : tail.onDragOver(e))}
@@ -746,7 +808,7 @@ export function RundownView() {
             {t('Est.')} <b>{fmt(prepTotal)}</b>
           </span>
         </div>
-        {prepOpen && prepList.map(row)}
+        {prepOpen && prepList.filter(keep).map(row)}
       </div>
       {copy && <CopyDialog ids={copy} onClose={() => setCopy(null)} />}
       {hist && <HistoryDialog story={hist.story} title={hist.title} onClose={() => setHist(null)} />}

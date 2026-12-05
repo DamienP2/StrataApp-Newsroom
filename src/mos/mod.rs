@@ -1,7 +1,11 @@
 //! Newsroom, rédaction MOS (NCS) : elle envoie ses conducteurs aux appareils MOS (`roCreate`,
-//! `roReplace`, `roDelete` sur leur port haut), leur demande leurs objets (`mosReqAll` sur leur
-//! port bas) et écoute ce qu'ils lui disent (l'état des éléments `roElementStat`, les objets
-//! `mosObj` / `mosListAll`, `heartbeat`) sur ses propres ports.
+//! puis chaque changement seul : `roElementAction`, `roMetadataReplace` ; `roReplace` quand il y
+//! en a trop ; `roDelete`) et la position d'antenne (`roReadyToAir`, `roCtrl`) sur leur port
+//! haut, leur demande leurs objets (`mosReqAll` sur leur port bas) et écoute ce qu'ils lui disent
+//! (l'état des éléments `roElementStat`, les objets `mosObj` / `mosListAll`, `heartbeat`) sur ses
+//! propres ports — ouverts aux seuls appareils des réglages et à cette machine.
+//!
+//! Elle s'annonce au Core (`POST /api/mos/ncs`) : il lui renvoie l'état des éléments sans réglage.
 //!
 //! Le premier appareil est le Core (son service MOS, `GET /api/mos/device`) : ce qu'il reçoit,
 //! les plugins Strata le jouent (Graphics…). Les autres (serveurs vidéo, MAM, prompteur) sont
@@ -12,8 +16,8 @@ pub mod proto;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{hash_map::DefaultHasher, HashMap},
-    hash::{Hash, Hasher},
+    collections::HashMap,
+    net::IpAddr,
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
@@ -88,6 +92,9 @@ struct State {
     objects: HashMap<String, Vec<MosObj>>,
     core: Option<CoreDevice>,
     listen_error: Option<String>,
+    /// Les adresses des appareils des réglages : les seules, avec cette machine, à pouvoir nous
+    /// parler.
+    allowed: Vec<IpAddr>,
     /// Les plugins du Core vus depuis une adresse (`at`), gardés un instant.
     plugins: HashMap<String, (Instant, Vec<CorePlugin>)>,
 }
@@ -229,6 +236,19 @@ fn fetch_core(core_url: &str, at: Option<&str>) -> Option<CoreDevice> {
         .and_then(|mut r| r.body_mut().read_json::<CoreDevice>().ok())
 }
 
+/// `POST <Core>/api/mos/ncs` (bloquant, 2 s au plus) : notre NCS ID et notre port haut.
+fn announce(core_url: &str, ncs_id: &str, upper_port: u16) -> bool {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(2)))
+        .build()
+        .into();
+    agent
+        .post(format!("{core_url}/api/mos/ncs"))
+        .header("X-Strata-App", "newsroom")
+        .send_json(serde_json::json!({ "ncsId": ncs_id, "upperPort": upper_port }))
+        .is_ok()
+}
+
 /// Les appareils à qui parler : le Core (son MOS en marche), puis ceux des réglages.
 fn targets(set: &Settings, core: Option<&CoreDevice>) -> Vec<Target> {
     let mut out = Vec::new();
@@ -283,6 +303,27 @@ pub async fn run(app: Arc<App>) {
             .flatten();
         app.mos.state.lock().unwrap().core = core.clone();
         let set = app.settings();
+        if core.as_ref().is_some_and(|c| c.enabled) {
+            // Le Core nous renvoie l'état des éléments : on lui dit où (à redire, il oublie).
+            let (url, ncs, port) = (app.core_url.clone(), set.ncs_id.clone(), set.upper_port);
+            let _ = tokio::task::spawn_blocking(move || announce(&url, &ncs, port)).await;
+        }
+        let mut allowed = Vec::new();
+        for d in set
+            .devices
+            .iter()
+            .filter(|d| d.enabled && !d.host.is_empty())
+        {
+            let found = tokio::time::timeout(
+                Duration::from_secs(3),
+                tokio::net::lookup_host((d.host.as_str(), 0)),
+            )
+            .await;
+            if let Ok(Ok(addrs)) = found {
+                allowed.extend(addrs.map(|a| a.ip().to_canonical()));
+            }
+        }
+        app.mos.state.lock().unwrap().allowed = allowed;
         let ports = (set.lower_port, set.upper_port);
         if listening.as_ref().is_none_or(|(p, _)| *p != ports) {
             if let Some((_, tasks)) = listening.take() {
@@ -430,39 +471,194 @@ impl Link {
     }
 }
 
-/// `roCreate` / `roReplace` / `roList` d'un conducteur pour un appareil : ses sujets à l'antenne
-/// et, dans chacun, les éléments de cet appareil.
-pub fn ro_body(tag: &str, d: &Doc, mos_id: &str) -> String {
+/// Un conducteur vu d'un appareil : son en-tête, ses sujets à l'antenne (id, `<story>` avec les
+/// seuls éléments de cet appareil) et le sujet en cours.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RoView {
+    id: String,
+    /// `<roID>…<roSlug>…<roEdStart>…<roEdDur>…`
+    head: String,
+    stories: Vec<(String, String)>,
+    /// Le sujet à l'antenne (vide : aucun).
+    air: String,
+}
+
+pub fn ro_view(d: &Doc, mos_id: &str) -> RoView {
     let r = &d.rundown;
-    let mut out = format!(
-        "<{tag}><roID>{}</roID><roSlug>{}</roSlug><roEdStart>{}T{}</roEdStart><roEdDur>{}</roEdDur>",
+    let head = format!(
+        "<roID>{}</roID><roSlug>{}</roSlug><roEdStart>{}T{}</roEdStart><roEdDur>{}</roEdDur>",
         esc(&r.id),
         esc(&format!("{} {}", r.name, r.day)),
         esc(&r.day),
         hms(r.start),
         hms(r.end.saturating_sub(r.start))
     );
+    let mut stories = Vec::new();
     for s in d.ordered().into_iter().filter(|s| s.timed()) {
-        out.push_str(&format!(
+        let mut out = format!(
             "<story><storyID>{}</storyID><storySlug>{}</storySlug>",
             esc(&s.id),
             esc(&s.slug)
-        ));
+        );
         for b in &s.blocks {
             if let Some(m) = b.mos.as_ref().filter(|m| m.mos_id == mos_id) {
                 out.push_str(&proto::item_xml(&b.id, m));
             }
         }
         out.push_str("</story>");
+        stories.push((s.id.clone(), out));
     }
-    out.push_str(&format!("</{tag}>"));
-    out
+    let air = r
+        .air
+        .as_ref()
+        .map(|a| a.story.clone())
+        .filter(|a| stories.iter().any(|(id, _)| id == a))
+        .unwrap_or_default();
+    RoView {
+        id: r.id.clone(),
+        head,
+        stories,
+        air,
+    }
 }
 
-fn hash(s: &str) -> u64 {
-    let mut h = DefaultHasher::new();
-    s.hash(&mut h);
-    h.finish()
+impl RoView {
+    /// `roCreate` / `roReplace` / `roList` : le conducteur entier.
+    fn body(&self, tag: &str) -> String {
+        let stories: String = self.stories.iter().map(|(_, x)| x.as_str()).collect();
+        format!("<{tag}>{}{stories}</{tag}>", self.head)
+    }
+
+    fn same_content(&self, o: &RoView) -> bool {
+        self.head == o.head && self.stories == o.stories
+    }
+}
+
+/// `roCreate` / `roReplace` / `roList` d'un conducteur pour un appareil : ses sujets à l'antenne
+/// et, dans chacun, les éléments de cet appareil.
+pub fn ro_body(tag: &str, d: &Doc, mos_id: &str) -> String {
+    ro_view(d, mos_id).body(tag)
+}
+
+/// Les changements au plus envoyés un à un ; au-delà, le conducteur entier (`roReplace`).
+const MAX_UNIT_CHANGES: usize = 12;
+
+/// De ce que l'appareil a (`old`) à ce qu'il doit avoir (`new`), en changements seuls
+/// (`roMetadataReplace`, `roElementAction` DELETE, INSERT, MOVE, REPLACE de sujets) : `None` s'il
+/// en faut trop.
+fn unit_changes(old: &RoView, new: &RoView) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    if old.head != new.head {
+        out.push(format!(
+            "<roMetadataReplace>{}</roMetadataReplace>",
+            new.head
+        ));
+    }
+    let ro = esc(&new.id);
+    let sid = |id: &str| format!("<storyID>{}</storyID>", esc(id));
+    let action = |op: &str, target: Option<&str>, source: &str| {
+        let target = target
+            .map(|t| format!("<element_target>{}</element_target>", sid(t)))
+            .unwrap_or_default();
+        format!("<roElementAction operation=\"{op}\"><roID>{ro}</roID>{target}<element_source>{source}</element_source></roElementAction>")
+    };
+    let has = |l: &[(String, String)], id: &str| l.iter().any(|(i, _)| i == id);
+    // Les sujets retirés.
+    let gone: String = old
+        .stories
+        .iter()
+        .filter(|(i, _)| !has(&new.stories, i))
+        .map(|(i, _)| sid(i))
+        .collect();
+    if !gone.is_empty() {
+        out.push(action("DELETE", None, &gone));
+    }
+    let mut cur: Vec<(String, String)> = old
+        .stories
+        .iter()
+        .filter(|(i, _)| has(&new.stories, i))
+        .cloned()
+        .collect();
+    // Les nouveaux, chacun avant celui qui le suit.
+    for (k, (id, xml)) in new.stories.iter().enumerate() {
+        if has(&cur, id) {
+            continue;
+        }
+        let before = new.stories[k + 1..]
+            .iter()
+            .find(|(i, _)| has(&cur, i))
+            .map(|(i, _)| i.clone())
+            .unwrap_or_default();
+        out.push(action("INSERT", Some(&before), xml));
+        let at = cur
+            .iter()
+            .position(|(i, _)| *i == before)
+            .unwrap_or(cur.len());
+        cur.insert(at, (id.clone(), xml.clone()));
+    }
+    // L'ordre : le sujet déplacé seul s'il n'y en a qu'un, sinon de proche en proche.
+    let want: Vec<&str> = new.stories.iter().map(|(i, _)| i.as_str()).collect();
+    let mut order: Vec<&str> = cur.iter().map(|(i, _)| i.as_str()).collect();
+    while order != want {
+        if out.len() > MAX_UNIT_CHANGES {
+            return None;
+        }
+        let k = (0..want.len()).find(|&k| order[k] != want[k])?;
+        let x = order[k];
+        let without = |l: &[&str], id: &str| -> Vec<String> {
+            l.iter()
+                .filter(|i| **i != id)
+                .map(|i| i.to_string())
+                .collect()
+        };
+        let (moved, before) = if without(&order, x) == without(&want, x) {
+            let at = want.iter().position(|i| *i == x)?;
+            (x, want.get(at + 1).copied().unwrap_or(""))
+        } else {
+            (want[k], x)
+        };
+        out.push(action("MOVE", Some(before), &sid(moved)));
+        order.retain(|i| *i != moved);
+        let at = order
+            .iter()
+            .position(|i| *i == before)
+            .unwrap_or(order.len());
+        order.insert(at, moved);
+    }
+    // Les sujets changés.
+    for (id, xml) in &new.stories {
+        if cur.iter().any(|(i, x)| i == id && x != xml) {
+            out.push(action("REPLACE", Some(id), xml));
+        }
+    }
+    (out.len() <= MAX_UNIT_CHANGES).then_some(out)
+}
+
+/// La position d'antenne : de `old` (sujet en cours ; vide : aucun) à `new`.
+fn air_changes(ro_id: &str, old: &str, new: &str) -> Vec<String> {
+    let ro = esc(ro_id);
+    let ready =
+        |v: &str| format!("<roReadyToAir><roID>{ro}</roID><roAir>{v}</roAir></roReadyToAir>");
+    let ctrl = |story: &str, cmd: &str| {
+        format!(
+            "<roCtrl><roID>{ro}</roID><storyID>{}</storyID><itemID></itemID><command>{cmd}</command></roCtrl>",
+            esc(story)
+        )
+    };
+    let mut out = Vec::new();
+    if old == new {
+        return out;
+    }
+    if old.is_empty() {
+        out.push(ready("READY"));
+    }
+    if new.is_empty() {
+        out.push(ctrl(old, "STOP"));
+        out.push(ready("NOT READY"));
+    } else {
+        out.push(ctrl(new, "EXECUTE"));
+    }
+    out
 }
 
 /// Le `roStatus` d'un `roAck` (« » : ce n'en est pas un).
@@ -485,8 +681,8 @@ async fn device_loop(app: Arc<App>, t: Target, ncs_id: String) {
         upper: None,
         id: 0,
     };
-    // Ce que l'appareil a reçu de nous : conducteur → empreinte.
-    let mut sent: HashMap<String, u64> = HashMap::new();
+    // Ce que l'appareil a reçu de nous, par conducteur.
+    let mut sent: HashMap<String, RoView> = HashMap::new();
     let mut changed = app.hub.changed.subscribe();
     let mut objects_at: Option<Instant> = None;
     let mut beat_at = Instant::now();
@@ -550,53 +746,115 @@ async fn ask_objects(app: &App, link: &mut Link) {
     seen(app, &link.t, r.err());
 }
 
-/// Envoie à l'appareil les conducteurs qui ont changé, retire ceux qui ne partent plus.
-async fn sync(app: &App, link: &mut Link, sent: &mut HashMap<String, u64>) {
+/// Envoie à l'appareil ce qui a changé dans les conducteurs (un changement à la fois quand c'est
+/// possible, le conducteur entier sinon), leur position d'antenne, et retire ceux qui ne partent
+/// plus.
+async fn sync(app: &App, link: &mut Link, sent: &mut HashMap<String, RoView>) {
     let docs = app.hub.mos_docs();
     let mos_id = link.t.mos_id.clone();
     let mut error = None;
     let mut talked = false;
     let mut unreachable = false;
     for d in &docs {
-        let h = hash(&ro_body("ro", d, &mos_id));
-        if sent.get(&d.rundown.id) == Some(&h) {
-            continue;
-        }
-        let first = !sent.contains_key(&d.rundown.id);
-        let mut ok = false;
-        for tag in if first {
-            &["roCreate", "roReplace"][..]
-        } else {
-            &["roReplace", "roCreate"][..]
-        } {
+        let view = ro_view(d, &mos_id);
+        let id = d.rundown.id.clone();
+        if sent.get(&id).is_none_or(|old| !old.same_content(&view)) {
             talked = true;
-            match link.request(Port::Upper, &ro_body(tag, d, &mos_id)).await {
-                Ok(reply) => {
-                    let st = ro_status(&reply);
-                    if st.eq_ignore_ascii_case("OK") {
-                        ok = true;
-                        break;
+            // Les changements seuls ; refusés (ou trop nombreux) : le conducteur entier.
+            let mut ok = false;
+            if let Some(msgs) = sent.get(&id).and_then(|old| unit_changes(old, &view)) {
+                ok = true;
+                for m in &msgs {
+                    match link.request(Port::Upper, m).await {
+                        Ok(reply) if ro_status(&reply).eq_ignore_ascii_case("OK") => {}
+                        Ok(reply) => {
+                            tracing::info!(
+                                "MOS {}: change of {} refused ({}), sending it whole",
+                                link.t.name,
+                                d.rundown.name,
+                                ro_status(&reply)
+                            );
+                            ok = false;
+                            break;
+                        }
+                        Err(e) => {
+                            error = Some(e);
+                            unreachable = true;
+                            ok = false;
+                            break;
+                        }
                     }
-                    tracing::warn!(
-                        "MOS {}: {tag} {} refused: {st}",
-                        link.t.name,
-                        d.rundown.name
-                    );
-                    error = Some(format!("{}: {st}", d.rundown.name));
                 }
-                Err(e) => {
+            }
+            if !ok && !unreachable {
+                let first = !sent.contains_key(&id);
+                for tag in if first {
+                    &["roCreate", "roReplace"][..]
+                } else {
+                    &["roReplace", "roCreate"][..]
+                } {
+                    match link.request(Port::Upper, &view.body(tag)).await {
+                        Ok(reply) => {
+                            let st = ro_status(&reply);
+                            if st.eq_ignore_ascii_case("OK") {
+                                ok = true;
+                                error = None;
+                                break;
+                            }
+                            tracing::warn!(
+                                "MOS {}: {tag} {} refused: {st}",
+                                link.t.name,
+                                d.rundown.name
+                            );
+                            error = Some(format!("{}: {st}", d.rundown.name));
+                        }
+                        Err(e) => {
+                            error = Some(e);
+                            unreachable = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if unreachable {
+                // On ne sait plus ce qu'il a : tout lui sera renvoyé.
+                sent.remove(&id);
+                break;
+            }
+            if ok {
+                tracing::debug!("MOS {}: running order {} sent", link.t.name, d.rundown.name);
+                // La position d'antenne reste celle qu'il connaît.
+                let air = sent.get(&id).map(|o| o.air.clone()).unwrap_or_default();
+                let air = if view.stories.iter().any(|(i, _)| *i == air) {
+                    air
+                } else {
+                    String::new()
+                };
+                sent.insert(
+                    id.clone(),
+                    RoView {
+                        air,
+                        ..view.clone()
+                    },
+                );
+            }
+        }
+        // La position d'antenne (un appareil qui ne la prend pas la refuse : sans suite).
+        if let Some(old) = sent.get(&id).filter(|o| o.air != view.air).cloned() {
+            talked = true;
+            for m in air_changes(&id, &old.air, &view.air) {
+                if let Err(e) = link.request(Port::Upper, &m).await {
                     error = Some(e);
                     unreachable = true;
                     break;
                 }
             }
-        }
-        if ok {
-            tracing::info!("MOS {}: running order {} sent", link.t.name, d.rundown.name);
-            sent.insert(d.rundown.id.clone(), h);
-        }
-        if unreachable {
-            break;
+            if unreachable {
+                break;
+            }
+            if let Some(o) = sent.get_mut(&id) {
+                o.air = view.air.clone();
+            }
         }
     }
     if unreachable {
@@ -641,6 +899,14 @@ async fn accept_loop(weak: Weak<App>, listener: TcpListener) {
             continue;
         };
         while conns.try_join_next().is_some() {}
+        let Some(app) = weak.upgrade() else { return };
+        let ip = peer.ip().to_canonical();
+        let known = ip.is_loopback() || app.mos.state.lock().unwrap().allowed.contains(&ip);
+        drop(app);
+        if !known {
+            tracing::warn!("MOS: {peer} refused (not a device of the settings)");
+            continue;
+        }
         if conns.len() >= 32 {
             tracing::warn!("MOS: {peer} refused (too many connections)");
             continue;
@@ -1021,7 +1287,8 @@ mod tests {
                 .filter(|m| m.contains("<roReplace>") || m.contains("<roCreate>"))
                 .count()
         );
-        // Un changement : roReplace ; plus « MOS » : roDelete.
+        // Un changement : lui seul (roElementAction) ; l'antenne : roReadyToAir et roCtrl ; plus
+        // « MOS » : roDelete.
         app.hub
             .apply(
                 &me,
@@ -1035,11 +1302,40 @@ mod tests {
                 }],
             )
             .unwrap();
-        until("roReplace", || {
-            log.lock()
-                .unwrap()
-                .iter()
-                .any(|m| m.contains("<roReplace>") && m.contains("GRÈVE SNCF"))
+        until("roElementAction", || {
+            log.lock().unwrap().iter().any(|m| {
+                m.contains("<roElementAction operation=\"REPLACE\">") && m.contains("GRÈVE SNCF")
+            })
+        })
+        .await;
+        assert!(!log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|m| m.contains("<roReplace>")));
+        let me_air = User {
+            rights: Some(
+                ["newsroom.access", "newsroom.air"]
+                    .map(String::from)
+                    .to_vec(),
+            ),
+            ..me.clone()
+        };
+        app.hub.apply(&me_air, &rd.id, vec![Op::AirStart]).unwrap();
+        until("roCtrl", || {
+            let l = log.lock().unwrap();
+            l.iter().any(|m| m.contains("<roAir>READY</roAir>"))
+                && l.iter().any(|m| {
+                    m.contains(&format!("<storyID>{story}</storyID>"))
+                        && m.contains("<command>EXECUTE</command>")
+                })
+        })
+        .await;
+        app.hub.apply(&me_air, &rd.id, vec![Op::AirStop]).unwrap();
+        until("roCtrl STOP", || {
+            let l = log.lock().unwrap();
+            l.iter().any(|m| m.contains("<command>STOP</command>"))
+                && l.iter().any(|m| m.contains("<roAir>NOT READY</roAir>"))
         })
         .await;
         app.hub
@@ -1064,5 +1360,153 @@ mod tests {
         assert!(handle(&app, "<mos><mosID>fake.mos</mosID><ncsID>x</ncsID><messageID>1</messageID><reqMachInfo/></mos>").unwrap().contains("<model>Strata Newsroom</model>"));
         assert!(handle(&app, "<mos><mosID>fake.mos</mosID><ncsID>x</ncsID><messageID>1</messageID><mosObj><objID>clip-2</objID><objSlug>Nouveau</objSlug></mosObj></mos>").unwrap().contains("<status>ACK</status>"));
         assert_eq!(app.mos.devices()[0].objects, 2);
+    }
+
+    /// Applique des `roElementAction` de sujets à une liste, comme un appareil.
+    fn play(list: &mut Vec<(String, String)>, msgs: &[String]) {
+        for m in msgs {
+            let doc = roxmltree::Document::parse(m).unwrap();
+            let root = doc.root_element();
+            if root.has_tag_name("roMetadataReplace") {
+                continue;
+            }
+            let op = root.attribute("operation").unwrap();
+            let target = root
+                .children()
+                .find(|c| c.has_tag_name("element_target"))
+                .map(|t| text(t, "storyID"))
+                .unwrap_or_default();
+            let src = root
+                .children()
+                .find(|c| c.has_tag_name("element_source"))
+                .unwrap();
+            let ids: Vec<String> = src
+                .children()
+                .filter(|c| c.has_tag_name("storyID"))
+                .map(|c| c.text().unwrap_or("").to_string())
+                .collect();
+            let stories: Vec<(String, String)> = src
+                .children()
+                .filter(|c| c.has_tag_name("story"))
+                .map(|c| (text(c, "storyID"), m[c.range()].to_string()))
+                .collect();
+            let at = |l: &Vec<(String, String)>| {
+                l.iter().position(|(i, _)| *i == target).unwrap_or(l.len())
+            };
+            match op {
+                "DELETE" => list.retain(|(i, _)| !ids.contains(i)),
+                "INSERT" => {
+                    let k = at(list);
+                    list.splice(k..k, stories);
+                }
+                "REPLACE" => {
+                    let k = list.iter().position(|(i, _)| *i == target).unwrap();
+                    list.splice(k..=k, stories);
+                }
+                "MOVE" => {
+                    let moved: Vec<_> = ids
+                        .iter()
+                        .map(|i| list.remove(list.iter().position(|(x, _)| x == i).unwrap()))
+                        .collect();
+                    let k = at(list);
+                    list.splice(k..k, moved);
+                }
+                other => panic!("{other}"),
+            }
+        }
+    }
+
+    #[test]
+    fn unit_changes_lead_to_the_new_running_order() {
+        let st = |id: &str, slug: &str| {
+            (
+                id.to_string(),
+                format!("<story><storyID>{id}</storyID><storySlug>{slug}</storySlug></story>"),
+            )
+        };
+        let view = |l: &[(&str, &str)]| RoView {
+            id: "R".into(),
+            head: "<roID>R</roID><roSlug>JT</roSlug>".into(),
+            stories: l.iter().map(|(i, s)| st(i, s)).collect(),
+            air: String::new(),
+        };
+        let base = view(&[("a", "A"), ("b", "B"), ("c", "C"), ("d", "D"), ("e", "E")]);
+        let cases: Vec<(RoView, usize)> = vec![
+            // Un titre changé : un REPLACE.
+            (
+                view(&[("a", "A"), ("b", "B2"), ("c", "C"), ("d", "D"), ("e", "E")]),
+                1,
+            ),
+            // Un sujet glissé à la fin, ou au début : un MOVE.
+            (
+                view(&[("a", "A"), ("c", "C"), ("d", "D"), ("e", "E"), ("b", "B")]),
+                1,
+            ),
+            (
+                view(&[("e", "E"), ("a", "A"), ("b", "B"), ("c", "C"), ("d", "D")]),
+                1,
+            ),
+            // Un sujet ajouté, un retiré.
+            (
+                view(&[
+                    ("a", "A"),
+                    ("x", "X"),
+                    ("b", "B"),
+                    ("c", "C"),
+                    ("d", "D"),
+                    ("e", "E"),
+                ]),
+                1,
+            ),
+            (view(&[("a", "A"), ("b", "B"), ("d", "D"), ("e", "E")]), 1),
+            // Tout à la fois.
+            (
+                view(&[
+                    ("d", "D"),
+                    ("y", "Y"),
+                    ("a", "A2"),
+                    ("e", "E"),
+                    ("b", "B"),
+                    ("z", "Z"),
+                ]),
+                0,
+            ),
+            (view(&[]), 1),
+        ];
+        for (new, n) in cases {
+            let msgs = unit_changes(&base, &new).expect("few changes");
+            if n > 0 {
+                assert_eq!(msgs.len(), n, "{msgs:?}");
+            }
+            let mut list = base.stories.clone();
+            play(&mut list, &msgs);
+            assert_eq!(list, new.stories, "{msgs:?}");
+        }
+        // L'en-tête seul.
+        let renamed = RoView {
+            head: "<roID>R</roID><roSlug>JT 20H</roSlug>".into(),
+            ..base.clone()
+        };
+        let msgs = unit_changes(&base, &renamed).unwrap();
+        assert!(msgs.len() == 1 && msgs[0].starts_with("<roMetadataReplace><roID>R</roID>"));
+        // Trop de changements : le conducteur entier.
+        let many: Vec<(String, String)> = (0..40).map(|i| st(&format!("s{i}"), "S")).collect();
+        let shuffled: Vec<(String, String)> = many.iter().rev().cloned().collect();
+        let (a, b) = (
+            RoView {
+                stories: many,
+                ..base.clone()
+            },
+            RoView {
+                stories: shuffled,
+                ..base.clone()
+            },
+        );
+        assert!(unit_changes(&a, &b).is_none());
+        // L'antenne.
+        assert_eq!(air_changes("R", "", "a").len(), 2);
+        assert_eq!(air_changes("R", "a", "b").len(), 1);
+        assert!(air_changes("R", "b", "")[0].contains("<command>STOP</command>"));
+        assert!(air_changes("R", "a", "a").is_empty());
     }
 }

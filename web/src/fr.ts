@@ -183,4 +183,11 @@ export const fr: Record<string, string> = {
   'Graphic': 'Synthé',
   'Assignee': 'Assigné à',
   'No device': 'Aucun appareil',
+  'Held': 'Tenue',
+  'Held duration': 'Durée tenue',
+  'Measured duration': 'Durée mesurée',
+  'Items not ready': 'Éléments pas prêts',
+  'Smaller text': 'Texte plus petit',
+  'Larger text': 'Texte plus grand',
+  'Device unreachable': 'Appareil injoignable',
 };

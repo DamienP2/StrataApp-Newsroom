@@ -28,3 +28,12 @@ export function useServerNow(ms = 500): number {
   }, [ms]);
   return n;
 }
+
+/** L'état d'un élément dit par son appareil : sa couleur (ok, warn, bad) et son libellé. */
+export function itemState(status: string): [string, string] {
+  const s = status.toUpperCase();
+  return s === 'READY' ? ['ok', 'Ready'] : s === 'PLAY' ? ['ok', 'On air'] : s === 'STOP' ? ['', 'Stopped'] : s === 'NOT READY' ? ['warn', 'Not ready'] : s === 'ERROR' ? ['bad', 'Error'] : ['', status];
+}
+
+/** L'écart à la durée de l'émission : neutre à ±5 s, trop long, trop court. */
+export const gapCls = (diff: number) => (Math.abs(diff) <= 5 ? 'ok' : diff > 0 ? 'over' : 'short');

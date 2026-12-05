@@ -10,20 +10,44 @@ export const readSecs = (t: string, rate: number) => Math.round((words(t) * 60) 
 /** La durée d'un élément MOS (s). */
 export const mosSecs = (b: Block) => (b.mos && b.mos.tb ? Math.round(b.mos.dur / b.mos.tb) : 0);
 
-/** La durée d'un sujet : son texte lu et ses éléments MOS. */
-export const actual = (s: Story, rate: number) => (s.blocks ?? []).reduce((n, b) => n + (b.kind === 'text' ? readSecs(b.text, rate) : mosSecs(b)), 0);
+/** Le type d'un élément : celui donné (à fournir), sinon d'après le plugin Strata qui l'a fait
+ *  (`graphics:` synthé, `livecut:` vidéo), sinon inconnu. */
+export function elKind(objId: string, kind = ''): string {
+  if (kind === 'VIDEO' || kind === 'CG' || kind === 'LIVE' || kind === 'AUDIO') return kind;
+  if (objId.startsWith('graphics:')) return 'CG';
+  if (objId.startsWith('livecut:')) return 'VIDEO';
+  return '';
+}
 
-/** La durée comptée : le texte, sinon le prévu. */
-export const est = (s: Story, rate: number) => actual(s, rate) || s.plan;
+/** Un élément qui se pose sur le reste (synthé, son) : sa durée ne s'ajoute pas à celle du sujet. */
+export const overlay = (b: Block) => {
+  const k = b.mos ? elKind(b.mos.objId, b.mos.kind) : '';
+  return k === 'CG' || k === 'AUDIO';
+};
 
-/** Ce qui compte dans le minutage : ni pauses, ni sujets hors antenne, ni en préparation. */
-export const onAir = (s: Story) => !s.brk && !s.float && !s.prep;
+/** Les types de sujet à durée tenue (réglage). */
+let heldKinds: string[] = [];
+export const setHeldKinds = (k: string[]) => {
+  heldKinds = k;
+};
+
+/** Durée tenue : le prévu fait foi (interview, duplex), au choix du sujet sinon d'après son type. */
+export const held = (s: Story) => s.plan > 0 && (s.hold ?? heldKinds.includes(s.kind));
 
 /** La durée lue d'un sujet (s). */
 export const speakSecs = (s: Story, rate: number) => (s.blocks ?? []).reduce((n, b) => n + (b.kind === 'text' ? readSecs(b.text, rate) : 0), 0);
 
-/** La durée de ses éléments (s). */
-export const clipSecs = (s: Story) => (s.blocks ?? []).reduce((n, b) => n + (b.kind === 'mos' ? mosSecs(b) : 0), 0);
+/** La durée de ses vidéos et directs (s) ; synthés et sons n'y comptent pas. */
+export const clipSecs = (s: Story) => (s.blocks ?? []).reduce((n, b) => n + (b.kind === 'mos' && !overlay(b) ? mosSecs(b) : 0), 0);
+
+/** La durée mesurée d'un sujet : son texte lu, ses vidéos et ses directs. */
+export const actual = (s: Story, rate: number) => speakSecs(s, rate) + clipSecs(s);
+
+/** La durée comptée : le prévu s'il est tenu, sinon le mesuré, sinon le prévu. */
+export const est = (s: Story, rate: number) => (held(s) ? s.plan : actual(s, rate) || s.plan);
+
+/** Ce qui compte dans le minutage : ni pauses, ni sujets hors antenne, ni en préparation. */
+export const onAir = (s: Story) => !s.brk && !s.float && !s.prep;
 
 /** m:ss (avec signe si demandé). */
 export function fmt(sec: number, sign = false): string {

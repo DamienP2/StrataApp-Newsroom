@@ -2,15 +2,15 @@
 // morceau par morceau (consigne à gauche, texte lu à droite). Un morceau où quelqu'un écrit est en
 // lecture seule pour les autres, avec son nom.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Clapperboard, Clock, Eye, EyeOff, Film, FileText, History as HistoryIcon, Layers, Mic, Pencil, Plus, Radio, Trash2, UserCheck, UserRound, Video, X, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, Clapperboard, Clock, Eye, EyeOff, Film, FileText, History as HistoryIcon, Layers, Lock, LockOpen, Mic, Pencil, Plus, Radio, Trash2, UserCheck, UserRound, Video, X, type LucideIcon } from 'lucide-react';
 import { Badge, Dropdown, Empty, Modal, Segmented, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { caption, useDirectory, watchDirectory } from './directory';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type ElementKind, type Person, type Story, type StoryPatch } from './live';
 import { deviceName, editItem, elKind, graphic, graphicPreview, isItem, itemXml, pluginFor, setTab, useMos, withField, type Gfx } from './mos';
 import { pluginIcon } from './Panel';
-import { Avatar, STATUS_LABEL, StatusBadge } from './parts';
+import { Avatar, STATUS_LABEL, StatusBadge, itemState } from './parts';
 import { HistoryDialog } from './History';
-import { actual, clipSecs, fmt, mosSecs, parseDur, readSecs, speakSecs } from './time';
+import { actual, clipSecs, fmt, held, mosSecs, parseDur, readSecs, speakSecs } from './time';
 
 /** Un texte qui grandit avec son contenu. */
 function Grow({ value, onChange, readOnly, placeholder, onFocus, onBlur }: { value: string; onChange: (v: string) => void; readOnly?: boolean; placeholder?: string; onFocus?: () => void; onBlur?: () => void }) {
@@ -122,9 +122,8 @@ function BlockRow({ s, b, writer, rate, write }: { s: Story; b: Block; writer?: 
 
 /** L'état d'un élément dit par son appareil. */
 function ItemStatus({ status }: { status: string }) {
-  const s = status.toUpperCase();
-  if (!s) return null;
-  const [cls, label] = s === 'READY' ? ['ok', 'Ready'] : s === 'PLAY' ? ['ok', 'On air'] : s === 'STOP' ? ['', 'Stopped'] : s === 'NOT READY' ? ['warn', 'Not ready'] : s === 'ERROR' ? ['bad', 'Error'] : ['', status];
+  if (!status) return null;
+  const [cls, label] = itemState(status);
   return <span className={`st-badge ${cls}`}>{t(label)}</span>;
 }
 
@@ -399,6 +398,7 @@ export function StoryView() {
   const speak = speakSecs(s, rate);
   const clips = clipSecs(s);
   const total = actual(s, rate);
+  const hold = held(s);
   const kinds = settings.kinds.includes(s.kind) || !s.kind ? settings.kinds : [s.kind, ...settings.kinds];
   return (
     <section className="nr-story">
@@ -452,6 +452,9 @@ export function StoryView() {
               }}
             />
           </span>
+          <button type="button" className={`nr-chip${hold ? ' on' : ''}`} title={t('Held duration')} disabled={!write || !s.plan} onClick={() => patch({ hold: !hold })}>
+            {hold ? <Lock size={12} /> : <LockOpen size={12} />} {t('Held')}
+          </button>
           <button type="button" className="nr-chip" disabled={!write} onClick={() => patch({ float: !s.float })}>
             {s.float ? <EyeOff size={12} /> : <Eye size={12} />} {s.float ? t('Out of the timing') : t('In the timing')}
           </button>
@@ -521,7 +524,7 @@ export function StoryView() {
           {t('Clips')} <b>{fmt(clips)}</b>
         </span>
         <span>
-          {t('Est.')} <b className={s.plan && total > s.plan + 5 ? 'over' : undefined}>{fmt(total)}</b>
+          {t('Est.')} <b className={!hold && s.plan && total > s.plan + 5 ? 'over' : undefined}>{fmt(total)}</b>
         </span>
         <span>
           {t('Planned')} <b>{fmt(s.plan)}</b>

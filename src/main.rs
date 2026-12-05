@@ -43,6 +43,8 @@ pub struct Settings {
     pub read_rate: u32,
     /// Les types de sujet proposés, dans l'ordre.
     pub kinds: Vec<String>,
+    /// Les types à durée tenue : le prévu fait foi dans le minutage (interview, duplex, plateau).
+    pub held_kinds: Vec<String>,
     /// Le NCS ID de cette rédaction, donné aux appareils MOS.
     pub ncs_id: String,
     /// Les ports où les appareils lui parlent (les 10540/10541 de la machine sont au Core).
@@ -94,6 +96,7 @@ impl Default for Settings {
             kinds: ["CAM", "SUJET", "DUPLEX", "PLATEAU", "ITW", "MÉTÉO", "BRÈVE"]
                 .map(String::from)
                 .to_vec(),
+            held_kinds: ["DUPLEX", "PLATEAU", "ITW"].map(String::from).to_vec(),
             ncs_id: "strata.newsroom".into(),
             lower_port: 10640,
             upper_port: 10641,
@@ -138,6 +141,15 @@ impl Settings {
         } else {
             seen
         };
+        let mut held = Vec::new();
+        for k in std::mem::take(&mut self.held_kinds) {
+            let k: String = k.trim().to_uppercase().chars().take(24).collect();
+            if !k.is_empty() && !held.contains(&k) {
+                held.push(k);
+            }
+        }
+        held.truncate(40);
+        self.held_kinds = held;
         self.ncs_id = self.ncs_id.trim().to_string();
         if !mos_id_ok(&self.ncs_id) {
             self.ncs_id = Settings::default().ncs_id;

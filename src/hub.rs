@@ -197,7 +197,7 @@ impl Hub {
 
     /// Le prompteur piloté depuis une fenêtre : les autres (écrans du plateau) le suivent.
     pub fn prompt(&self, conn: u64, p: &Prompt) {
-        let text = json!({ "t": "prompt", "rd": p.rd, "story": p.story, "at": p.at.clamp(0.0, 1.0), "playing": p.playing, "speed": p.speed.min(9), "mirror": p.mirror }).to_string();
+        let text = json!({ "t": "prompt", "rd": p.rd, "story": p.story, "at": p.at.clamp(0.0, 1.0), "playing": p.playing, "speed": p.speed.min(9), "mirror": p.mirror, "size": p.size.min(5) }).to_string();
         self.inner
             .lock()
             .unwrap()
@@ -569,6 +569,9 @@ pub struct Prompt {
     pub speed: u8,
     #[serde(default)]
     pub mirror: bool,
+    /// La taille du texte (1 à 5 ; 0 : normale).
+    #[serde(default)]
+    pub size: u8,
 }
 
 #[derive(Deserialize)]

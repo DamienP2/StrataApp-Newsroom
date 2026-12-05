@@ -5,10 +5,14 @@
 // La position partagée est le sujet à la ligne de lecture et la part lue de ce sujet : elle tient
 // quelle que soit la taille de l'écran. Le sujet qui passe à l'antenne vient à la ligne de lecture.
 import { useEffect, useRef, useState } from 'react';
-import { FlipHorizontal, Monitor, Pause, Play } from 'lucide-react';
+import { AArrowDown, AArrowUp, FlipHorizontal, Monitor, Pause, Play } from 'lucide-react';
 import { Segmented, t } from '@strata/ui';
 import { can, onPrompt, sendPrompt, useLive } from './live';
-import { fmt, mosSecs, onAir, pages } from './time';
+import { getPref, setPref } from './prefs';
+import { fmt, mosSecs, onAir, overlay, pages } from './time';
+
+/** Les tailles du texte (1 à 5). */
+const SIZES = [0.7, 0.85, 1, 1.2, 1.45];
 
 /** La ligne de lecture, en part de la hauteur. */
 const LINE = 0.3;
@@ -30,8 +34,9 @@ export function Prompter({ screen }: { screen?: boolean }) {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(2);
   const [mirror, setMirror] = useState(false);
-  const st = useRef({ playing, speed, mirror, rd: rd?.id ?? '' });
-  st.current = { playing, speed, mirror, rd: rd?.id ?? '' };
+  const [size, setSize] = useState<number>(() => Math.max(1, Math.min(SIZES.length, Number(getPref('promptSize')) || 3)));
+  const st = useRef({ playing, speed, mirror, size, rd: rd?.id ?? '' });
+  st.current = { playing, speed, mirror, size, rd: rd?.id ?? '' };
   /** Cette fenêtre pilote (on vient d'y toucher). */
   const lead = useRef(false);
   const last = useRef<Pos>({ story: '', at: 0 });
@@ -59,8 +64,8 @@ export function Prompter({ screen }: { screen?: boolean }) {
   const share = () => {
     last.current = anchor();
     if (!pilot || !lead.current || !st.current.rd) return;
-    const { playing: pl, speed: sp, mirror: mi } = st.current;
-    sendPrompt({ rd: st.current.rd, ...last.current, playing: pl, speed: sp, mirror: mi });
+    const { playing: pl, speed: sp, mirror: mi, size: sz } = st.current;
+    sendPrompt({ rd: st.current.rd, ...last.current, playing: pl, speed: sp, mirror: mi, size: sz });
   };
   const jump = (p: Pos) => {
     const v = place(p);
@@ -101,7 +106,8 @@ export function Prompter({ screen }: { screen?: boolean }) {
         setPlaying(p.playing);
         setSpeed(p.speed || 1);
         setMirror(p.mirror);
-        st.current = { ...st.current, playing: p.playing, speed: p.speed || 1, mirror: p.mirror };
+        if (p.size) setSize(p.size);
+        st.current = { ...st.current, playing: p.playing, speed: p.speed || 1, mirror: p.mirror, size: p.size || st.current.size };
         const v = place(p);
         if (v === null) return;
         const d = v - y.current;
@@ -119,6 +125,16 @@ export function Prompter({ screen }: { screen?: boolean }) {
     if (lead.current) share();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, speed, mirror]);
+
+  // La taille change : on garde l'endroit lu.
+  useEffect(() => {
+    setPref('promptSize', String(size));
+    const v = place(last.current);
+    if (v !== null) y.current = v;
+    paint();
+    if (lead.current) share();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size]);
 
   // Le sujet qui passe à l'antenne vient à la ligne de lecture.
   const air = rd?.air?.story;
@@ -190,6 +206,14 @@ export function Prompter({ screen }: { screen?: boolean }) {
               <button type="button" className={`st-btn small${mirror ? ' on' : ''}`} onClick={() => act(() => setMirror((m) => !m))}>
                 <FlipHorizontal size={14} /> {t('Mirror')}
               </button>
+              <span className="st-btn-group">
+                <button type="button" className="st-icon-btn" title={t('Smaller text')} disabled={size <= 1} onClick={() => act(() => setSize((v) => Math.max(1, v - 1)))}>
+                  <AArrowDown size={15} />
+                </button>
+                <button type="button" className="st-icon-btn" title={t('Larger text')} disabled={size >= SIZES.length} onClick={() => act(() => setSize((v) => Math.min(SIZES.length, v + 1)))}>
+                  <AArrowUp size={15} />
+                </button>
+              </span>
             </>
           )}
           <span className="sp" />
@@ -209,14 +233,14 @@ export function Prompter({ screen }: { screen?: boolean }) {
           share();
         }}
       >
-        <div className="nr-ptext" ref={text}>
+        <div className="nr-ptext" ref={text} style={{ '--ps': SIZES[size - 1] ?? 1 } as React.CSSProperties}>
           {live.map((s) => (
             <div key={s.id} data-st={s.id} className={`ps${air === s.id ? ' cur' : ''}`}>
               <h3>
                 {pg.get(s.id)} · {s.slug || t('Untitled')}
               </h3>
               {s.blocks.map((b) =>
-                b.kind === 'mos' ? (
+                b.kind === 'mos' && overlay(b) ? null : b.kind === 'mos' ? (
                   <i key={b.id}>
                     [{b.mos?.slug || b.mos?.objId}
                     {mosSecs(b) > 0 && ` · ${fmt(mosSecs(b))}`}]

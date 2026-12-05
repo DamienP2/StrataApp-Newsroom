@@ -5,6 +5,7 @@ import { Copy, ExternalLink, Plus, Rss, Search } from 'lucide-react';
 import { Badge, Dropdown, Empty, t, toast } from '@strata/ui';
 import { api } from './api';
 import { can, onEvent, select, send, useLive } from './live';
+import { usePref } from './prefs';
 import { serverTz } from './servertime';
 
 export interface Wire {
@@ -26,6 +27,9 @@ function when(ms: number): string {
   return `${new Date(ms).toLocaleDateString('fr-FR', { timeZone: tz, day: 'numeric', month: 'short' })} ${time}`;
 }
 
+/** Le titre sans la priorité que l'agence y répète (« URGENT - … »). */
+const title = (w: Wire) => (w.pri ? w.title.replace(/^\s*(urgent|flash|alerte)\s*[-–—:·]*\s*/i, '') || w.title : w.title);
+
 const Pri = ({ p }: { p: string }) => (p ? <Badge tone={p === 'FLASH' ? 'bad' : 'warn'}>{p}</Badge> : null);
 
 export function Wires({ toRundown, onSeen }: { toRundown: () => void; onSeen: (at: number) => void }) {
@@ -35,6 +39,8 @@ export function Wires({ toRundown, onSeen }: { toRundown: () => void; onSeen: (a
   const [wires, setWires] = useState<Wire[]>([]);
   const [sources, setSources] = useState<string[]>([]);
   const [sel, setSel] = useState<string | null>(null);
+  /** Les dépêches déjà ouvertes (les 500 dernières). */
+  const [read, setRead] = usePref<string[]>('wiresRead', []);
 
   useEffect(() => {
     let live = true;
@@ -58,11 +64,16 @@ export function Wires({ toRundown, onSeen }: { toRundown: () => void; onSeen: (a
   }, [q, source]);
 
   const w = wires.find((x) => x.id === sel) ?? wires[0];
+  const shown = w?.id;
+  useEffect(() => {
+    if (shown && !read.includes(shown)) setRead((v) => [...v, shown].slice(-500));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown]);
 
   const toStory = async () => {
     if (!w) return;
     const stories = useLive.getState().stories;
-    const r = await send([{ op: 'addStory', after: stories.at(-1)?.id ?? null, slug: w.title.toUpperCase().slice(0, 200), kind: useLive.getState().settings.kinds[0] ?? '', text: w.body }]);
+    const r = await send([{ op: 'addStory', after: stories.at(-1)?.id ?? null, slug: title(w).toUpperCase().slice(0, 200), kind: useLive.getState().settings.kinds[0] ?? '', text: w.body }]);
     if (r?.created[0]) {
       toRundown();
       select(r.created[0]);
@@ -71,7 +82,7 @@ export function Wires({ toRundown, onSeen }: { toRundown: () => void; onSeen: (a
   const copy = async () => {
     if (!w) return;
     try {
-      await navigator.clipboard.writeText(`${w.title}\n\n${w.body}`);
+      await navigator.clipboard.writeText(`${title(w)}\n\n${w.body}`);
       toast(t('Copied'));
     } catch {
       toast(t('Copy failed'), 'error');
@@ -89,12 +100,12 @@ export function Wires({ toRundown, onSeen }: { toRundown: () => void; onSeen: (a
           {sources.length > 1 && <Dropdown value={source} options={[{ value: '', label: t('All sources') }, ...sources.map((s) => ({ value: s, label: s }))]} onChange={setSource} />}
         </div>
         {wires.map((x) => (
-          <div key={x.id} className={`nr-w${x.id === w?.id ? ' on' : ''}`} onClick={() => setSel(x.id)}>
+          <div key={x.id} className={`nr-w${x.id === w?.id ? ' on' : ''}${read.includes(x.id) ? ' read' : ''}`} onClick={() => setSel(x.id)}>
             <div className="top">
               <b>{x.source}</b> {when(x.at)}
               <Pri p={x.pri} />
             </div>
-            <b>{x.title}</b>
+            <b>{title(x)}</b>
           </div>
         ))}
       </div>
@@ -104,7 +115,7 @@ export function Wires({ toRundown, onSeen }: { toRundown: () => void; onSeen: (a
             {w.source} · {when(w.at)}
             <Pri p={w.pri} />
           </div>
-          <h2>{w.title}</h2>
+          <h2>{title(w)}</h2>
           {w.body.split('\n').map((p, i) => (
             <p key={i}>{p}</p>
           ))}

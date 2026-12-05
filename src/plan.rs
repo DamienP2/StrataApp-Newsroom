@@ -30,6 +30,9 @@ pub struct Plan {
     pub id: String,
     pub day: String,
     pub slug: String,
+    /// L'heure du rendez-vous (« HH:MM » ; vide : aucune).
+    #[serde(default)]
+    pub time: String,
     pub place: String,
     /// L'équipe de tournage (caméra, moyens).
     pub team: String,
@@ -59,6 +62,12 @@ impl Plan {
         if self.slug.is_empty() {
             return Err("a planned story needs a title".into());
         }
+        let t = self.time.trim();
+        let ok = t.len() == 5
+            && t.as_bytes()[2] == b':'
+            && t[..2].parse::<u8>().is_ok_and(|h| h < 24)
+            && t[3..].parse::<u8>().is_ok_and(|m| m < 60);
+        self.time = if ok { t.to_string() } else { String::new() };
         self.place = cut(&self.place, 120);
         self.team = cut(&self.team, 120);
         self.notes = self.notes.chars().take(10_000).collect();
@@ -119,7 +128,14 @@ impl Plans {
         let mut out: Vec<Plan> = rows
             .filter_map(|j| j.ok().and_then(|j| serde_json::from_str(&j).ok()))
             .collect();
-        out.sort_by(|a, b| a.day.cmp(&b.day).then(a.created.cmp(&b.created)));
+        // Par jour, puis par heure (sans heure : à la fin), puis dans l'ordre de création.
+        out.sort_by(|a, b| {
+            a.day
+                .cmp(&b.day)
+                .then(a.time.is_empty().cmp(&b.time.is_empty()))
+                .then(a.time.cmp(&b.time))
+                .then(a.created.cmp(&b.created))
+        });
         Ok(out)
     }
 

@@ -2,7 +2,7 @@
 // prêts) ; glisser une carte la change de colonne, clic droit pour la modifier, la mettre dans le
 // conducteur ouvert ou la supprimer. Ce que les autres changent arrive tout seul.
 import { useEffect, useState } from 'react';
-import { CalendarDays, Camera, ChevronLeft, ChevronRight, ListOrdered, ListPlus, MapPin, Pencil, Plus, SatelliteDish, Search, Trash2 } from 'lucide-react';
+import { CalendarDays, Camera, ChevronLeft, ChevronRight, Clock, ListOrdered, ListPlus, MapPin, Pencil, Plus, SatelliteDish, Search, Trash2 } from 'lucide-react';
 import { Badge, Dropdown, Modal, Segmented, Switch, confirmDialog, locale, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { can, onEvent, open, select, send, useLive } from './live';
@@ -14,6 +14,8 @@ export interface Plan {
   id: string;
   day: string;
   slug: string;
+  /** L'heure du rendez-vous (« HH:MM » ; vide : aucune). */
+  time?: string;
   place: string;
   team: string;
   people: string[];
@@ -43,6 +45,7 @@ function monday(day: string): string {
 function PlanDialog({ day: day0, edit, onClose }: { day: string; edit?: Plan; onClose: () => void }) {
   const [day, setDay] = useState(edit?.day ?? day0);
   const [slug, setSlug] = useState(edit?.slug ?? '');
+  const [time, setTime] = useState(edit?.time ?? '');
   const [place, setPlace] = useState(edit?.place ?? '');
   const [team, setTeam] = useState(edit?.team ?? '');
   const [people, setPeople] = useState((edit?.people ?? []).join(', '));
@@ -56,6 +59,7 @@ function PlanDialog({ day: day0, edit, onClose }: { day: string; edit?: Plan; on
       ...(edit ?? { stage: 'idea' }),
       day,
       slug: slug.trim(),
+      time,
       place,
       team,
       people: people.split(',').map((p) => p.trim()).filter(Boolean),
@@ -97,6 +101,10 @@ function PlanDialog({ day: day0, edit, onClose }: { day: string; edit?: Plan; on
         <label>
           {t('Day')}
           <input type="date" value={day} onChange={(x) => x.target.value && setDay(x.target.value)} />
+        </label>
+        <label>
+          {t('Time')}
+          <input type="time" value={time} onChange={(x) => setTime(x.target.value)} />
         </label>
         <label>
           {t('Place')}
@@ -142,24 +150,30 @@ function Card({ p, week, edit, drag, setDrag, onEdit, onMenu }: { p: Plan; week?
     >
       {week && <span className={`nr-stage ${p.stage}`}>{t(STAGES.find((x) => x.id === p.stage)?.label ?? '')}</span>}
       <b>{p.slug}</b>
-      {(p.place || p.team) && (
+      {(p.time || p.place || p.team) && (
         <small>
-          {p.place && (
-            <>
-              <MapPin size={11} /> {p.place}
-            </>
+          {p.time && (
+            <span>
+              <Clock size={11} /> {p.time}
+            </span>
           )}
-          {p.place && p.team && ' · '}
+          {p.place && (
+            <span>
+              <MapPin size={11} /> {p.place}
+            </span>
+          )}
           {p.team && (
-            <>
+            <span>
               <Camera size={11} /> {p.team}
-            </>
+            </span>
           )}
         </small>
       )}
       {p.rundownName && (
         <small>
-          <ListOrdered size={11} /> {p.rundownName}
+          <span>
+            <ListOrdered size={11} /> {p.rundownName}
+          </span>
         </small>
       )}
       {(p.people.length > 0 || p.live) && (

@@ -5,6 +5,7 @@
 import { create } from 'zustand';
 import { t, toast } from '@strata/ui';
 import { api, ApiError } from './api';
+import { setHeldKinds } from './time';
 
 export interface User {
   id: string;
@@ -28,6 +29,8 @@ export interface Me {
 export interface Settings {
   readRate: number;
   kinds: string[];
+  /** Les types dont le prévu fait foi (durée tenue). */
+  heldKinds: string[];
 }
 
 export interface MosItem {
@@ -68,6 +71,8 @@ export interface Story {
   prep?: boolean;
   /** Le journaliste chargé du sujet. */
   assignee?: string;
+  /** Durée tenue (sans valeur : d'après le type). */
+  hold?: boolean;
   blocks: Block[];
   updated: number;
   by: string;
@@ -113,7 +118,7 @@ export interface Person {
 /** Un changement (voir src/model.rs). */
 export type Op =
   | { op: 'addStory'; after?: string | null; brk?: boolean; slug?: string; kind?: string; presenter?: string; plan?: number; text?: string }
-  | { op: 'patchStory'; id: string; fields: Partial<Pick<Story, 'slug' | 'kind' | 'presenter' | 'plan' | 'status' | 'float' | 'prep' | 'assignee'>> }
+  | { op: 'patchStory'; id: string; fields: Partial<Pick<Story, 'slug' | 'kind' | 'presenter' | 'plan' | 'status' | 'float' | 'prep' | 'assignee' | 'hold'>> }
   | { op: 'deleteStory'; id: string }
   | { op: 'moveStory'; id: string; before?: string | null }
   | { op: 'addBlock'; story: string; after?: string | null; cam?: string; text?: string }
@@ -147,7 +152,7 @@ interface LiveState {
 
 export const useLive = create<LiveState>(() => ({
   me: null,
-  settings: { readRate: 168, kinds: [] },
+  settings: { readRate: 168, kinds: [], heldKinds: [] },
   list: [],
   rd: null,
   stories: [],
@@ -158,6 +163,9 @@ export const useLive = create<LiveState>(() => ({
 }));
 
 const get = useLive.getState;
+useLive.subscribe((s, p) => {
+  if (s.settings !== p.settings) setHeldKinds(s.settings.heldKinds ?? []);
+});
 const set = useLive.setState;
 
 export const can = (right: string) => !!get().me?.can.includes(right);
@@ -295,6 +303,8 @@ export interface PromptState {
   playing: boolean;
   speed: number;
   mirror: boolean;
+  /** La taille du texte (1 à 5 ; 3 : normale). */
+  size?: number;
 }
 
 const promptSubs = new Set<(p: PromptState) => void>();

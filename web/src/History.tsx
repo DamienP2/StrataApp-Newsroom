@@ -66,6 +66,7 @@ function says(e: Entry): string {
       if ('assignee' in d) out.push(`${t('Assigned')} : ${d.assignee || '—'}`);
       if ('plan' in d) out.push(`${t('Planned')} : ${fmt(Number(d.plan))}`);
       if ('float' in d) out.push(d.float ? t('Left out of the timing') : t('Counted in the timing'));
+      if ('hold' in d) out.push(d.hold ? t('Held duration') : t('Measured duration'));
       if ('prep' in d) out.push(d.prep ? t('Moved to preparation') : t('Back in the rundown'));
       return out.join(' · ') || t('Changed the story');
     }

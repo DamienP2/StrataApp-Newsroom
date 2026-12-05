@@ -15,8 +15,15 @@ Newsroom est le système de rédaction (NCS) des appareils MOS : le Core d'abord
 Strata Core › Newsroom › MOS. Un conducteur marqué « MOS » leur est envoyé (roCreate, roReplace,
 roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElementStat).
 
-- Écoute : ports 10640 (bas) et 10641 (haut), réglables.
-- Dans Strata Core › MOS, l'adresse de la rédaction est `127.0.0.1:10641`.
+- Écoute : ports 10640 (bas) et 10641 (haut), réglables ; seuls cette machine et les appareils
+  activés des réglages peuvent s'y connecter.
+- Newsroom s'annonce au Core (`POST /api/mos/ncs`, toutes les 30 s) : rien à régler dans
+  Strata Core › MOS pour que les états reviennent.
+- Un changement part seul (roMetadataReplace, roElementAction : INSERT, DELETE, MOVE, REPLACE) ;
+  au-delà de 12 messages, ou sur un refus, le conducteur entier (roReplace).
+- Antenne : roReadyToAir, puis roCtrl (EXECUTE du sujet en cours, STOP à la fin).
+- Le Core garde le dernier état de chaque élément et le renvoie jusqu'à l'accusé de réception,
+  après une reconnexion et après un roCreate.
 - Panneau de droite : les objets de chaque appareil (mosReqAll) et les plugins HTML5 (ceux des
   plugins Strata, puis ceux des réglages), qui envoient leurs éléments par postMessage (`ncsItem`).
 
@@ -74,3 +81,14 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 - Menu ⋮ du conducteur : exporter en XML (sujets, texte, éléments), suivre l'antenne (le sujet à
   l'antenne reste visible).
 - Planning : recherche, filtre par personne, par étape en vue semaine.
+
+## Minutage et lisibilité
+
+- Durée tenue (cadenas du sujet ; par défaut DUPLEX, PLATEAU, ITW — réglage « Types à durée
+  tenue ») : la durée prévue compte, pas la mesure. Les synthés et le son d'ambiance ne comptent
+  pas dans la durée d'un sujet.
+- Conducteur : état de chaque élément, filtre « à fournir », sujet suivant marqué, sous-total par
+  partie, écart en vert à ±5 s ; les colonnes les moins utiles se retirent quand la place manque.
+- Prompteur : taille du texte réglable, partagée avec le retour plateau.
+- Dépêches : lues en gris. Planning : heure de tournage.
+

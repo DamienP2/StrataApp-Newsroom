@@ -67,6 +67,10 @@ pub struct Story {
     pub prep: bool,
     /// Le journaliste chargé du sujet (nom montré).
     pub assignee: String,
+    /// Durée tenue : le prévu fait foi dans le minutage (interview, duplex). Sans valeur : d'après
+    /// le type du sujet (réglage « types à durée tenue »).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<bool>,
     pub blocks: Vec<Block>,
     pub updated: u64,
     /// Le dernier à l'avoir changé (nom montré).
@@ -106,6 +110,7 @@ pub struct StoryFields {
     pub float: Option<bool>,
     pub prep: Option<bool>,
     pub assignee: Option<String>,
+    pub hold: Option<bool>,
 }
 
 /// Un changement demandé par quelqu'un.
@@ -468,6 +473,9 @@ impl Doc {
                 }
                 if let Some(v) = fields.assignee {
                     s.assignee = cut(v.trim(), MAX_FIELD);
+                }
+                if let Some(v) = fields.hold {
+                    s.hold = Some(v);
                 }
                 touch(s);
                 ch.stories.push(id);
