@@ -6,7 +6,7 @@ import { Check, ChevronDown, Clapperboard, Clock, Eye, EyeOff, Film, FileText, H
 import { Badge, Dropdown, Empty, Modal, Segmented, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { caption, useDirectory, watchDirectory } from './directory';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type ElementKind, type Person, type Story, type StoryPatch } from './live';
-import { deviceName, editItem, elKind, isItem, pluginFor, setTab, useMos } from './mos';
+import { deviceName, editItem, elKind, graphic, graphicPreview, isItem, itemXml, pluginFor, setTab, useMos, withField, type Gfx } from './mos';
 import { pluginIcon } from './Panel';
 import { Avatar, STATUS_LABEL, StatusBadge } from './parts';
 import { HistoryDialog } from './History';
@@ -241,6 +241,53 @@ function ElementCard({ s, b, write, onEdit }: { s: Story; b: Block; write: boole
   );
 }
 
+/** Un synthé de Graphics : son aperçu (dessiné par Graphics) et ses champs, modifiables ici. */
+function GraphicCard({ s, b, g, write, lost, edit, menu, canDelete }: { s: Story; b: Block; g: Gfx; write: boolean; lost: boolean; edit?: () => void; menu: (e: React.MouseEvent) => void; canDelete: boolean }) {
+  const m = b.mos!;
+  const src = graphicPreview(g, 480);
+  const [broken, setBroken] = useState<string | null>(null);
+  const secs = mosSecs(b);
+  const set = (key: string, value: string) => void send([{ op: 'replaceMos', story: s.id, block: b.id, xml: itemXml({ ...b, mos: withField(m, key, value) }) }]);
+  return (
+    <div className="nr-mos gfx" data-blk={b.id} onContextMenu={menu}>
+      <span className="nr-shot k-CG" onDoubleClick={edit}>
+        {src && broken !== src ? <img src={src} alt="" draggable={false} onError={() => setBroken(src)} /> : <Layers size={18} />}
+        {secs > 0 && <small>{fmt(secs)}</small>}
+      </span>
+      <div>
+        <b>{m.slug || m.objId}</b>
+        <div className="nr-fields">
+          {g.fields.map((f) => (
+            <label key={f.key}>
+              <span>{f.label}</span>
+              {f.kind === 'boolean' ? (
+                <input type="checkbox" checked={f.value === 'true' || f.value === '1'} disabled={!write} onChange={(e) => set(f.key, e.target.checked ? 'true' : 'false')} />
+              ) : f.kind === 'image' || f.kind === 'color' || f.kind === 'table' ? (
+                <i>{f.value}</i>
+              ) : (
+                <Inline value={f.value} readOnly={!write} onCommit={(v) => set(f.key, v)} />
+              )}
+            </label>
+          ))}
+        </div>
+      </div>
+      <div className="end">
+        {lost ? <Badge>{t('No device')}</Badge> : <ItemStatus status={m.status} />}
+        {edit && (
+          <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={edit}>
+            <Pencil size={14} />
+          </button>
+        )}
+        {canDelete && (
+          <button type="button" className="st-icon-btn ghost" title={t('Remove')} onClick={() => void send([{ op: 'deleteBlock', story: s.id, block: b.id }])}>
+            <X size={14} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   const info = useMos((x) => x.info);
   const m = b.mos!;
@@ -260,6 +307,8 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
       { label: t('Remove'), icon: <Trash2 size={14} />, danger: true, disabled: !canDelete, onClick: () => void send([{ op: 'deleteBlock', story: s.id, block: b.id }]) },
     ]);
   };
+  const g = graphic(m);
+  if (g) return <GraphicCard s={s} b={b} g={g} write={write} lost={lost} edit={edit} menu={menu} canDelete={canDelete} />;
   return (
     <div className="nr-mos" data-blk={b.id} onContextMenu={menu} onDoubleClick={edit}>
       <span className={`nr-thumb${kind ? ` k-${kind}` : ''}`}>

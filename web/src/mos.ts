@@ -5,7 +5,7 @@
 // sujet ; pour changer un élément, on lui envoie son `ncsItem`.
 import { create } from 'zustand';
 import { api } from './api';
-import { select, send, useLive, type Block } from './live';
+import { select, send, useLive, type Block, type MosItem } from './live';
 import { getPref, setPref } from './prefs';
 
 export interface Device {
@@ -113,6 +113,71 @@ export function elKind(objId: string, kind = ''): string {
   if (objId.startsWith('graphics:')) return 'CG';
   if (objId.startsWith('livecut:')) return 'VIDEO';
   return '';
+}
+
+/** Un champ d'un synthé de Graphics (son libellé et son type, si Graphics les a donnés). */
+export interface GfxField {
+  key: string;
+  label: string;
+  kind: string;
+  value: string;
+}
+
+/** Un synthé de Graphics : son projet, son modèle, ses champs (le `<strata>` de son payload). */
+export interface Gfx {
+  project: string;
+  template: string;
+  fields: GfxField[];
+}
+
+function strataOf(m: MosItem): { i: number; doc: Document; el: Element } | null {
+  const i = (m.metadata ?? []).findIndex((x) => x.payload.includes('<strata'));
+  if (i < 0) return null;
+  const doc = new DOMParser().parseFromString(`<r>${m.metadata[i].payload}</r>`, 'application/xml');
+  const el = doc.querySelector('strata');
+  return el && !doc.querySelector('parsererror') ? { i, doc, el } : null;
+}
+
+export function graphic(m: MosItem): Gfx | null {
+  const s = strataOf(m);
+  if (!s) return null;
+  return {
+    project: s.el.getAttribute('project') ?? '',
+    template: s.el.getAttribute('template') ?? '',
+    fields: [...s.el.children]
+      .filter((f) => f.tagName === 'field' && f.getAttribute('key'))
+      .map((f) => ({ key: f.getAttribute('key')!, label: f.getAttribute('label') || f.getAttribute('key')!, kind: f.getAttribute('kind') || 'text', value: f.textContent ?? '' })),
+  };
+}
+
+/** L'élément avec un champ changé. */
+export function withField(m: MosItem, key: string, value: string): MosItem {
+  const s = strataOf(m);
+  if (!s) return m;
+  let f = [...s.el.children].find((x) => x.tagName === 'field' && x.getAttribute('key') === key);
+  if (!f) {
+    f = s.doc.createElement('field');
+    f.setAttribute('key', key);
+    s.el.appendChild(f);
+  }
+  f.textContent = value;
+  const ser = new XMLSerializer();
+  const payload = [...s.doc.documentElement.childNodes].map((n) => ser.serializeToString(n)).join('');
+  return { ...m, metadata: m.metadata.map((x, j) => (j === s.i ? { ...x, payload } : x)) };
+}
+
+/** L'aperçu d'un synthé, dessiné par Graphics avec ses champs (null : Graphics n'est pas là). */
+export function graphicPreview(g: Gfx, w: number): string | null {
+  const p = useMos.getState().info?.plugins.find((x) => x.app === 'graphics');
+  if (!p || !g.project || !g.template) return null;
+  let origin: string;
+  try {
+    origin = new URL(p.url, location.href).origin;
+  } catch {
+    return null;
+  }
+  const data = Object.fromEntries(g.fields.map((f) => [f.key, f.value]));
+  return `${origin}/api/projects/${encodeURIComponent(g.project)}/templates/${encodeURIComponent(g.template)}/thumbnail.png?w=${w}&data=${encodeURIComponent(JSON.stringify(data))}`;
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

@@ -66,3 +66,11 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 - MOS : un plugin qui envoie un élément sans `mosID` reçoit le sien ; un élément dont l'appareil
   n'est plus là est signalé. Les objets des plugins Strata passent par l'appareil MOS du Core :
   modèles de Graphics, clips de LiveCut partagés avec tout le monde.
+
+## Synthés, export, antenne
+
+- Synthé Graphics dans un sujet : aperçu rendu par Graphics, champs modifiables sur place
+  (texte, case à cocher) ; le crayon rouvre l'élément dans le plugin Graphics.
+- Menu ⋮ du conducteur : exporter en XML (sujets, texte, éléments), suivre l'antenne (le sujet à
+  l'antenne reste visible).
+- Planning : recherche, filtre par personne, par étape en vue semaine.

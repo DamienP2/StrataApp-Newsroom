@@ -2,8 +2,8 @@
 // prêts) ; glisser une carte la change de colonne, clic droit pour la modifier, la mettre dans le
 // conducteur ouvert ou la supprimer. Ce que les autres changent arrive tout seul.
 import { useEffect, useState } from 'react';
-import { CalendarDays, Camera, ChevronLeft, ChevronRight, ListOrdered, ListPlus, MapPin, Pencil, Plus, SatelliteDish, Trash2 } from 'lucide-react';
-import { Badge, Modal, Segmented, Switch, confirmDialog, locale, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
+import { CalendarDays, Camera, ChevronLeft, ChevronRight, ListOrdered, ListPlus, MapPin, Pencil, Plus, SatelliteDish, Search, Trash2 } from 'lucide-react';
+import { Badge, Dropdown, Modal, Segmented, Switch, confirmDialog, locale, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { can, onEvent, open, select, send, useLive } from './live';
 import { getPref, setPref } from './prefs';
@@ -184,7 +184,10 @@ export function Planning({ toRundown }: { toRundown: () => void }) {
   const rd = useLive((s) => s.rd);
   const [day, setDay] = useState(today());
   const [mode, setModeState] = useState<Mode>(getPref('planMode') === 'week' ? 'week' : 'day');
-  const [plans, setPlans] = useState<Plan[]>([]);
+  const [all, setPlans] = useState<Plan[]>([]);
+  const [q, setQ] = useState('');
+  const [who, setWho] = useState('');
+  const [stage, setStage] = useState<'' | Stage>('');
   const [dialog, setDialog] = useState<{ edit?: Plan } | null>(null);
   const [drag, setDragState] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -217,8 +220,17 @@ export function Planning({ toRundown }: { toRundown: () => void }) {
     };
   }, [from, to]);
 
+  const people = [...new Set(all.flatMap((p) => p.people))].sort((a, b) => a.localeCompare(b));
+  const needle = q.trim().toLowerCase();
+  const plans = all.filter(
+    (p) =>
+      (!who || p.people.includes(who)) &&
+      (mode === 'day' || !stage || p.stage === stage) &&
+      (!needle || [p.slug, p.place, p.team, p.notes, ...p.people].some((x) => x.toLowerCase().includes(needle))),
+  );
+
   const save = async (id: string, change: Partial<Plan>) => {
-    const p = plans.find((x) => x.id === id);
+    const p = all.find((x) => x.id === id);
     if (!p) return;
     const next = { ...p, ...change };
     setPlans((l) => l.map((x) => (x.id === id ? next : x)));
@@ -300,6 +312,18 @@ export function Planning({ toRundown }: { toRundown: () => void }) {
         )}
         <Segmented value={mode} options={[{ value: 'day', label: t('Day') }, { value: 'week', label: t('Week') }]} onChange={(v) => setMode(v as Mode)} />
         <span className="st-spacer" />
+        <div className="nr-search">
+          <Search size={14} />
+          <input value={q} placeholder={t('Search')} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        <div className="nr-filter">
+          <Dropdown value={who} options={[{ value: '', label: t('Everyone') }, ...people.map((x) => ({ value: x, label: x }))]} onChange={setWho} />
+        </div>
+        {mode === 'week' && (
+          <div className="nr-filter">
+            <Dropdown value={stage} options={[{ value: '', label: t('All stages') }, ...STAGES.map((c) => ({ value: c.id, label: t(c.label) }))]} onChange={(v) => setStage(v as '' | Stage)} />
+          </div>
+        )}
         {edit && (
           <button type="button" className="st-btn small" onClick={() => setDialog({})}>
             <Plus size={14} /> {t('Story')}

@@ -9,6 +9,7 @@ import {
   Clock,
   Copy,
   CopyPlus,
+  Download,
   Eye,
   EyeOff,
   Film,
@@ -397,6 +398,11 @@ export function RundownView() {
   const [shown, setShown] = usePref<string[]>('cols', DEFAULT_COLS);
   const [prepOpen, setPrepOpen] = usePref<boolean>('prepOpen', true);
   const [size, setSize] = usePref<'' | 'l' | 'xl'>('textSize', '');
+  const [follow, setFollow] = usePref<boolean>('followAir', true);
+  const airStory = rd?.air?.story;
+  useEffect(() => {
+    if (follow && airStory) document.querySelector('.nr-row.air')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [follow, airStory]);
   const write = can('newsroom.write');
   const build = can('newsroom.rundown');
   // Flèches haut / bas : sujet précédent / suivant (hors champs de texte).
@@ -634,6 +640,8 @@ export function RundownView() {
     if (build && ready.some((x) => !x.brk)) items.push({ label: t('Copy the stories to…'), icon: <CopyPlus size={14} />, onClick: () => setCopy(ready.filter((x) => !x.brk).map((x) => x.id)) });
     items.push({ label: t('History'), icon: <HistoryIcon size={14} />, onClick: () => setHist({ title: rd.name }) });
     items.push({ label: t('Print'), icon: <Printer size={14} />, onClick: () => window.print() });
+    items.push({ label: t('Export XML'), icon: <Download size={14} />, onClick: () => exportXml(rd, stories) });
+    items.push({ label: t('Follow the air'), icon: follow ? <Check size={14} /> : <span style={{ width: 14 }} />, onClick: () => setFollow(!follow) });
     items.push('sep', { note: t('Text size') });
     for (const [v, l] of [['', 'Normal'], ['l', 'Large'], ['xl', 'Very large']] as const)
       items.push({ label: t(l), icon: size === v ? <Check size={14} /> : <span style={{ width: 14 }} />, onClick: () => setSize(v) });
@@ -745,4 +753,29 @@ export function RundownView() {
       {dialogs}
     </section>
   );
+}
+
+const xesc = (v: unknown) => String(v ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]!);
+
+/** Le conducteur en XML (sujets dans l'ordre, texte, éléments), téléchargé. */
+function exportXml(rd: Rundown, stories: Story[]) {
+  const attrs = (o: Record<string, unknown>) =>
+    Object.entries(o)
+      .filter(([, v]) => v !== undefined && v !== '' && v !== false)
+      .map(([k, v]) => ` ${k}="${xesc(v)}"`)
+      .join('');
+  const block = (b: Block) => {
+    if (!b.mos) return `      <text${attrs({ cam: b.cam })}>${xesc(b.text)}</text>`;
+    const m = b.mos;
+    const meta = m.metadata.map((x) => `<mosExternalMetadata${attrs({ scope: x.scope, schema: x.schema })}>${x.payload}</mosExternalMetadata>`).join('');
+    return `      <item${attrs({ kind: m.kind, mosId: m.mosId, objId: m.objId, slug: m.slug, channel: m.channel, dur: m.dur, tb: m.tb, status: m.status })}>${meta}</item>`;
+  };
+  const story = (s: Story) =>
+    `    <story${attrs({ id: s.id, slug: s.slug, kind: s.kind, presenter: s.presenter, assignee: s.assignee, status: s.status, plan: s.plan, float: s.float, break: s.brk, prep: s.prep })}>\n${s.blocks.map(block).join('\n')}\n    </story>`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<rundown${attrs({ id: rd.id, name: rd.name, day: rd.day, start: rd.start, end: rd.end })}>\n${stories.map(story).join('\n')}\n</rundown>\n`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([xml], { type: 'application/xml' }));
+  a.download = `${rd.name.replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${rd.day}.xml`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
