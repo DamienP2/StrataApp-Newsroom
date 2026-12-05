@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Box, Cast, Clapperboard, Database, Film, Image, Layers, Mic, MonitorPlay, Music, Plus, Radio, Scissors, Search, Server, Tv, type LucideIcon } from 'lucide-react';
 import { Empty, t } from '@strata/ui';
 import { can, useLive } from './live';
-import { appInfo, isItem, itemXml, loadMos, objects, putItem, setTab, withMosId, useMos, type Device, type MosObj, type Plugin } from './mos';
+import { appInfo, isItem, itemXml, loadMos, objects, putItem, setTab, withMosId, elKind, useMos, type Device, type MosObj, type Plugin } from './mos';
 import { fmt } from './time';
 
 const ICONS: Record<string, LucideIcon> = { layers: Layers, scissors: Scissors, film: Film, cast: Cast, radio: Radio, 'monitor-play': MonitorPlay, tv: Tv, image: Image, mic: Mic, clapperboard: Clapperboard };
@@ -39,7 +39,8 @@ function Objects({ d }: { d: Device }) {
         <input value={q} placeholder={t('Search')} onChange={(e) => setQ(e.target.value)} />
       </div>
       {list.map((o) => {
-        const K = kindIcon(o.kind);
+        const k = elKind(o.objId, o.kind);
+        const K = k === 'CG' ? Layers : kindIcon(o.kind);
         return (
           <div
             key={o.objId}
@@ -51,7 +52,7 @@ function Objects({ d }: { d: Device }) {
             }}
             title={o.description || undefined}
           >
-            <span className="nr-thumb">
+            <span className={`nr-thumb${k ? ` k-${k}` : ''}`}>
               <K size={14} />
               {o.dur > 0 && o.tb > 0 && <small>{fmt(o.dur / o.tb)}</small>}
             </span>

@@ -113,7 +113,7 @@ button.nr-chip { cursor: pointer; } button.nr-chip:hover:not(:disabled) { color:
 .nr-script { flex: 1; overflow: auto; padding: 8px 16px 40px; }
 .nr-blk { display: grid; grid-template-columns: 150px 1fr; gap: 14px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
 .nr-ins { display: flex; flex-direction: column; gap: 2px; padding-top: 3px; }
-.nr-ins input.cam { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); background: none; border: 0; padding: 2px 0; min-height: 0; height: auto; }
+.nr-ins input.cam { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--t-violet); background: none; border: 0; padding: 2px 0; min-height: 0; height: auto; }
 .nr-ins input.cam:focus { outline: none; box-shadow: none; color: var(--text); }
 .nr-ins input.cam::placeholder { text-transform: none; font-weight: 400; letter-spacing: 0; }
 .nr-ins small { font: 11px var(--mono); color: var(--text-3); }
@@ -252,3 +252,8 @@ button.nr-chip { cursor: pointer; } button.nr-chip:hover:not(:disabled) { color:
 .nr-person b { font-size: 13px; }
 .nr-person small, .nr-person .role, .nr-person .phone { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nr-row.into { background: var(--panel-2); }
+
+/* Une couleur par type d'élément (fond teinté, icône ; bordures neutres) */
+.k-VIDEO { --k: var(--t-blue); } .k-CG { --k: var(--t-yellow); } .k-LIVE { --k: var(--t-red); } .k-AUDIO { --k: var(--t-green); } .k-CAM { --k: var(--t-violet); }
+.nr-thumb[class*="k-"], .nr-row .it[class*="k-"] { color: var(--k); background: color-mix(in srgb, var(--k) 18%, var(--panel)); }
+.nr-add .st-btn[class*="k-"] svg { color: var(--k); }

@@ -37,7 +37,7 @@ import { Badge, Dropdown, Empty, Modal, confirmDialog, locale, openContextMenu, 
 import { api } from './api';
 import { HistoryDialog } from './History';
 import { can, loadList, open, select, send, useLive, type Block, type Op, type Rundown, type Story } from './live';
-import { dropItem, isItem } from './mos';
+import { dropItem, elKind, isItem } from './mos';
 import { Avatar, StatusBadge, useServerNow } from './parts';
 import { usePref } from './prefs';
 import { actual, clipSecs, dayLabel, daySecs, est, fmt, hm, hms, mosSecs, onAir, pages, parseHm, speakSecs, today } from './time';
@@ -57,18 +57,19 @@ const EL_ICON: Record<string, LucideIcon> = { VIDEO: Film, CG: Layers, LIVE: Rad
 
 /** Les éléments d'un sujet en icônes : la consigne caméra, puis chaque élément (à fournir en pâle). */
 function Items({ s }: { s: Story }) {
-  const out: { key: string; Icon: LucideIcon; todo: boolean; tip: string }[] = [];
+  const out: { key: string; Icon: LucideIcon; todo: boolean; tip: string; k: string }[] = [];
   const cam = s.blocks.find((b) => b.kind === 'text' && b.cam);
-  if (cam) out.push({ key: 'cam', Icon: Video, todo: false, tip: cam.cam });
+  if (cam) out.push({ key: 'cam', Icon: Video, todo: false, tip: cam.cam, k: 'CAM' });
   for (const b of s.blocks as Block[]) {
     if (b.kind !== 'mos' || !b.mos) continue;
     const todo = !b.mos.mosId;
-    out.push({ key: b.id, Icon: (b.mos.kind && EL_ICON[b.mos.kind]) || Box, todo, tip: `${b.mos.slug}${mosSecs(b) ? ` · ${fmt(mosSecs(b))}` : ''}` });
+    const k = elKind(b.mos.objId, b.mos.kind);
+    out.push({ key: b.id, Icon: EL_ICON[k] || Box, todo, k, tip: `${b.mos.slug}${mosSecs(b) ? ` · ${fmt(mosSecs(b))}` : ''}` });
   }
   return (
     <span className="items">
-      {out.slice(0, 5).map(({ key, Icon, todo, tip }) => (
-        <span key={key} className={`it${todo ? ' todo' : ''}`} title={tip}>
+      {out.slice(0, 5).map(({ key, Icon, todo, tip, k }) => (
+        <span key={key} className={`it${k ? ` k-${k}` : ''}${todo ? ' todo' : ''}`} title={tip}>
           <Icon size={12} />
         </span>
       ))}

@@ -6,7 +6,7 @@ import { Check, ChevronDown, Clapperboard, Clock, Eye, EyeOff, Film, FileText, H
 import { Badge, Dropdown, Empty, Modal, Segmented, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { caption, useDirectory, watchDirectory } from './directory';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type ElementKind, type Person, type Story, type StoryPatch } from './live';
-import { deviceName, editItem, isItem, pluginFor, setTab, useMos } from './mos';
+import { deviceName, editItem, elKind, isItem, pluginFor, setTab, useMos } from './mos';
 import { pluginIcon } from './Panel';
 import { Avatar, STATUS_LABEL, StatusBadge } from './parts';
 import { HistoryDialog } from './History';
@@ -216,7 +216,7 @@ function ElementCard({ s, b, write, onEdit }: { s: Story; b: Block; write: boole
   };
   return (
     <div className="nr-mos todo" data-blk={b.id} data-todo="1" onContextMenu={menu} onDoubleClick={() => write && onEdit(b)}>
-      <span className="nr-thumb">
+      <span className={`nr-thumb k-${E.id}`}>
         <E.Icon size={16} />
         {secs > 0 && <small>{fmt(secs)}</small>}
       </span>
@@ -246,7 +246,8 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   const m = b.mos!;
   const plugin = pluginFor(b);
   const lost = !!info && !info.devices.some((d) => d.mosId === m.mosId);
-  const Icon = plugin ? pluginIcon(plugin.icon) : Film;
+  const kind = elKind(m.objId, m.kind);
+  const Icon = ELEMENTS.find((x) => x.id === elKind(m.objId, m.kind))?.Icon ?? (plugin ? pluginIcon(plugin.icon) : Film);
   const secs = mosSecs(b);
   const canDelete = write && s.blocks.length > 1;
   const edit = plugin && write ? () => editItem(s.id, b) : undefined;
@@ -261,7 +262,7 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   };
   return (
     <div className="nr-mos" data-blk={b.id} onContextMenu={menu} onDoubleClick={edit}>
-      <span className="nr-thumb">
+      <span className={`nr-thumb${kind ? ` k-${kind}` : ''}`}>
         <Icon size={16} />
         {secs > 0 && <small>{fmt(secs)}</small>}
       </span>
@@ -447,11 +448,11 @@ export function StoryView() {
             <button type="button" className="st-btn small ghost" onClick={() => void send([{ op: 'addBlock', story: s.id }])}>
               <Plus size={13} /> {t('Text')}
             </button>
-            <button type="button" className="st-btn small ghost" onClick={() => void send([{ op: 'addBlock', story: s.id, cam: 'CAM 1' }])}>
+            <button type="button" className="st-btn small ghost k-CAM" onClick={() => void send([{ op: 'addBlock', story: s.id, cam: 'CAM 1' }])}>
               <Video size={13} /> {t('Instruction')}
             </button>
             {ELEMENTS.map((x) => (
-              <button key={x.id} type="button" className="st-btn small ghost" onClick={() => setEl({ kind: x.id })}>
+              <button key={x.id} type="button" className={`st-btn small ghost k-${x.id}`} onClick={() => setEl({ kind: x.id })}>
                 <x.Icon size={13} /> {t(x.label)}
               </button>
             ))}
