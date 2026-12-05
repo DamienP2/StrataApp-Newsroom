@@ -1,0 +1,95 @@
+// Le minutage : durée lue d'un texte, durées du conducteur, pages, heures.
+import type { Story } from './live';
+
+export const words = (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0);
+
+/** La durée lue d'un texte (s), à `rate` mots par minute. */
+export const readSecs = (t: string, rate: number) => Math.round((words(t) * 60) / Math.max(rate, 1));
+
+/** La durée d'un sujet d'après son texte. */
+export const actual = (s: Story, rate: number) => (s.blocks ?? []).reduce((n, b) => n + (b.kind === 'text' ? readSecs(b.text, rate) : 0), 0);
+
+/** La durée comptée : le texte, sinon le prévu. */
+export const est = (s: Story, rate: number) => actual(s, rate) || s.plan;
+
+/** Ce qui compte dans le minutage : ni pauses ni sujets hors antenne. */
+export const onAir = (s: Story) => !s.brk && !s.float;
+
+/** m:ss (avec signe si demandé). */
+export function fmt(sec: number, sign = false): string {
+  const n = Math.abs(Math.round(sec));
+  const m = Math.floor(n / 60);
+  const x = n % 60;
+  return `${sign ? (sec < 0 ? '−' : '+') : ''}${m}:${String(x).padStart(2, '0')}`;
+}
+
+/** hh:mm:ss d'une heure en secondes depuis minuit. */
+export function hms(sec: number): string {
+  const s = ((Math.floor(sec) % 86400) + 86400) % 86400;
+  return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export const hm = (sec: number) => hms(sec).slice(0, 5);
+
+/** « 13:30 » → 48600 ; null si illisible. */
+export function parseHm(v: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(v.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  return h < 24 && mi < 60 ? h * 3600 + mi * 60 : null;
+}
+
+/** « 1:30 », « 90 » → 90 s ; null si illisible. */
+export function parseDur(v: string): number | null {
+  const s = v.trim();
+  if (/^\d+$/.test(s)) return Number(s);
+  const m = /^(\d+):(\d{1,2})$/.exec(s);
+  return m && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/** Les pages : une lettre par partie (une pause passe à la suivante), un numéro par sujet. */
+export function pages(stories: Story[]): Map<string, string> {
+  const out = new Map<string, string>();
+  let part = 0;
+  let n = 0;
+  for (const s of stories) {
+    if (s.brk) {
+      if (n > 0) {
+        part++;
+        n = 0;
+      }
+      continue;
+    }
+    n++;
+    out.set(s.id, `${String.fromCharCode(65 + (part % 26))}${String(n).padStart(2, '0')}`);
+  }
+  return out;
+}
+
+/** La date d'aujourd'hui (AAAA-MM-JJ, heure du navigateur). */
+export function today(offsetDays = 0): string {
+  const d = new Date(Date.now() + offsetDays * 86400_000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** « Ven. 5 déc. » */
+export function dayLabel(day: string, locale: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  if (!y || !m || !d) return day;
+  const s = new Date(y, m - 1, d).toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** Une couleur stable par personne. */
+const COLORS = ['#8fa3ff', '#3ecf8e', '#f5a623', '#e86a92', '#22c3a6', '#b48cff', '#5cc8ff', '#ff8a65'];
+export function colorOf(id: string): string {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return COLORS[Math.abs(h) % COLORS.length];
+}
+
+export function initials(name: string): string {
+  const p = name.trim().split(/[\s._-]+/).filter(Boolean);
+  return ((p[0]?.[0] ?? '?') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
+}

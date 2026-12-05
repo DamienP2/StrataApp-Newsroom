@@ -1,0 +1,310 @@
+// Le conducteur ouvert, partagé avec les autres en temps réel. Le serveur dit chaque changement
+// (WebSocket /api/ws) ; on change par POST /api/rundowns/:id/ops. Ce qu'on tape s'affiche tout de
+// suite et part un instant après ; ce que les autres changent arrive sans toucher au champ où l'on
+// écrit.
+import { create } from 'zustand';
+import { t, toast } from '@strata/ui';
+import { api, ApiError } from './api';
+
+export interface User {
+  id: string;
+  name: string;
+  display: string;
+  admin: boolean;
+  lang: string;
+  theme: string;
+}
+
+export interface Me {
+  user: User;
+  can: string[];
+  version: string;
+  server: string;
+  timezone?: string | null;
+  now?: number;
+  cockpit?: string | null;
+}
+
+export interface Settings {
+  readRate: number;
+  kinds: string[];
+}
+
+export interface Block {
+  id: string;
+  kind: string;
+  cam: string;
+  text: string;
+}
+
+export interface Story {
+  id: string;
+  rundown: string;
+  slug: string;
+  kind: string;
+  presenter: string;
+  plan: number;
+  status: 'draft' | 'review' | 'ok';
+  float: boolean;
+  brk: boolean;
+  blocks: Block[];
+  updated: number;
+  by: string;
+}
+
+export interface Rundown {
+  id: string;
+  name: string;
+  day: string;
+  start: number;
+  end: number;
+  order: string[];
+  rev: number;
+  by: string;
+}
+
+export interface RundownInfo {
+  id: string;
+  name: string;
+  day: string;
+  start: number;
+  end: number;
+  stories: number;
+}
+
+export interface Person {
+  conn: number;
+  id: string;
+  name: string;
+  rd: string | null;
+  story: string | null;
+  block: string | null;
+}
+
+/** Un changement (voir src/model.rs). */
+export type Op =
+  | { op: 'addStory'; after?: string | null; brk?: boolean; slug?: string; kind?: string; presenter?: string; plan?: number; text?: string }
+  | { op: 'patchStory'; id: string; fields: Partial<Pick<Story, 'slug' | 'kind' | 'presenter' | 'plan' | 'status' | 'float'>> }
+  | { op: 'deleteStory'; id: string }
+  | { op: 'moveStory'; id: string; before?: string | null }
+  | { op: 'addBlock'; story: string; after?: string | null; cam?: string; text?: string }
+  | { op: 'setBlock'; story: string; block: string; text?: string; cam?: string }
+  | { op: 'deleteBlock'; story: string; block: string }
+  | { op: 'moveBlock'; story: string; block: string; before?: string | null }
+  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number };
+
+export type StoryPatch = Extract<Op, { op: 'patchStory' }>['fields'];
+
+interface LiveState {
+  me: Me | null;
+  settings: Settings;
+  list: RundownInfo[];
+  rd: Rundown | null;
+  stories: Story[];
+  people: Person[];
+  sel: string | null;
+  /** Le morceau où l'on écrit. */
+  block: string | null;
+  online: boolean;
+}
+
+export const useLive = create<LiveState>(() => ({
+  me: null,
+  settings: { readRate: 168, kinds: [] },
+  list: [],
+  rd: null,
+  stories: [],
+  people: [],
+  sel: null,
+  block: null,
+  online: false,
+}));
+
+const get = useLive.getState;
+const set = useLive.setState;
+
+export const can = (right: string) => !!get().me?.can.includes(right);
+
+// ---------- Ce qu'on tape : gardé ici tant que ce n'est pas parti ----------
+
+/** Les champs en cours d'écriture (« slug:<sujet> », « text:<morceau> », « cam:<morceau> »). */
+const editing = new Set<string>();
+const timers = new Map<string, number>();
+const pending = new Map<string, () => Op>();
+
+export function startEdit(key: string) {
+  editing.add(key);
+}
+
+export function endEdit(key: string) {
+  flush(key);
+  editing.delete(key);
+}
+
+function flush(key: string) {
+  const f = pending.get(key);
+  clearTimeout(timers.get(key));
+  timers.delete(key);
+  pending.delete(key);
+  if (f) void send([f()]);
+}
+
+/** Un changement qui part 300 ms après la dernière frappe (le dernier l'emporte). */
+function later(key: string, op: () => Op) {
+  pending.set(key, op);
+  clearTimeout(timers.get(key));
+  timers.set(key, window.setTimeout(() => flush(key), 300));
+}
+
+function patchLocal(id: string, f: (s: Story) => Story) {
+  set({ stories: get().stories.map((s) => (s.id === id ? f(s) : s)) });
+}
+
+export function typeSlug(id: string, slug: string) {
+  patchLocal(id, (s) => ({ ...s, slug }));
+  later(`slug:${id}`, () => ({ op: 'patchStory', id, fields: { slug } }));
+}
+
+export function typeBlock(story: string, block: string, field: 'text' | 'cam', value: string) {
+  patchLocal(story, (s) => ({ ...s, blocks: s.blocks.map((b) => (b.id === block ? { ...b, [field]: value } : b)) }));
+  later(`${field}:${block}`, () => ({ op: 'setBlock', story, block, [field]: value }));
+}
+
+/** Garde ce qu'on est en train d'écrire dans un sujet qui arrive du serveur. */
+function keepMine(fresh: Story, mine: Story | undefined): Story {
+  if (!mine) return fresh;
+  let s = fresh;
+  if (editing.has(`slug:${s.id}`) || pending.has(`slug:${s.id}`)) s = { ...s, slug: mine.slug };
+  const blocks = s.blocks.map((b) => {
+    const m = mine.blocks.find((x) => x.id === b.id);
+    if (!m) return b;
+    const text = editing.has(`text:${b.id}`) || pending.has(`text:${b.id}`) ? m.text : b.text;
+    const cam = editing.has(`cam:${b.id}`) || pending.has(`cam:${b.id}`) ? m.cam : b.cam;
+    return text === b.text && cam === b.cam ? b : { ...b, text, cam };
+  });
+  return { ...s, blocks };
+}
+
+// ---------- Le serveur ----------
+
+export async function send(ops: Op[]): Promise<{ rev: number; created: string[] } | null> {
+  const rd = get().rd;
+  if (!rd) return null;
+  try {
+    return await api<{ rev: number; created: string[] }>('POST', `/api/rundowns/${rd.id}/ops`, { ops });
+  } catch (e) {
+    const msg = e instanceof ApiError && e.status === 409 ? e.message : e instanceof ApiError && e.status === 403 ? t('Not allowed') : t('The change was not saved');
+    toast(msg, 'error');
+    void reload();
+    return null;
+  }
+}
+
+export async function loadList() {
+  const from = new Date(Date.now() - 7 * 86400_000);
+  const day = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
+  try {
+    const r = await api<{ rundowns: RundownInfo[] }>('GET', `/api/rundowns?from=${day}`);
+    set({ list: r.rundowns });
+  } catch {
+    /* gardée */
+  }
+}
+
+export async function open(id: string | null) {
+  if (!id) {
+    set({ rd: null, stories: [], sel: null, block: null });
+    where();
+    return;
+  }
+  try {
+    const d = await api<{ rundown: Rundown; stories: Story[] }>('GET', `/api/rundowns/${id}`);
+    const keepSel = get().rd?.id === id ? get().sel : null;
+    set({ rd: d.rundown, stories: d.stories, sel: keepSel && d.stories.some((s) => s.id === keepSel) ? keepSel : null });
+  } catch {
+    set({ rd: null, stories: [], sel: null });
+  }
+  where();
+}
+
+async function reload() {
+  const rd = get().rd;
+  if (rd) await open(rd.id);
+}
+
+export function select(sel: string | null) {
+  if (sel === get().sel) return;
+  set({ sel, block: null });
+  where();
+}
+
+export function focusBlock(block: string | null) {
+  set({ block });
+  where();
+}
+
+let ws: WebSocket | null = null;
+
+function where() {
+  const { rd, sel, block } = get();
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'where', rd: rd?.id ?? null, story: sel, block }));
+}
+
+function onMessage(m: { t: string; rd?: string; rundown?: Rundown; stories?: Story[]; removed?: string[]; people?: Person[] }) {
+  const s = get();
+  switch (m.t) {
+    case 'presence':
+      set({ people: m.people ?? [] });
+      break;
+    case 'rundowns':
+      void loadList();
+      break;
+    case 'resync':
+      void reload();
+      break;
+    case 'deleted':
+      if (s.rd?.id === m.rd) set({ rd: null, stories: [], sel: null, block: null });
+      break;
+    case 'change': {
+      if (!s.rd || s.rd.id !== m.rd) return;
+      const removed = new Set(m.removed ?? []);
+      const byId = new Map(s.stories.map((x) => [x.id, x]));
+      for (const fresh of m.stories ?? []) byId.set(fresh.id, keepMine(fresh, byId.get(fresh.id)));
+      for (const id of removed) byId.delete(id);
+      const rundown = m.rundown ?? s.rd;
+      const ordered = rundown.order.map((id) => byId.get(id)).filter(Boolean) as Story[];
+      set({ rd: rundown, stories: ordered, sel: s.sel && removed.has(s.sel) ? null : s.sel });
+      break;
+    }
+  }
+}
+
+/** La connexion en temps réel, rouverte si elle tombe (et le conducteur relu alors). */
+export function connect() {
+  let delay = 500;
+  const go = () => {
+    const sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws`);
+    ws = sock;
+    sock.onopen = () => {
+      delay = 500;
+      set({ online: true });
+      where();
+      void loadList();
+      void reload();
+    };
+    sock.onmessage = (e) => {
+      try {
+        onMessage(JSON.parse(e.data));
+      } catch {
+        /* message illisible */
+      }
+    };
+    sock.onclose = () => {
+      if (ws !== sock) return;
+      set({ online: false, people: [] });
+      setTimeout(go, delay);
+      delay = Math.min(delay * 2, 8000);
+    };
+  };
+  go();
+}

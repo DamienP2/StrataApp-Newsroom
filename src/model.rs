@@ -1,0 +1,653 @@
+//! Les conducteurs et leurs sujets, et les changements qu'on leur applique. Rien ici ne touche au
+//! disque ni au réseau : [`Doc::apply`] change un conducteur en mémoire et dit ce qui a changé ;
+//! le [`crate::hub`] l'enregistre et le diffuse.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Les états d'un sujet, dans l'ordre de la relecture.
+pub const STATUSES: [&str; 3] = ["draft", "review", "ok"];
+
+/// Un conducteur : une édition (JT 13 h du 5 décembre), ses horaires et l'ordre de ses sujets.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Rundown {
+    pub id: String,
+    pub name: String,
+    /// Le jour de l'édition (AAAA-MM-JJ, heure du serveur).
+    pub day: String,
+    /// Début et fin à l'antenne, en secondes depuis minuit.
+    pub start: u32,
+    pub end: u32,
+    /// Les sujets, dans l'ordre du conducteur.
+    pub order: Vec<String>,
+    pub created: u64,
+    /// Qui l'a créé (nom montré).
+    pub by: String,
+    pub updated: u64,
+    /// Monte à chaque changement du conducteur ou d'un de ses sujets.
+    pub rev: u64,
+}
+
+/// Un sujet, ou une pause (`brk`) qui sépare les parties du conducteur.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Story {
+    pub id: String,
+    pub rundown: String,
+    pub slug: String,
+    /// Le type (CAM, SUJET, DUPLEX…), libre.
+    pub kind: String,
+    pub presenter: String,
+    /// La durée prévue (s).
+    pub plan: u32,
+    /// `draft`, `review` (à relire) ou `ok` (validé).
+    pub status: String,
+    /// Hors antenne : gardé dans le conducteur sans compter dans le minutage.
+    pub float: bool,
+    /// Une pause : seul `slug` compte.
+    pub brk: bool,
+    pub blocks: Vec<Block>,
+    pub updated: u64,
+    /// Le dernier à l'avoir changé (nom montré).
+    pub by: String,
+}
+
+/// Un morceau du texte d'un sujet : la consigne (caméra, plateau) et le texte lu ; plus tard les
+/// éléments MOS.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Block {
+    pub id: String,
+    /// `text` (texte lu, avec sa consigne) ou `mos` (un élément d'un appareil).
+    pub kind: String,
+    pub cam: String,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mos: Option<Value>,
+}
+
+/// Les champs d'un sujet qu'on change ; ceux qui manquent restent.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StoryFields {
+    pub slug: Option<String>,
+    pub kind: Option<String>,
+    pub presenter: Option<String>,
+    pub plan: Option<u32>,
+    pub status: Option<String>,
+    pub float: Option<bool>,
+}
+
+/// Un changement demandé par quelqu'un.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum Op {
+    /// Un sujet (ou une pause) après `after`, ou à la fin.
+    #[serde(rename_all = "camelCase")]
+    AddStory {
+        #[serde(default)]
+        after: Option<String>,
+        #[serde(default)]
+        brk: bool,
+        #[serde(default)]
+        slug: String,
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        presenter: String,
+        #[serde(default)]
+        plan: u32,
+        /// Le premier texte (une dépêche reprise, par exemple).
+        #[serde(default)]
+        text: String,
+    },
+    PatchStory {
+        id: String,
+        fields: StoryFields,
+    },
+    DeleteStory {
+        id: String,
+    },
+    /// Placé avant `before`, ou à la fin.
+    MoveStory {
+        id: String,
+        #[serde(default)]
+        before: Option<String>,
+    },
+    AddBlock {
+        story: String,
+        #[serde(default)]
+        after: Option<String>,
+        #[serde(default)]
+        cam: String,
+        #[serde(default)]
+        text: String,
+    },
+    SetBlock {
+        story: String,
+        block: String,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        cam: Option<String>,
+    },
+    DeleteBlock {
+        story: String,
+        block: String,
+    },
+    MoveBlock {
+        story: String,
+        block: String,
+        #[serde(default)]
+        before: Option<String>,
+    },
+    PatchRundown {
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        day: Option<String>,
+        #[serde(default)]
+        start: Option<u32>,
+        #[serde(default)]
+        end: Option<u32>,
+    },
+}
+
+/// Ce dont un changement a besoin, pour vérifier les droits.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Need {
+    /// Écrire dans un sujet.
+    Write,
+    /// Construire le conducteur : sujets ajoutés, retirés, déplacés, horaires.
+    Rundown,
+    /// Valider un sujet.
+    Validate,
+}
+
+impl Op {
+    pub fn need(&self) -> Need {
+        match self {
+            Op::AddStory { .. }
+            | Op::DeleteStory { .. }
+            | Op::MoveStory { .. }
+            | Op::PatchRundown { .. } => Need::Rundown,
+            Op::PatchStory { fields, .. } if fields.status.as_deref() == Some("ok") => {
+                Need::Validate
+            }
+            _ => Need::Write,
+        }
+    }
+
+    /// Le texte d'un morceau qu'il change (pour le verrou de celui qui y écrit).
+    pub fn block(&self) -> Option<(&str, &str)> {
+        match self {
+            Op::SetBlock { story, block, .. } | Op::DeleteBlock { story, block } => {
+                Some((story, block))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Ce qu'un changement a touché : à enregistrer et à dire aux autres.
+#[derive(Debug, Default, PartialEq)]
+pub struct Change {
+    /// Le conducteur lui-même (horaires, ordre).
+    pub rundown: bool,
+    /// Les sujets changés ou créés.
+    pub stories: Vec<String>,
+    /// Les sujets retirés.
+    pub removed: Vec<String>,
+    /// L'identifiant créé (sujet ou morceau).
+    pub created: Option<String>,
+}
+
+/// Les bornes d'un texte : un conducteur reste lisible et léger.
+const MAX_SLUG: usize = 200;
+const MAX_FIELD: usize = 120;
+const MAX_TEXT: usize = 100_000;
+const MAX_BLOCKS: usize = 400;
+const MAX_STORIES: usize = 1000;
+
+fn cut(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+/// Un conducteur chargé : lui et ses sujets.
+#[derive(Debug, Clone, Default)]
+pub struct Doc {
+    pub rundown: Rundown,
+    pub stories: Vec<Story>,
+}
+
+/// Un identifiant court, unique sur ce serveur.
+pub fn new_id(prefix: &str) -> String {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let t = crate::now_ms();
+    // Un peu d'aléa du processus : deux redémarrages dans la même milliseconde restent distincts.
+    let pid = std::process::id();
+    format!("{prefix}{t:x}{:04x}", (n ^ pid.rotate_left(7)) & 0xffff)
+}
+
+pub fn valid_day(d: &str) -> bool {
+    let b = d.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+impl Doc {
+    pub fn story(&self, id: &str) -> Option<&Story> {
+        self.stories.iter().find(|s| s.id == id)
+    }
+
+    fn story_mut(&mut self, id: &str) -> Result<&mut Story, String> {
+        self.stories
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| "this story no longer exists".to_string())
+    }
+
+    /// Les sujets dans l'ordre du conducteur (ceux que l'ordre oublierait, à la fin).
+    pub fn ordered(&self) -> Vec<&Story> {
+        let mut out: Vec<&Story> = self
+            .rundown
+            .order
+            .iter()
+            .filter_map(|id| self.story(id))
+            .collect();
+        for s in &self.stories {
+            if !self.rundown.order.contains(&s.id) {
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    fn place(&mut self, id: &str, before: Option<&str>) {
+        self.rundown.order.retain(|x| x != id);
+        let at = before
+            .and_then(|b| self.rundown.order.iter().position(|x| x == b))
+            .unwrap_or(self.rundown.order.len());
+        self.rundown.order.insert(at, id.to_string());
+    }
+
+    /// Applique un changement fait par `by` (nom montré).
+    pub fn apply(&mut self, op: Op, by: &str) -> Result<Change, String> {
+        let now = crate::now_ms();
+        let mut ch = Change::default();
+        let touch = |s: &mut Story| {
+            s.updated = now;
+            s.by = by.to_string();
+        };
+        match op {
+            Op::AddStory {
+                after,
+                brk,
+                slug,
+                kind,
+                presenter,
+                plan,
+                text,
+            } => {
+                if self.stories.len() >= MAX_STORIES {
+                    return Err("too many stories in this rundown".into());
+                }
+                let id = new_id("s");
+                let mut s = Story {
+                    id: id.clone(),
+                    rundown: self.rundown.id.clone(),
+                    slug: cut(slug.trim(), MAX_SLUG),
+                    kind: cut(kind.trim(), MAX_FIELD),
+                    presenter: cut(presenter.trim(), MAX_FIELD),
+                    plan: plan.min(24 * 3600),
+                    status: "draft".into(),
+                    brk,
+                    ..Story::default()
+                };
+                if brk {
+                    s.kind.clear();
+                    s.presenter.clear();
+                    s.plan = 0;
+                } else {
+                    s.blocks.push(Block {
+                        id: new_id("b"),
+                        kind: "text".into(),
+                        text: cut(&text, MAX_TEXT),
+                        ..Block::default()
+                    });
+                }
+                touch(&mut s);
+                // Après `after` : avant celui qui le suit.
+                let before = after.as_deref().and_then(|a| {
+                    let o = &self.rundown.order;
+                    o.iter()
+                        .position(|x| x == a)
+                        .and_then(|i| o.get(i + 1))
+                        .cloned()
+                });
+                let at_end = after.is_none() || before.is_none();
+                self.stories.push(s);
+                self.place(&id, if at_end { None } else { before.as_deref() });
+                ch.rundown = true;
+                ch.stories.push(id.clone());
+                ch.created = Some(id);
+            }
+            Op::PatchStory { id, fields } => {
+                let s = self.story_mut(&id)?;
+                if let Some(v) = fields.slug {
+                    s.slug = cut(v.trim(), MAX_SLUG);
+                }
+                if let Some(v) = fields.kind {
+                    s.kind = cut(v.trim(), MAX_FIELD);
+                }
+                if let Some(v) = fields.presenter {
+                    s.presenter = cut(v.trim(), MAX_FIELD);
+                }
+                if let Some(v) = fields.plan {
+                    s.plan = v.min(24 * 3600);
+                }
+                if let Some(v) = fields.status {
+                    if !STATUSES.contains(&v.as_str()) {
+                        return Err(format!("unknown status: {v}"));
+                    }
+                    s.status = v;
+                }
+                if let Some(v) = fields.float {
+                    s.float = v;
+                }
+                touch(s);
+                ch.stories.push(id);
+            }
+            Op::DeleteStory { id } => {
+                let n = self.stories.len();
+                self.stories.retain(|s| s.id != id);
+                if self.stories.len() == n {
+                    return Err("this story no longer exists".into());
+                }
+                self.rundown.order.retain(|x| *x != id);
+                ch.rundown = true;
+                ch.removed.push(id);
+            }
+            Op::MoveStory { id, before } => {
+                self.story_mut(&id)?;
+                if before.as_deref() == Some(id.as_str()) {
+                    return Ok(ch);
+                }
+                self.place(&id, before.as_deref());
+                ch.rundown = true;
+            }
+            Op::AddBlock {
+                story,
+                after,
+                cam,
+                text,
+            } => {
+                let s = self.story_mut(&story)?;
+                if s.brk {
+                    return Err("a break has no text".into());
+                }
+                if s.blocks.len() >= MAX_BLOCKS {
+                    return Err("too many blocks in this story".into());
+                }
+                let b = Block {
+                    id: new_id("b"),
+                    kind: "text".into(),
+                    cam: cut(&cam, MAX_FIELD),
+                    text: cut(&text, MAX_TEXT),
+                    mos: None,
+                };
+                let at = after
+                    .and_then(|a| s.blocks.iter().position(|x| x.id == a))
+                    .map(|i| i + 1)
+                    .unwrap_or(s.blocks.len());
+                ch.created = Some(b.id.clone());
+                s.blocks.insert(at, b);
+                touch(s);
+                ch.stories.push(story);
+            }
+            Op::SetBlock {
+                story,
+                block,
+                text,
+                cam,
+            } => {
+                let s = self.story_mut(&story)?;
+                let b = s
+                    .blocks
+                    .iter_mut()
+                    .find(|b| b.id == block)
+                    .ok_or("this block no longer exists")?;
+                if let Some(t) = text {
+                    b.text = cut(&t, MAX_TEXT);
+                }
+                if let Some(c) = cam {
+                    b.cam = cut(&c, MAX_FIELD);
+                }
+                touch(s);
+                ch.stories.push(story);
+            }
+            Op::DeleteBlock { story, block } => {
+                let s = self.story_mut(&story)?;
+                let n = s.blocks.len();
+                s.blocks.retain(|b| b.id != block);
+                if s.blocks.len() == n {
+                    return Err("this block no longer exists".into());
+                }
+                touch(s);
+                ch.stories.push(story);
+            }
+            Op::MoveBlock {
+                story,
+                block,
+                before,
+            } => {
+                let s = self.story_mut(&story)?;
+                let i = s
+                    .blocks
+                    .iter()
+                    .position(|b| b.id == block)
+                    .ok_or("this block no longer exists")?;
+                let b = s.blocks.remove(i);
+                let at = before
+                    .and_then(|x| s.blocks.iter().position(|b| b.id == x))
+                    .unwrap_or(s.blocks.len());
+                s.blocks.insert(at, b);
+                touch(s);
+                ch.stories.push(story);
+            }
+            Op::PatchRundown {
+                name,
+                day,
+                start,
+                end,
+            } => {
+                let r = &mut self.rundown;
+                if let Some(v) = name {
+                    let v = cut(v.trim(), MAX_FIELD);
+                    if v.is_empty() {
+                        return Err("a rundown needs a name".into());
+                    }
+                    r.name = v;
+                }
+                if let Some(v) = day {
+                    if !valid_day(&v) {
+                        return Err("the day is AAAA-MM-DD".into());
+                    }
+                    r.day = v;
+                }
+                if let Some(v) = start {
+                    r.start = v.min(86399);
+                }
+                if let Some(v) = end {
+                    r.end = v.min(2 * 86400);
+                }
+                ch.rundown = true;
+            }
+        }
+        self.rundown.updated = now;
+        self.rundown.rev += 1;
+        Ok(ch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc() -> Doc {
+        Doc {
+            rundown: Rundown {
+                id: "r1".into(),
+                name: "JT".into(),
+                ..Rundown::default()
+            },
+            stories: vec![],
+        }
+    }
+
+    fn add(d: &mut Doc, slug: &str, after: Option<&str>) -> String {
+        d.apply(
+            Op::AddStory {
+                after: after.map(Into::into),
+                brk: false,
+                slug: slug.into(),
+                kind: String::new(),
+                presenter: String::new(),
+                plan: 30,
+                text: String::new(),
+            },
+            "a",
+        )
+        .unwrap()
+        .created
+        .unwrap()
+    }
+
+    fn slugs(d: &Doc) -> Vec<String> {
+        d.ordered().iter().map(|s| s.slug.clone()).collect()
+    }
+
+    #[test]
+    fn order() {
+        let mut d = doc();
+        let a = add(&mut d, "A", None);
+        let c = add(&mut d, "C", None);
+        add(&mut d, "B", Some(&a));
+        assert_eq!(slugs(&d), ["A", "B", "C"]);
+        d.apply(
+            Op::MoveStory {
+                id: c.clone(),
+                before: Some(a.clone()),
+            },
+            "a",
+        )
+        .unwrap();
+        assert_eq!(slugs(&d), ["C", "A", "B"]);
+        d.apply(
+            Op::MoveStory {
+                id: c,
+                before: None,
+            },
+            "a",
+        )
+        .unwrap();
+        assert_eq!(slugs(&d), ["A", "B", "C"]);
+        add(&mut d, "D", Some("missing"));
+        assert_eq!(slugs(&d), ["A", "B", "C", "D"]);
+        d.apply(Op::DeleteStory { id: a }, "a").unwrap();
+        assert_eq!(slugs(&d), ["B", "C", "D"]);
+        assert_eq!(d.rundown.rev, 7);
+    }
+
+    #[test]
+    fn blocks_and_fields() {
+        let mut d = doc();
+        let s = add(&mut d, "A", None);
+        let first = d.story(&s).unwrap().blocks[0].id.clone();
+        let b = d
+            .apply(
+                Op::AddBlock {
+                    story: s.clone(),
+                    after: None,
+                    cam: "CAM 1".into(),
+                    text: "Bonjour".into(),
+                },
+                "a",
+            )
+            .unwrap()
+            .created
+            .unwrap();
+        d.apply(
+            Op::MoveBlock {
+                story: s.clone(),
+                block: b.clone(),
+                before: Some(first.clone()),
+            },
+            "a",
+        )
+        .unwrap();
+        assert_eq!(d.story(&s).unwrap().blocks[0].id, b);
+        d.apply(
+            Op::SetBlock {
+                story: s.clone(),
+                block: first.clone(),
+                text: Some("Texte".into()),
+                cam: None,
+            },
+            "Marc",
+        )
+        .unwrap();
+        let st = d.story(&s).unwrap();
+        assert_eq!(
+            (st.blocks[1].text.as_str(), st.by.as_str()),
+            ("Texte", "Marc")
+        );
+        let f = StoryFields {
+            status: Some("nope".into()),
+            ..StoryFields::default()
+        };
+        assert!(d
+            .apply(
+                Op::PatchStory {
+                    id: s.clone(),
+                    fields: f
+                },
+                "a"
+            )
+            .is_err());
+        let f = StoryFields {
+            status: Some("ok".into()),
+            plan: Some(99),
+            ..StoryFields::default()
+        };
+        let op = Op::PatchStory {
+            id: s.clone(),
+            fields: f,
+        };
+        assert_eq!(op.need(), Need::Validate);
+        d.apply(op, "a").unwrap();
+        assert_eq!(d.story(&s).unwrap().plan, 99);
+        assert!(d
+            .apply(
+                Op::DeleteBlock {
+                    story: s,
+                    block: "x".into()
+                },
+                "a"
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn days() {
+        assert!(valid_day("2026-12-05"));
+        assert!(!valid_day("2026-1-05"));
+        assert!(!valid_day("2026/12/05"));
+    }
+}

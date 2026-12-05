@@ -1,0 +1,561 @@
+//! Le travail à plusieurs : les conducteurs chargés en mémoire, les changements appliqués un par
+//! un (enregistrés puis diffusés à tous ceux qui ont le conducteur ouvert), et qui est où (le
+//! sujet ouvert, le morceau de texte où il écrit, que les autres ne peuvent pas changer).
+//!
+//! Le navigateur ouvre `GET /api/ws` (WebSocket) : il y reçoit les changements de son conducteur
+//! et la présence, et y dit où il est (`{"t":"where","rd":…,"story":…,"block":…}`). Les
+//! changements eux-mêmes passent par `POST /api/rundowns/:id/ops`, qui répond ou refuse.
+use axum::{
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        State,
+    },
+    http::StatusCode,
+    response::Response,
+};
+use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::broadcast;
+
+use crate::{
+    model::{new_id, valid_day, Block, Change, Doc, Need, Op, Rundown},
+    store::{RundownInfo, Store},
+    user::User,
+    ApiResult, App,
+};
+
+/// Un message diffusé : à ceux qui ont ce conducteur ouvert, ou à tous.
+pub struct Msg {
+    pub rd: Option<String>,
+    pub text: String,
+}
+
+/// Quelqu'un de connecté (une fenêtre ouverte).
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub conn: u64,
+    pub id: String,
+    pub name: String,
+    pub rd: Option<String>,
+    pub story: Option<String>,
+    /// Le morceau de texte où il écrit (verrouillé pour les autres).
+    pub block: Option<String>,
+}
+
+struct Inner {
+    store: Store,
+    docs: HashMap<String, Doc>,
+    people: BTreeMap<u64, Person>,
+    next: u64,
+}
+
+pub struct Hub {
+    inner: Mutex<Inner>,
+    tx: broadcast::Sender<Arc<Msg>>,
+}
+
+fn fail(code: StatusCode, e: impl Into<String>) -> (StatusCode, String) {
+    (code, e.into())
+}
+
+fn db(e: String) -> (StatusCode, String) {
+    tracing::error!("ERROR {e}");
+    (StatusCode::INTERNAL_SERVER_ERROR, e)
+}
+
+/// Un nouveau conducteur.
+#[derive(Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewRundown {
+    pub name: String,
+    pub day: String,
+    pub start: u32,
+    pub end: u32,
+    /// Reprendre les sujets de ce conducteur (un modèle, l'édition de la veille).
+    pub from: Option<String>,
+}
+
+impl Inner {
+    fn doc(&mut self, id: &str) -> Result<&mut Doc, (StatusCode, String)> {
+        if !self.docs.contains_key(id) {
+            let d = self
+                .store
+                .load(id)
+                .map_err(db)?
+                .ok_or_else(|| fail(StatusCode::NOT_FOUND, "this rundown no longer exists"))?;
+            self.docs.insert(id.to_string(), d);
+        }
+        Ok(self.docs.get_mut(id).expect("loaded"))
+    }
+
+    fn presence(&self) -> String {
+        json!({ "t": "presence", "people": self.people.values().collect::<Vec<_>>() }).to_string()
+    }
+}
+
+/// Le conducteur et ses sujets dans l'ordre, tels que le navigateur les lit.
+pub fn doc_json(d: &Doc) -> Value {
+    json!({ "rundown": d.rundown, "stories": d.ordered() })
+}
+
+impl Hub {
+    pub fn new(store: Store) -> Hub {
+        let (tx, _) = broadcast::channel(512);
+        Hub {
+            inner: Mutex::new(Inner {
+                store,
+                docs: HashMap::new(),
+                people: BTreeMap::new(),
+                next: 1,
+            }),
+            tx,
+        }
+    }
+
+    fn send(&self, rd: Option<&str>, text: String) {
+        let _ = self.tx.send(Arc::new(Msg {
+            rd: rd.map(str::to_string),
+            text,
+        }));
+    }
+
+    pub fn list(&self, from: Option<&str>) -> ApiResult<Vec<RundownInfo>> {
+        self.inner.lock().unwrap().store.list(from).map_err(db)
+    }
+
+    pub fn get(&self, id: &str) -> ApiResult<Value> {
+        let mut g = self.inner.lock().unwrap();
+        Ok(doc_json(g.doc(id)?))
+    }
+
+    pub fn create(&self, me: &User, n: NewRundown) -> ApiResult<Rundown> {
+        let name: String = n.name.trim().chars().take(120).collect();
+        if name.is_empty() {
+            return Err(fail(StatusCode::BAD_REQUEST, "a rundown needs a name"));
+        }
+        if !valid_day(&n.day) {
+            return Err(fail(StatusCode::BAD_REQUEST, "the day is AAAA-MM-DD"));
+        }
+        let now = crate::now_ms();
+        let mut g = self.inner.lock().unwrap();
+        let mut doc = Doc {
+            rundown: Rundown {
+                id: new_id("r"),
+                name,
+                day: n.day,
+                start: n.start.min(86399),
+                end: n.end.min(2 * 86400),
+                created: now,
+                updated: now,
+                by: me.shown().to_string(),
+                ..Rundown::default()
+            },
+            stories: Vec::new(),
+        };
+        if doc.rundown.end <= doc.rundown.start {
+            doc.rundown.end = doc.rundown.start + 30 * 60;
+        }
+        // Les sujets d'un autre conducteur, repris comme brouillons.
+        if let Some(from) = n.from.filter(|f| !f.is_empty()) {
+            let src = g.doc(&from)?.clone();
+            for s in src.ordered() {
+                let mut c = s.clone();
+                c.id = new_id("s");
+                c.rundown = doc.rundown.id.clone();
+                c.status = "draft".into();
+                c.updated = now;
+                c.by = me.shown().to_string();
+                c.blocks = c
+                    .blocks
+                    .into_iter()
+                    .map(|b| Block {
+                        id: new_id("b"),
+                        ..b
+                    })
+                    .collect();
+                doc.rundown.order.push(c.id.clone());
+                doc.stories.push(c);
+            }
+        }
+        g.store
+            .batch(|t| {
+                t.save_rundown(&doc.rundown)?;
+                doc.stories.iter().try_for_each(|s| t.save_story(s))
+            })
+            .map_err(db)?;
+        let r = doc.rundown.clone();
+        g.docs.insert(r.id.clone(), doc);
+        drop(g);
+        tracing::info!("rundown {} ({}) created by {}", r.name, r.day, me.name);
+        self.send(None, json!({ "t": "rundowns" }).to_string());
+        Ok(r)
+    }
+
+    pub fn delete(&self, me: &User, id: &str) -> ApiResult<()> {
+        let mut g = self.inner.lock().unwrap();
+        let name = g.doc(id)?.rundown.name.clone();
+        g.store.delete_rundown(id).map_err(db)?;
+        g.docs.remove(id);
+        drop(g);
+        tracing::info!("rundown {name} deleted by {}", me.name);
+        self.send(None, json!({ "t": "rundowns" }).to_string());
+        self.send(Some(id), json!({ "t": "deleted", "rd": id }).to_string());
+        Ok(())
+    }
+
+    /// Des changements d'un coup, dans l'ordre : tous ou aucun.
+    pub fn apply(&self, me: &User, rd: &str, ops: Vec<Op>) -> ApiResult<Value> {
+        for op in &ops {
+            let right = match op.need() {
+                Need::Write => "newsroom.write",
+                Need::Rundown => "newsroom.rundown",
+                Need::Validate => "newsroom.validate",
+            };
+            if !me.can(right) {
+                return Err(fail(
+                    StatusCode::FORBIDDEN,
+                    format!("missing right: {right}"),
+                ));
+            }
+        }
+        let mut g = self.inner.lock().unwrap();
+        // Un morceau où quelqu'un d'autre écrit ne se change pas.
+        for op in &ops {
+            if let Some((story, block)) = op.block() {
+                if let Some(p) = g.people.values().find(|p| {
+                    p.id != me.id
+                        && p.story.as_deref() == Some(story)
+                        && p.block.as_deref() == Some(block)
+                }) {
+                    return Err(fail(
+                        StatusCode::CONFLICT,
+                        format!("{} is writing here", p.name),
+                    ));
+                }
+            }
+        }
+        let before = g.doc(rd)?.clone();
+        let doc = g.doc(rd)?;
+        let mut all = Change::default();
+        let mut created = Vec::new();
+        for op in ops {
+            match doc.apply(op, me.shown()) {
+                Ok(ch) => {
+                    all.rundown |= ch.rundown;
+                    for s in ch.stories {
+                        if !all.stories.contains(&s) {
+                            all.stories.push(s);
+                        }
+                    }
+                    all.removed.extend(ch.removed);
+                    created.extend(ch.created);
+                }
+                Err(e) => {
+                    *doc = before;
+                    return Err(fail(StatusCode::BAD_REQUEST, e));
+                }
+            }
+        }
+        all.stories.retain(|s| !all.removed.contains(s));
+        let doc = doc.clone();
+        let saved = g.store.batch(|t| {
+            t.save_rundown(&doc.rundown)?;
+            for id in &all.stories {
+                if let Some(s) = doc.story(id) {
+                    t.save_story(s)?;
+                }
+            }
+            all.removed.iter().try_for_each(|id| t.delete_story(id))
+        });
+        if let Err(e) = saved {
+            g.docs.insert(rd.to_string(), before);
+            return Err(db(e));
+        }
+        let rev = doc.rundown.rev;
+        let list_changed = before.rundown.name != doc.rundown.name
+            || before.rundown.day != doc.rundown.day
+            || before.rundown.start != doc.rundown.start
+            || before.rundown.order.len() != doc.rundown.order.len();
+        drop(g);
+        let stories: Vec<_> = all.stories.iter().filter_map(|id| doc.story(id)).collect();
+        let mut m = json!({ "t": "change", "rd": rd, "rev": rev, "by": me.id, "stories": stories, "removed": all.removed });
+        if all.rundown {
+            m["rundown"] = json!(doc.rundown);
+        }
+        self.send(Some(rd), m.to_string());
+        if list_changed {
+            self.send(None, json!({ "t": "rundowns" }).to_string());
+        }
+        Ok(json!({ "rev": rev, "created": created }))
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<Msg>> {
+        self.tx.subscribe()
+    }
+
+    pub fn join(&self, me: &User) -> u64 {
+        let mut g = self.inner.lock().unwrap();
+        let conn = g.next;
+        g.next += 1;
+        g.people.insert(
+            conn,
+            Person {
+                conn,
+                id: me.id.clone(),
+                name: me.shown().to_string(),
+                rd: None,
+                story: None,
+                block: None,
+            },
+        );
+        let p = g.presence();
+        drop(g);
+        self.send(None, p);
+        conn
+    }
+
+    pub fn set_where(
+        &self,
+        conn: u64,
+        rd: Option<String>,
+        story: Option<String>,
+        block: Option<String>,
+    ) {
+        let mut g = self.inner.lock().unwrap();
+        let Some(p) = g.people.get_mut(&conn) else {
+            return;
+        };
+        let block = if story.is_some() { block } else { None };
+        if p.rd == rd && p.story == story && p.block == block {
+            return;
+        }
+        (p.rd, p.story, p.block) = (rd, story, block);
+        let m = g.presence();
+        drop(g);
+        self.send(None, m);
+    }
+
+    pub fn leave(&self, conn: u64) {
+        let mut g = self.inner.lock().unwrap();
+        if g.people.remove(&conn).is_some() {
+            let m = g.presence();
+            drop(g);
+            self.send(None, m);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn people(&self) -> Vec<Person> {
+        self.inner
+            .lock()
+            .unwrap()
+            .people
+            .values()
+            .cloned()
+            .collect()
+    }
+}
+
+#[derive(Deserialize)]
+struct Where {
+    t: String,
+    #[serde(default)]
+    rd: Option<String>,
+    #[serde(default)]
+    story: Option<String>,
+    #[serde(default)]
+    block: Option<String>,
+}
+
+pub async fn ws(
+    State(app): State<Arc<App>>,
+    me: User,
+    up: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    if !me.can("newsroom.access") {
+        return Err(fail(
+            StatusCode::FORBIDDEN,
+            "missing right: newsroom.access",
+        ));
+    }
+    Ok(up.on_upgrade(move |sock| run(app, me, sock)))
+}
+
+async fn run(app: Arc<App>, me: User, sock: WebSocket) {
+    let (mut tx, mut rx) = sock.split();
+    let mut sub = app.hub.subscribe();
+    let conn = app.hub.join(&me);
+    let can_write = me.can("newsroom.write");
+    let mut rd: Option<String> = None;
+    let mut ping = tokio::time::interval(Duration::from_secs(25));
+    loop {
+        tokio::select! {
+            m = rx.next() => match m {
+                Some(Ok(Message::Text(t))) => {
+                    if let Ok(w) = serde_json::from_str::<Where>(&t) {
+                        if w.t == "where" {
+                            rd = w.rd.clone();
+                            app.hub.set_where(conn, w.rd, w.story, if can_write { w.block } else { None });
+                        }
+                    }
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            },
+            e = sub.recv() => match e {
+                Ok(m) => {
+                    if (m.rd.is_none() || m.rd == rd) && tx.send(Message::Text(m.text.clone().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if tx.send(Message::Text(json!({ "t": "resync" }).to_string().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            _ = ping.tick() => {
+                if tx.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    app.hub.leave(conn);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::StoryFields;
+
+    fn user(id: &str, rights: &[&str]) -> User {
+        User {
+            id: id.into(),
+            name: id.into(),
+            display: id.to_uppercase(),
+            rights: Some(rights.iter().map(|s| s.to_string()).collect()),
+            ..User::default()
+        }
+    }
+
+    #[test]
+    fn rights_locks_and_events() {
+        let hub = Hub::new(Store::memory());
+        let boss = user(
+            "boss",
+            &[
+                "newsroom.access",
+                "newsroom.write",
+                "newsroom.rundown",
+                "newsroom.validate",
+            ],
+        );
+        let marc = user("marc", &["newsroom.access", "newsroom.write"]);
+        let r = hub
+            .create(
+                &boss,
+                NewRundown {
+                    name: "JT 13H".into(),
+                    day: "2026-12-05".into(),
+                    start: 46800,
+                    end: 48600,
+                    from: None,
+                },
+            )
+            .unwrap();
+        let mut rx = hub.subscribe();
+        let add = Op::AddStory {
+            after: None,
+            brk: false,
+            slug: "GRÈVE".into(),
+            kind: "SUJET".into(),
+            presenter: String::new(),
+            plan: 90,
+            text: "Bonjour".into(),
+        };
+        assert_eq!(
+            hub.apply(&marc, &r.id, vec![add.clone()]).unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+        let out = hub.apply(&boss, &r.id, vec![add]).unwrap();
+        let sid = out["created"][0].as_str().unwrap().to_string();
+        let m = rx.try_recv().unwrap();
+        assert_eq!(m.rd.as_deref(), Some(r.id.as_str()));
+        assert!(m.text.contains("GRÈVE"));
+        // Valider : un droit à part.
+        let ok = Op::PatchStory {
+            id: sid.clone(),
+            fields: StoryFields {
+                status: Some("ok".into()),
+                ..StoryFields::default()
+            },
+        };
+        assert_eq!(
+            hub.apply(&marc, &r.id, vec![ok]).unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+        // Marc écrit dans le premier morceau : le chef ne peut pas le changer.
+        let doc = hub.get(&r.id).unwrap();
+        let bid = doc["stories"][0]["blocks"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let c = hub.join(&marc);
+        hub.set_where(c, Some(r.id.clone()), Some(sid.clone()), Some(bid.clone()));
+        let set = |t: &str| Op::SetBlock {
+            story: sid.clone(),
+            block: bid.clone(),
+            text: Some(t.into()),
+            cam: None,
+        };
+        assert_eq!(
+            hub.apply(&boss, &r.id, vec![set("x")]).unwrap_err().0,
+            StatusCode::CONFLICT
+        );
+        hub.apply(&marc, &r.id, vec![set("Bonjour à tous")])
+            .unwrap();
+        hub.leave(c);
+        assert!(hub.people().is_empty());
+        hub.apply(&boss, &r.id, vec![set("Bonsoir")]).unwrap();
+        // Tous ou aucun.
+        let bad = Op::DeleteStory { id: "nope".into() };
+        assert!(hub.apply(&boss, &r.id, vec![set("perdu"), bad]).is_err());
+        assert_eq!(
+            hub.get(&r.id).unwrap()["stories"][0]["blocks"][0]["text"],
+            "Bonsoir"
+        );
+        // Un conducteur repris d'un autre.
+        let copy = hub
+            .create(
+                &boss,
+                NewRundown {
+                    name: "JT 13H".into(),
+                    day: "2026-12-06".into(),
+                    start: 46800,
+                    end: 48600,
+                    from: Some(r.id.clone()),
+                },
+            )
+            .unwrap();
+        let d = hub.get(&copy.id).unwrap();
+        assert_eq!(
+            (
+                d["stories"][0]["slug"].as_str(),
+                d["stories"][0]["status"].as_str()
+            ),
+            (Some("GRÈVE"), Some("draft"))
+        );
+        assert_eq!(hub.list(Some("2026-12-01")).unwrap().len(), 2);
+        hub.delete(&boss, &r.id).unwrap();
+        assert_eq!(hub.get(&r.id).unwrap_err().0, StatusCode::NOT_FOUND);
+    }
+}

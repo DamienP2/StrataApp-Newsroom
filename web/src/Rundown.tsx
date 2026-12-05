@@ -1,0 +1,351 @@
+// Le conducteur : son choix, son minutage, ses sujets dans l'ordre (glisser pour déplacer, clic
+// droit pour le reste) et qui est dans chaque sujet.
+import { useEffect, useState } from 'react';
+import { ChevronDown, Clock, Copy, Eye, EyeOff, GripVertical, ListOrdered, Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
+import { Dropdown, Empty, Modal, confirmDialog, locale, openContextMenu, promptDialog, t, type MenuEntry } from '@strata/ui';
+import { api } from './api';
+import { can, loadList, open, select, send, useLive, type Rundown, type Story } from './live';
+import { Avatar, StatusBadge } from './parts';
+import { actual, dayLabel, est, fmt, hm, hms, onAir, pages, parseHm, today } from './time';
+
+/** Créer un conducteur, ou changer son nom et ses horaires. */
+function RundownDialog({ edit, onClose }: { edit?: Rundown; onClose: () => void }) {
+  const list = useLive((s) => s.list);
+  const [name, setName] = useState(edit?.name ?? '');
+  const [day, setDay] = useState(edit?.day ?? today());
+  const [start, setStart] = useState(hm(edit?.start ?? 13 * 3600));
+  const [end, setEnd] = useState(hm(edit?.end ?? 13 * 3600 + 30 * 60));
+  const [from, setFrom] = useState('');
+  const [busy, setBusy] = useState(false);
+  const s = parseHm(start);
+  const e = parseHm(end);
+  const ok = name.trim() && day && s !== null && e !== null;
+  const submit = async () => {
+    if (!ok || busy) return;
+    setBusy(true);
+    try {
+      const endSec = e! <= s! ? e! + 86400 : e!;
+      if (edit) {
+        await send([{ op: 'patchRundown', name: name.trim(), day, start: s!, end: endSec }]);
+      } else {
+        const r = await api<Rundown>('POST', '/api/rundowns', { name: name.trim(), day, start: s, end: endSec, from: from || null });
+        await loadList();
+        await open(r.id);
+      }
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title={edit ? t('Rundown') : t('New rundown')}
+      icon={<ListOrdered size={16} />}
+      wide
+      onClose={onClose}
+      onSubmit={submit}
+      footer={
+        <>
+          <button type="button" className="st-btn" onClick={onClose}>
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="st-btn primary" disabled={!ok || busy}>
+            {edit ? t('Save') : t('Create')}
+          </button>
+        </>
+      }
+    >
+      <div className="nr-form">
+        <label>
+          {t('Name')}
+          <input autoFocus value={name} placeholder="JT 13H" onChange={(x) => setName(x.target.value)} />
+        </label>
+        <label>
+          {t('Day')}
+          <input type="date" value={day} onChange={(x) => setDay(x.target.value)} />
+        </label>
+        <label>
+          {t('Start')}
+          <input type="time" value={start} onChange={(x) => setStart(x.target.value)} />
+        </label>
+        <label>
+          {t('End')}
+          <input type="time" value={end} onChange={(x) => setEnd(x.target.value)} />
+        </label>
+        {!edit && list.length > 0 && (
+          <label>
+            {t('Stories from')}
+            <Dropdown
+              value={from}
+              options={[{ value: '', label: t('None') }, ...list.map((r) => ({ value: r.id, label: r.name, sub: dayLabel(r.day, locale()) }))]}
+              onChange={setFrom}
+            />
+          </label>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** Le choix du conducteur (les sept derniers jours et la suite). */
+function Picker({ onNew, onEdit }: { onNew: () => void; onEdit: () => void }) {
+  const rd = useLive((s) => s.rd);
+  const list = useLive((s) => s.list);
+  const menu = (e: React.MouseEvent) => {
+    const entries: MenuEntry[] = [];
+    let day = '';
+    for (const r of list) {
+      if (r.day !== day) {
+        day = r.day;
+        entries.push({ note: dayLabel(r.day, locale()) });
+      }
+      entries.push({ label: r.name, side: `${hm(r.start)} – ${hm(r.end)}`, onClick: () => void open(r.id) });
+    }
+    if (can('newsroom.manage') || (rd && can('newsroom.rundown'))) entries.push('sep');
+    if (can('newsroom.manage')) entries.push({ label: t('New rundown'), icon: <Plus size={14} />, onClick: onNew });
+    if (rd && can('newsroom.rundown')) entries.push({ label: t('Name and times'), icon: <Clock size={14} />, onClick: onEdit });
+    if (rd && can('newsroom.manage'))
+      entries.push({
+        label: t('Delete this rundown'),
+        icon: <Trash2 size={14} />,
+        danger: true,
+        onClick: async () => {
+          if (!(await confirmDialog({ title: t('Delete {name}?', { name: rd.name }), confirm: t('Delete'), danger: true }))) return;
+          await api('DELETE', `/api/rundowns/${rd.id}`).catch(() => undefined);
+          await open(null);
+        },
+      });
+    if (!entries.length) entries.push({ note: t('No rundown') });
+    const r = e.currentTarget.getBoundingClientRect();
+    openContextMenu({ clientX: r.left, clientY: r.bottom + 4 }, entries);
+  };
+  return (
+    <button type="button" className="nr-rdsel" onClick={menu}>
+      <ListOrdered size={15} />
+      {rd ? rd.name : t('Rundowns')}
+      {rd && (
+        <small>
+          {hm(rd.start)} – {hm(rd.end)}
+        </small>
+      )}
+      <ChevronDown size={14} />
+    </button>
+  );
+}
+
+export function RundownView() {
+  const rd = useLive((s) => s.rd);
+  const stories = useLive((s) => s.stories);
+  const people = useLive((s) => s.people);
+  const me = useLive((s) => s.me);
+  const sel = useLive((s) => s.sel);
+  const rate = useLive((s) => s.settings.readRate);
+  const [dialog, setDialog] = useState<null | 'new' | 'edit'>(null);
+  const [drag, setDrag] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const build = can('newsroom.rundown');
+  // Flèches haut / bas : sujet précédent / suivant (hors champs de texte).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.closest('input, textarea, [contenteditable]') || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+      const list = useLive.getState().stories.filter((s) => !s.brk);
+      const i = list.findIndex((s) => s.id === useLive.getState().sel);
+      const next = list[e.key === 'ArrowDown' ? Math.min(i + 1, list.length - 1) : Math.max(i - 1, 0)];
+      if (next) {
+        e.preventDefault();
+        select(next.id);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const dialogs = dialog && <RundownDialog edit={dialog === 'edit' ? (rd ?? undefined) : undefined} onClose={() => setDialog(null)} />;
+  if (!rd)
+    return (
+      <section className="nr-rd">
+        <div className="nr-rdhead">
+          <Picker onNew={() => setDialog('new')} onEdit={() => setDialog('edit')} />
+        </div>
+        <div className="nr-empty">
+          <Empty icon={ListOrdered} text={t('No rundown open')}>
+            {can('newsroom.manage') && (
+              <button type="button" className="st-btn primary" onClick={() => setDialog('new')}>
+                <Plus size={14} /> {t('New rundown')}
+              </button>
+            )}
+          </Empty>
+        </div>
+        {dialogs}
+      </section>
+    );
+  const pg = pages(stories);
+  const live = stories.filter(onAir);
+  const planned = live.reduce((n, s) => n + s.plan, 0);
+  const total = live.reduce((n, s) => n + est(s, rate), 0);
+  const diff = total - (rd.end - rd.start);
+  const others = (id: string) => {
+    const seen = new Map<string, string>();
+    for (const p of people) if (p.rd === rd.id && p.story === id && p.id !== me?.user.id) seen.set(p.id, p.name);
+    return [...seen.entries()];
+  };
+  const add = async (after: string | null, brk = false) => {
+    const r = await send([{ op: 'addStory', after, brk, slug: brk ? t('Break') : '', kind: brk ? '' : (useLive.getState().settings.kinds[0] ?? '') }]);
+    if (r && !brk && r.created[0]) select(r.created[0]);
+  };
+  const rowMenu = (e: React.MouseEvent, s: Story) => {
+    e.preventDefault();
+    const items: MenuEntry[] = [{ note: s.slug || t('Untitled') }];
+    if (build) {
+      items.push({ label: t('Add a story after'), icon: <Plus size={14} />, onClick: () => void add(s.id) });
+      items.push({ label: t('Add a break after'), icon: <Repeat size={14} />, onClick: () => void add(s.id, true) });
+      items.push({ label: t('Duplicate'), icon: <Copy size={14} />, onClick: () => void duplicate(s) });
+    }
+    if (s.brk && build) items.push({ label: t('Rename'), icon: <Pencil size={14} />, onClick: () => void renameBreak(s) });
+    if (!s.brk && can('newsroom.write'))
+      items.push({
+        label: s.float ? t('Count in the timing') : t('Leave out of the timing'),
+        icon: s.float ? <Eye size={14} /> : <EyeOff size={14} />,
+        onClick: () => void send([{ op: 'patchStory', id: s.id, fields: { float: !s.float } }]),
+      });
+    if (build) {
+      items.push('sep');
+      items.push({
+        label: t('Delete'),
+        icon: <Trash2 size={14} />,
+        danger: true,
+        onClick: async () => {
+          if (!s.brk && !(await confirmDialog({ title: t('Delete {name}?', { name: s.slug || t('Untitled') }), confirm: t('Delete'), danger: true }))) return;
+          void send([{ op: 'deleteStory', id: s.id }]);
+        },
+      });
+    }
+    openContextMenu(e, items);
+  };
+  const duplicate = async (s: Story) => {
+    const text = s.blocks.map((b) => b.text).join('\n\n');
+    const r = await send([{ op: 'addStory', after: s.id, slug: s.slug, kind: s.kind, presenter: s.presenter, plan: s.plan, text }]);
+    if (r?.created[0]) select(r.created[0]);
+  };
+  const renameBreak = async (s: Story) => {
+    const v = await promptDialog({ title: t('Break'), value: s.slug, confirm: t('Save') });
+    if (v !== null) void send([{ op: 'patchStory', id: s.id, fields: { slug: v } }]);
+  };
+  const drop = (target: string | null) => {
+    if (drag && drag !== target) void send([{ op: 'moveStory', id: drag, before: target }]);
+    setDrag(null);
+    setOver(null);
+  };
+  const dnd = (id: string) =>
+    build
+      ? {
+          draggable: true,
+          onDragStart: (e: React.DragEvent) => {
+            setDrag(id);
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', id);
+          },
+          onDragOver: (e: React.DragEvent) => {
+            if (!drag) return;
+            e.preventDefault();
+            setOver(id);
+          },
+          onDrop: (e: React.DragEvent) => {
+            e.preventDefault();
+            drop(id);
+          },
+          onDragEnd: () => {
+            setDrag(null);
+            setOver(null);
+          },
+        }
+      : {};
+  let clock = rd.start;
+  return (
+    <section className="nr-rd">
+      <div className="nr-rdhead">
+        <Picker onNew={() => setDialog('new')} onEdit={() => setDialog('edit')} />
+        <div className="nr-timing">
+          <div>
+            {t('Planned')}
+            <b>{fmt(planned)}</b>
+          </div>
+          <div>
+            {t('Estimated')}
+            <b>{fmt(total)}</b>
+          </div>
+          <div>
+            {t('Over/under')}
+            <b className={diff > 0 ? 'over' : 'under'}>{fmt(diff, true)}</b>
+          </div>
+          <div>
+            {t('Ends')}
+            <b>{hms(rd.start + total)}</b>
+          </div>
+        </div>
+      </div>
+      <div className="nr-table">
+        <div className="nr-row h">
+          <span />
+          <span>{t('Page')}</span>
+          <span>{t('Story')}</span>
+          <span>{t('Type')}</span>
+          <span>{t('Presenter')}</span>
+          <span className="t">{t('Planned')}</span>
+          <span className="t">{t('Est.')}</span>
+          <span className="t">{t('Time')}</span>
+          <span className="t">{t('Status')}</span>
+        </div>
+        {stories.map((s) => {
+          if (s.brk)
+            return (
+              <div key={s.id} className={`nr-break${over === s.id ? ' drop' : ''}`} onContextMenu={(e) => rowMenu(e, s)} onDoubleClick={() => build && void renameBreak(s)} {...dnd(s.id)}>
+                <Repeat size={12} /> {s.slug || t('Break')}
+              </div>
+            );
+          const a = actual(s, rate);
+          const at = clock;
+          if (onAir(s)) clock += est(s, rate);
+          const eds = others(s.id);
+          return (
+            <div
+              key={s.id}
+              className={`nr-row${sel === s.id ? ' sel' : ''}${s.float ? ' float' : ''}${over === s.id ? ' drop' : ''}${drag === s.id ? ' dragging' : ''}`}
+              onClick={() => select(s.id)}
+              onContextMenu={(e) => rowMenu(e, s)}
+              {...dnd(s.id)}
+            >
+              <span className="grip">{build && <GripVertical size={13} />}</span>
+              <span className="pg">{s.float ? '—' : pg.get(s.id)}</span>
+              <span className="slug">
+                <span className="txt">{s.slug || <i className="st-muted">{t('Untitled')}</i>}</span>
+                {eds.map(([id, name]) => (
+                  <Avatar key={id} id={id} name={name} />
+                ))}
+              </span>
+              <span className="ty">{s.kind}</span>
+              <span className="who">{s.presenter}</span>
+              <span className="t">{fmt(s.plan)}</span>
+              <span className={`t${s.plan && a > s.plan + 5 ? ' over' : ''}`}>{a ? fmt(a) : '—'}</span>
+              <span className="t bt">{s.float ? '' : hms(at)}</span>
+              <StatusBadge s={s.status} />
+            </div>
+          );
+        })}
+        <div className={`nr-tail${over === '__end' ? ' drop' : ''}`} onDragOver={(e) => drag && (e.preventDefault(), setOver('__end'))} onDrop={(e) => (e.preventDefault(), drop(null))}>
+          {build && (
+            <>
+              <button type="button" className="st-btn small ghost" onClick={() => void add(null)}>
+                <Plus size={14} /> {t('Story')}
+              </button>
+              <button type="button" className="st-btn small ghost" onClick={() => void add(null, true)}>
+                <Repeat size={13} /> {t('Break')}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      {dialogs}
+    </section>
+  );
+}
