@@ -44,6 +44,7 @@ import { can, loadList, open, roomNames, select, send, useLive, type Block, type
 import { dropItem, elKind, isItem } from './mos';
 import { Avatar, StatusBadge, gapCls, itemState, useServerNow } from './parts';
 import { usePref } from './prefs';
+import { MediaList } from './Media';
 import { actual, clipSecs, dayLabel, daySecs, est, fmt, held, hm, hms, mosSecs, onAir, pages, parseHm, speakSecs, today } from './time';
 
 /** Ce qu'une case de la ligne reçoit. */
@@ -434,6 +435,7 @@ export function RundownView() {
   const [into, setInto] = useState<string | null>(null);
   const [copy, setCopy] = useState<string[] | null>(null);
   const [hist, setHist] = useState<{ story?: string; title: string } | null>(null);
+  const [media, setMedia] = useState(false);
   const [shown, setShown] = usePref<string[]>('cols', DEFAULT_COLS);
   const [prepOpen, setPrepOpen] = usePref<boolean>('prepOpen', true);
   const [size, setSize] = usePref<'' | 'l' | 'xl'>('textSize', '');
@@ -714,6 +716,7 @@ export function RundownView() {
     if (can('newsroom.manage')) items.push({ label: t('Duplicate'), icon: <Copy size={14} />, onClick: () => setDialog({ kind: 'new', from: rd.id }) });
     if (build && ready.some((x) => !x.brk)) items.push({ label: t('Copy the stories to…'), icon: <CopyPlus size={14} />, onClick: () => setCopy(ready.filter((x) => !x.brk).map((x) => x.id)) });
     items.push({ label: t('History'), icon: <HistoryIcon size={14} />, onClick: () => setHist({ title: rd.name }) });
+    items.push({ label: t('Media'), icon: <Film size={14} />, onClick: () => setMedia(true) });
     items.push({ label: t('Print'), icon: <Printer size={14} />, onClick: () => window.print() });
     items.push({ label: t('Export XML'), icon: <Download size={14} />, onClick: () => exportXml(rd, stories) });
     items.push({ label: t('Follow the air'), icon: follow ? <Check size={14} /> : <span style={{ width: 14 }} />, onClick: () => setFollow(!follow) });
@@ -835,6 +838,7 @@ export function RundownView() {
       </div>
       {copy && <CopyDialog ids={copy} onClose={() => setCopy(null)} />}
       {hist && <HistoryDialog story={hist.story} title={hist.title} onClose={() => setHist(null)} />}
+      {media && <MediaList stories={stories.filter((x) => !x.prep)} onClose={() => setMedia(false)} />}
       {dialogs}
     </section>
   );

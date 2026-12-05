@@ -308,3 +308,19 @@ button.nr-chip { cursor: pointer; } button.nr-chip:hover:not(:disabled) { color:
   border-radius: 6px;
   background: repeating-conic-gradient(#2a2c36 0% 25%, #23252e 0% 50%) 0 0 / 24px 24px;
 }
+
+/* Lot 12 : la vidéo lue dans la page, ses points d'entrée et de sortie, la liste des médias. */
+.nr-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.nr-video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; }
+.nr-video.none { display: grid; place-items: center; color: var(--text-3); }
+.nr-trimbar { position: relative; height: 6px; margin: 10px 0 8px; border-radius: 3px; background: var(--panel-3); }
+.nr-trimbar .sel { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--text-2); }
+.nr-trimbar .at { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); }
+.nr-trim { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
+.nr-trim .grow { flex: 1; }
+.nr-media { margin-top: 12px; border: 1px solid var(--st-border); border-radius: 8px; overflow: hidden; max-height: 60vh; overflow-y: auto; }
+.nr-media-row { display: grid; grid-template-columns: 28px 64px minmax(120px, 1fr) minmax(140px, 1.4fr) 52px auto; align-items: center; gap: 10px; padding: 6px 10px; border-top: 1px solid var(--st-border); font-size: 13px; }
+.nr-media-row:first-child { border-top: 0; }
+.nr-media-row .n, .nr-media-row .dur, .nr-media-row .story { color: var(--text-2); }
+.nr-media-row .story, .nr-media-row b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nr-media-none { margin: 0; padding: 14px; text-align: center; color: var(--text-3); }

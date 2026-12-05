@@ -186,12 +186,88 @@ pub struct MosItem {
     /// Un élément à fournir (sans appareil) : `VIDEO`, `CG`, `LIVE` ou `AUDIO`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub kind: String,
+    /// Ses points d'entrée et de durée choisis ici (`itemEdStart`, `itemEdDur`), à `tb` par
+    /// seconde (0 : l'objet entier).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ed_start: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ed_dur: u64,
+    /// Ce qui se lit dans la page (MP4, avec le son) et son image : une adresse, ou un chemin
+    /// chez le plugin Strata de l'objet.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub proxy: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub thumb: String,
+    /// Un direct : la source du Core qui le porte (sa clé).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source: String,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// `<objPaths>` : ce qui se lit (le premier `objProxyPath` qui n'est pas une image) et l'image.
+pub fn paths(n: roxmltree::Node) -> (String, String) {
+    let (mut proxy, mut thumb) = (String::new(), String::new());
+    for p in n
+        .children()
+        .filter(|c| c.has_tag_name("objPaths"))
+        .flat_map(|c| c.children())
+        .filter(|c| c.has_tag_name("objProxyPath"))
+    {
+        let url = p.text().unwrap_or("").trim().to_string();
+        let tech = p
+            .attribute("techDescription")
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        let lower = url.to_ascii_lowercase();
+        let picture = ["JPEG", "JPG", "PNG"].iter().any(|t| tech.contains(t))
+            || [".jpg", ".jpeg", ".png"]
+                .iter()
+                .any(|e| lower.split('?').next().unwrap_or("").ends_with(e));
+        if url.is_empty() || url.len() > 2000 {
+            continue;
+        }
+        if picture {
+            if thumb.is_empty() {
+                thumb = url;
+            }
+        } else if proxy.is_empty() {
+            proxy = url;
+        }
+    }
+    (proxy, thumb)
+}
+
+fn paths_xml(proxy: &str, thumb: &str) -> String {
+    let one = |p: &str, tech: &str| {
+        if p.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<objProxyPath techDescription=\"{tech}\">{}</objProxyPath>",
+                esc(p)
+            )
+        }
+    };
+    let inner = one(proxy, "MP4") + &one(thumb, "JPEG");
+    if inner.is_empty() {
+        inner
+    } else {
+        format!("<objPaths>{inner}</objPaths>")
+    }
 }
 
 impl MosItem {
-    /// Sa durée en secondes.
+    /// Sa durée en secondes : celle choisie (entrée et sortie), sinon celle de l'objet.
     pub fn secs(&self) -> u32 {
-        (self.dur / u64::from(self.tb.max(1))) as u32
+        let d = if self.ed_dur > 0 {
+            self.ed_dur
+        } else {
+            self.dur
+        };
+        (d / u64::from(self.tb.max(1))) as u32
     }
 }
 
@@ -202,6 +278,7 @@ pub fn parse_item(xml: &str) -> Result<MosItem, String> {
         .descendants()
         .find(|n| n.has_tag_name("item"))
         .ok_or("no <item> in this MOS XML")?;
+    let (proxy, thumb) = paths(item);
     let it = MosItem {
         slug: text(item, "itemSlug"),
         mos_id: text(item, "mosID"),
@@ -223,6 +300,11 @@ pub fn parse_item(xml: &str) -> Result<MosItem, String> {
             .collect(),
         status: String::new(),
         kind: String::new(),
+        ed_start: text(item, "itemEdStart").parse().unwrap_or(0),
+        ed_dur: text(item, "itemEdDur").parse().unwrap_or(0),
+        proxy,
+        thumb,
+        source: String::new(),
     };
     if it.mos_id.is_empty() || it.obj_id.is_empty() {
         return Err("a MOS item needs its mosID and objID".into());
@@ -242,8 +324,15 @@ pub fn item_xml(id: &str, i: &MosItem) -> String {
     if !i.abstract_.is_empty() {
         out.push_str(&format!("<mosAbstract>{}</mosAbstract>", esc(&i.abstract_)));
     }
+    out.push_str(&paths_xml(&i.proxy, &i.thumb));
     if !i.channel.is_empty() {
         out.push_str(&format!("<itemChannel>{}</itemChannel>", esc(&i.channel)));
+    }
+    if i.ed_dur > 0 {
+        out.push_str(&format!(
+            "<itemEdStart>{}</itemEdStart><itemEdDur>{}</itemEdDur>",
+            i.ed_start, i.ed_dur
+        ));
     }
     if i.dur > 0 {
         out.push_str(&format!(
@@ -316,10 +405,21 @@ pub struct MosObj {
     pub tb: u32,
     pub description: String,
     pub metadata: Vec<Metadata>,
+    /// Ce qui se lit dans la page, et son image.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub proxy: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub thumb: String,
+    /// `false` : une place réservée, pas encore remplie (`objAir` NOT READY).
+    pub ready: bool,
 }
 
 pub fn parse_obj(n: roxmltree::Node) -> MosObj {
+    let (proxy, thumb) = paths(n);
     MosObj {
+        proxy,
+        thumb,
+        ready: !text(n, "objAir").eq_ignore_ascii_case("NOT READY"),
         obj_id: text(n, "objID"),
         slug: text(n, "objSlug"),
         group: text(n, "objGroup"),
@@ -353,8 +453,9 @@ impl MosObj {
             dur: self.dur,
             tb: self.tb,
             metadata: self.metadata.clone(),
-            status: String::new(),
-            kind: String::new(),
+            proxy: self.proxy.clone(),
+            thumb: self.thumb.clone(),
+            ..MosItem::default()
         }
     }
 }
@@ -364,6 +465,38 @@ mod tests {
     use super::*;
 
     const NCS_ITEM: &str = r#"<mos><ncsItem><item><itemSlug>Lower third – Ada</itemSlug><objID>graphics:demo/lt</objID><mosID>strata.mos</mosID><mosAbstract>Lower third: Ada</mosAbstract><objDur>125</objDur><objTB>25</objTB><mosExternalMetadata><mosScope>PLAYLIST</mosScope><mosSchema>https://stratagraphics.io/mos/v1</mosSchema><mosPayload><strata project="demo" template="lt"><field key="name">Ada &amp; co</field></strata></mosPayload></mosExternalMetadata></item></ncsItem></mos>"#;
+
+    #[test]
+    fn a_video_with_its_paths_and_its_points() {
+        let xml = r#"<mosObj><objID>livecut:p1</objID><objSlug>Grève</objSlug><objType>VIDEO</objType><objTB>25</objTB><objDur>2500</objDur><objAir>NOT READY</objAir><objPaths><objProxyPath techDescription="MP4">/api/clips/c1/download?inline=1</objProxyPath><objProxyPath techDescription="JPEG">/api/clips/c1/thumb.jpg</objProxyPath></objPaths></mosObj>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let o = parse_obj(doc.root_element());
+        assert!(!o.ready);
+        assert_eq!(
+            (o.proxy.as_str(), o.thumb.as_str()),
+            ("/api/clips/c1/download?inline=1", "/api/clips/c1/thumb.jpg")
+        );
+        let mut i = o.item("strata.mos");
+        assert_eq!(i.secs(), 100);
+        i.ed_start = 250;
+        i.ed_dur = 1000;
+        assert_eq!(i.secs(), 40);
+        let x = item_xml("b1", &i);
+        assert!(
+            x.contains("<itemEdStart>250</itemEdStart><itemEdDur>1000</itemEdDur>"),
+            "{x}"
+        );
+        let back = parse_item(&x).unwrap();
+        assert_eq!(
+            (
+                back.ed_start,
+                back.ed_dur,
+                back.proxy.as_str(),
+                back.thumb.as_str()
+            ),
+            (250, 1000, i.proxy.as_str(), i.thumb.as_str())
+        );
+    }
 
     #[test]
     fn an_item_from_a_plugin_and_back() {

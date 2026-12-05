@@ -44,6 +44,10 @@ interface MosInfo {
   devices: Device[];
   listenError: string | null;
   plugins: Plugin[];
+  /** Les plugins Strata chez qui réserver une place (une vidéo à fournir). */
+  places?: { id: string; name: string }[];
+  /** L'adresse de chaque plugin Strata pour cette personne. */
+  bases?: Record<string, string>;
 }
 
 interface MosState {

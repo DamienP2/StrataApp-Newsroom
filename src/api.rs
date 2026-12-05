@@ -33,6 +33,9 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/ws", get(hub::ws))
         .route("/api/mos", get(mos))
         .route("/api/mos/objects", get(mos_objects))
+        .route("/api/rundowns/{id}/places", post(reserve))
+        .route("/api/sources", get(sources))
+        .route("/api/sources/preview.jpg", get(source_preview))
 }
 
 /// Les appareils MOS (le Core d'abord) et les plugins HTML5 : ceux des plugins Strata (à
@@ -46,9 +49,10 @@ async fn mos(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> ApiResu
         .unwrap_or_default()
         .to_string();
     let s2 = s.clone();
-    let core_plugins = tokio::task::spawn_blocking(move || s2.mos.core_plugins(&s2.core_url, &at))
+    let core_at = tokio::task::spawn_blocking(move || s2.mos.core_at(&s2.core_url, &at))
         .await
         .unwrap_or_default();
+    let core_plugins = &core_at.plugins;
     let core = s.mos.core();
     let core_id = core
         .as_ref()
@@ -69,6 +73,10 @@ async fn mos(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> ApiResu
         "devices": s.mos.devices(),
         "listenError": s.mos.listen_error(),
         "plugins": plugins,
+        // Les plugins Strata chez qui réserver une place (une vidéo à fournir).
+        "places": core_at.connectors.iter().filter(|c| !core_id.is_empty() && c.running && c.create).map(|c| json!({ "id": c.id, "name": c.name })).collect::<Vec<_>>(),
+        // L'adresse de chaque plugin Strata pour cette personne : ses lectures et ses images.
+        "bases": core_at.connectors.iter().map(|c| (c.id.clone(), json!(c.base))).collect::<serde_json::Map<String, Value>>(),
     })))
 }
 
@@ -87,6 +95,144 @@ async fn mos_objects(
     need(&me, "newsroom.access")?;
     Ok(Json(
         json!({ "devices": s.mos.objects(q.device.as_deref(), &q.q, 300) }),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Reserve {
+    story: String,
+    #[serde(default)]
+    after: Option<String>,
+    /// L'élément à fournir que la place remplace.
+    #[serde(default)]
+    block: Option<String>,
+    connector: String,
+    slug: String,
+    #[serde(default)]
+    secs: u32,
+}
+
+/// « Vidéo à fournir » : une place réservée chez un plugin Strata (le montage la remplira), mise
+/// dans le sujet.
+async fn reserve(
+    State(s): State<Arc<App>>,
+    me: User,
+    Path(id): Path<String>,
+    Json(b): Json<Reserve>,
+) -> ApiResult<Json<Value>> {
+    need(&me, "newsroom.write")?;
+    let slug: String = b.slug.trim().chars().take(120).collect();
+    if slug.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "a title is needed".into()));
+    }
+    let group = s
+        .hub
+        .list(None)?
+        .into_iter()
+        .find(|r| r.id == id)
+        .map(|r| r.name)
+        .ok_or((StatusCode::NOT_FOUND, "unknown rundown".to_string()))?;
+    let o = crate::mos::reserve(
+        &s,
+        &b.connector,
+        &slug,
+        &group,
+        b.secs.min(24 * 3600),
+        &me.display,
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    let core = s.mos.core().map(|c| c.mos_id).unwrap_or_default();
+    let xml = crate::mos::proto::item_xml("", &o.item(&core));
+    let op = match b.block {
+        Some(block) => crate::model::Op::ReplaceMos {
+            story: b.story,
+            block,
+            xml,
+        },
+        None => crate::model::Op::AddMos {
+            story: b.story,
+            after: b.after,
+            xml,
+        },
+    };
+    Ok(Json(s.hub.apply(&me, &id, vec![op])?))
+}
+
+fn core_get(core_url: &str, path: &str) -> Option<ureq::http::Response<ureq::Body>> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(3)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    agent
+        .get(format!("{core_url}{path}"))
+        .header("X-Strata-App", "newsroom")
+        .call()
+        .ok()
+        .filter(|r| r.status().is_success())
+}
+
+/// Les sources reçues par le Core (SDI, 2110, NDI, flux réseau) : ce qu'un direct porte.
+async fn sources(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
+    need(&me, "newsroom.access")?;
+    let url = s.core_url.clone();
+    let v = tokio::task::spawn_blocking(move || {
+        core_get(&url, "/api/sources").and_then(|mut r| r.body_mut().read_json::<Value>().ok())
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(Value::Null);
+    let list: Vec<Value> = v["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|x| x["way"] == "in" && !x["video"].is_null())
+        .map(|x| json!({ "key": x["key"], "label": x["label"], "kind": x["kind"] }))
+        .collect();
+    Ok(Json(json!({ "sources": list })))
+}
+
+#[derive(Deserialize)]
+struct SourceQ {
+    source: String,
+}
+
+/// L'image d'une source du Core (404 : pas de signal).
+async fn source_preview(
+    State(s): State<Arc<App>>,
+    me: User,
+    Query(q): Query<SourceQ>,
+) -> ApiResult<impl axum::response::IntoResponse> {
+    need(&me, "newsroom.access")?;
+    let url = s.core_url.clone();
+    let key: String = q
+        .source
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    let img = tokio::task::spawn_blocking(move || {
+        core_get(&url, &format!("/api/sources/preview.jpg?source={key}"))
+            .and_then(|mut r| r.body_mut().with_config().limit(4 << 20).read_to_vec().ok())
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or((StatusCode::NOT_FOUND, "no signal".to_string()))?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "image/jpeg"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        img,
     ))
 }
 

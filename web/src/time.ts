@@ -8,7 +8,7 @@ export const words = (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0
 export const readSecs = (t: string, rate: number) => Math.round((words(t) * 60) / Math.max(rate, 1));
 
 /** La durée d'un élément MOS (s). */
-export const mosSecs = (b: Block) => (b.mos && b.mos.tb ? Math.round(b.mos.dur / b.mos.tb) : 0);
+export const mosSecs = (b: Block) => (b.mos && b.mos.tb ? Math.round((b.mos.edDur || b.mos.dur) / b.mos.tb) : 0);
 
 /** Le type d'un élément : celui donné (à fournir), sinon d'après le plugin Strata qui l'a fait
  *  (`graphics:` synthé, `livecut:` vidéo), sinon inconnu. */

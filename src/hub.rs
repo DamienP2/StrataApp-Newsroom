@@ -155,7 +155,7 @@ impl Hub {
         story: &str,
         item: &str,
         status: &str,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let mut g = self.inner.lock().unwrap();
         let doc = g.doc(rd).map_err(|(_, e)| e)?;
         let s = doc
@@ -171,7 +171,7 @@ impl Hub {
             .ok_or_else(|| format!("unknown item {item}"))?;
         let status: String = status.trim().to_uppercase().chars().take(24).collect();
         if m.status == status {
-            return Ok(());
+            return Ok(false);
         }
         m.status = status;
         let s = s.clone();
@@ -181,7 +181,67 @@ impl Hub {
         let m =
             json!({ "t": "change", "rd": rd, "rev": rev, "by": "", "stories": [s], "removed": [] });
         self.send(Some(rd), m.to_string());
-        Ok(())
+        Ok(true)
+    }
+
+    /// Les objets d'un appareil ont été relus : les éléments des conducteurs MOS reprennent leur
+    /// durée réelle, ce qui s'en lit et son image (une place réservée, une fois remplie).
+    pub fn mos_objects_seen(&self, mos_id: &str, objs: &[crate::mos::proto::MosObj]) {
+        let ids = {
+            let g = self.inner.lock().unwrap();
+            g.store.mos_ids().unwrap_or_default()
+        };
+        for rd in ids {
+            let mut g = self.inner.lock().unwrap();
+            let Ok(doc) = g.doc(&rd) else { continue };
+            let rev = doc.rundown.rev;
+            let mut changed = Vec::new();
+            for s in doc.stories.iter_mut() {
+                let mut touched = false;
+                for m in s
+                    .blocks
+                    .iter_mut()
+                    .filter_map(|b| b.mos.as_mut())
+                    .filter(|m| m.mos_id == mos_id)
+                {
+                    let Some(o) = objs.iter().find(|o| o.obj_id == m.obj_id) else {
+                        continue;
+                    };
+                    let (dur, tb) = if o.ready && o.dur > 0 {
+                        (o.dur, o.tb)
+                    } else {
+                        (m.dur, m.tb)
+                    };
+                    if (m.dur, m.tb) != (dur, tb) || m.proxy != o.proxy || m.thumb != o.thumb {
+                        if (m.dur, m.tb) != (dur, tb) {
+                            // Ses points d'entrée et de sortie ne valent plus.
+                            m.ed_start = 0;
+                            m.ed_dur = 0;
+                        }
+                        m.dur = dur;
+                        m.tb = tb;
+                        m.proxy = o.proxy.clone();
+                        m.thumb = o.thumb.clone();
+                        touched = true;
+                    }
+                }
+                if touched {
+                    changed.push(s.clone());
+                }
+            }
+            if changed.is_empty() {
+                continue;
+            }
+            for s in &changed {
+                if let Err(e) = g.store.save_story(s) {
+                    tracing::warn!("{e}");
+                }
+            }
+            drop(g);
+            let m = json!({ "t": "change", "rd": rd, "rev": rev, "by": "", "stories": changed, "removed": [] });
+            self.send(Some(&rd), m.to_string());
+            self.changed.send_modify(|n| *n += 1);
+        }
     }
 
     /// Dit à tous (planning, dépêches).

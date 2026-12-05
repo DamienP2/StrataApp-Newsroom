@@ -101,6 +101,11 @@ pub fn describe(op: &Op, doc: &Doc) -> Option<Entry> {
             story, kind, slug, ..
         } => e(story, "element.add", json!({ "kind": kind, "item": slug })),
         Op::SetElement { story, slug, .. } => e(story, "element.set", json!({ "item": slug })),
+        Op::TrimMos { story, block, .. } => e(
+            story,
+            "item.replace",
+            json!({ "item": block_slug(story, block) }),
+        ),
         Op::PatchRundown { .. } => e("", "rundown.patch", Value::Null),
         Op::AirStart => e("", "air.start", Value::Null),
         Op::AirNext => e("", "air.next", Value::Null),

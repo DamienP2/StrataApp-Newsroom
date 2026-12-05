@@ -3,9 +3,11 @@
 // lecture seule pour les autres, avec son nom.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Clapperboard, Clock, Eye, EyeOff, Film, FileText, History as HistoryIcon, Layers, Lock, LockOpen, Mic, Pencil, Play, Plus, Radio, Trash2, UserCheck, UserRound, Video, X, type LucideIcon } from 'lucide-react';
-import { Badge, Dropdown, Empty, Modal, Segmented, openContextMenu, t, type MenuEntry } from '@strata/ui';
+import { Badge, Dropdown, Empty, Modal, Segmented, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
 import { caption, useDirectory, watchDirectory } from './directory';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type ElementKind, type Person, type Story, type StoryPatch } from './live';
+import { loadSources, mediaUrl, SourceThumb, useSources, VideoModal } from './Media';
+import { api } from './api';
 import { deviceName, editItem, elKind, graphic, graphicPreview, graphicsOrigin, isItem, itemXml, pluginFor, setTab, useMos, withField, type Gfx } from './mos';
 import { pluginIcon } from './Panel';
 import { Avatar, STATUS_LABEL, StatusBadge, itemState } from './parts';
@@ -141,12 +143,26 @@ function ElementDialog({ s, kind: kind0, edit, after, onClose }: { s: Story; kin
   const [kind, setKind] = useState<ElementKind>(edit?.mos?.kind ?? kind0);
   const [slug, setSlug] = useState(edit?.mos?.slug ?? '');
   const [dur, setDur] = useState(edit ? fmt(mosSecs(edit)) : kind0 === 'CG' ? '0:05' : '');
+  // Une vidéo : la place se réserve chez un plugin Strata (le montage la remplit) ; un direct :
+  // la source du Core qui le porte.
+  const places = useMos((x) => x.info?.places) ?? [];
+  const [place, setPlace] = useState(edit ? '' : (places[0]?.id ?? ''));
+  const sources = useSources((x) => x.sources);
+  const [source, setSource] = useState(edit?.mos?.source ?? '');
   useEffect(watchDirectory, []);
+  useEffect(loadSources, []);
   const secs = dur.trim() ? parseDur(dur) : 0;
-  const ok = secs !== null;
+  const reserve = kind === 'VIDEO' && !!place;
+  const ok = secs !== null && (!reserve || !!slug.trim());
   const submit = () => {
     if (!ok) return;
-    void send([edit ? { op: 'setElement', story: s.id, block: edit.id, slug, secs: secs ?? 0 } : { op: 'addElement', story: s.id, after: after ?? null, kind, slug, secs: secs ?? 0 }]);
+    const rd = useLive.getState().rd?.id;
+    if (reserve && rd) {
+      api('POST', `/api/rundowns/${rd}/places`, { story: s.id, after: after ?? null, block: edit?.id ?? null, connector: place, slug, secs: secs ?? 0 }).catch((e) => toast((e as Error).message, 'error'));
+    } else {
+      const src = kind === 'LIVE' ? source : '';
+      void send([edit ? { op: 'setElement', story: s.id, block: edit.id, slug, secs: secs ?? 0, source: src } : { op: 'addElement', story: s.id, after: after ?? null, kind, slug, secs: secs ?? 0, source: src }]);
+    }
     onClose();
   };
   const E = ELEMENTS.find((x) => x.id === kind)!;
@@ -183,6 +199,18 @@ function ElementDialog({ s, kind: kind0, edit, after, onClose }: { s: Story; kin
           {t('Duration')}
           <input className="mono" value={dur} placeholder="1:20" onChange={(x) => setDur(x.target.value)} />
         </label>
+        {kind === 'VIDEO' && places.length > 0 && (
+          <label>
+            {t('Reserve at')}
+            <Dropdown value={place} options={[{ value: '', label: '—' }, ...places.map((p) => ({ value: p.id, label: p.name }))]} onChange={setPlace} />
+          </label>
+        )}
+        {kind === 'LIVE' && (sources.length > 0 || source) && (
+          <label>
+            {t('Source')}
+            <Dropdown value={source} options={[{ value: '', label: '—' }, ...sources.map((x) => ({ value: x.key, label: x.label })), ...(source && !sources.some((x) => x.key === source) ? [{ value: source, label: source }] : [])]} onChange={setSource} />
+          </label>
+        )}
       </div>
       <datalist id="nr-captions">
         {people.map((p) => (
@@ -204,6 +232,13 @@ function ElementCard({ s, b, write, onEdit }: { s: Story; b: Block; write: boole
   const E = ELEMENTS.find((x) => x.id === m.kind) ?? ELEMENTS[0];
   const secs = mosSecs(b);
   const canDelete = write && s.blocks.length > 1;
+  // Un direct lié à une source du Core : son image, et si le signal arrive.
+  const live = m.kind === 'LIVE' && !!m.source;
+  const sources = useSources((x) => x.sources);
+  const [signal, setSignal] = useState(true);
+  useEffect(() => {
+    if (live) loadSources();
+  }, [live]);
   const menu = (e: React.MouseEvent) => {
     if (!write) return;
     e.preventDefault();
@@ -214,17 +249,17 @@ function ElementCard({ s, b, write, onEdit }: { s: Story; b: Block; write: boole
     ]);
   };
   return (
-    <div className="nr-mos todo" data-blk={b.id} data-todo="1" onContextMenu={menu} onDoubleClick={() => write && onEdit(b)}>
+    <div className={`nr-mos${live ? '' : ' todo'}`} data-blk={b.id} data-todo={live ? undefined : '1'} onContextMenu={menu} onDoubleClick={() => write && onEdit(b)}>
       <span className={`nr-thumb k-${E.id}`}>
-        <E.Icon size={16} />
+        {live ? <SourceThumb source={m.source!} onSignal={setSignal} /> : <E.Icon size={16} />}
         {secs > 0 && <small>{fmt(secs)}</small>}
       </span>
       <div>
         <b>{m.slug || t(E.label)}</b>
-        <span className="sub">{t(E.label)}</span>
+        <span className="sub">{live ? (sources.find((x) => x.key === m.source)?.label ?? m.source) : t(E.label)}</span>
       </div>
       <div className="end">
-        <Badge tone="warn">{t('To supply')}</Badge>
+        {live ? <Badge tone={signal ? undefined : 'warn'}>{signal ? t('Signal') : t('No signal')}</Badge> : <Badge tone="warn">{t('To supply')}</Badge>}
         {write && (
           <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => onEdit(b)}>
             <Pencil size={14} />
@@ -349,6 +384,10 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   const secs = mosSecs(b);
   const canDelete = write && s.blocks.length > 1;
   const edit = plugin && write ? () => editItem(s.id, b) : undefined;
+  // Une vidéo : son image, et sa lecture dans la page (avec ses points d'entrée et de sortie).
+  const thumb = mediaUrl(m, m.thumb);
+  const [playing, setPlaying] = useState(false);
+  const [noThumb, setNoThumb] = useState(false);
   const menu = (e: React.MouseEvent) => {
     if (!write) return;
     e.preventDefault();
@@ -361,9 +400,9 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   const g = graphic(m);
   if (g) return <GraphicCard s={s} b={b} g={g} write={write} lost={lost} edit={edit} menu={menu} canDelete={canDelete} />;
   return (
-    <div className="nr-mos" data-blk={b.id} onContextMenu={menu} onDoubleClick={edit}>
+    <div className="nr-mos" data-blk={b.id} onContextMenu={menu} onDoubleClick={m.proxy ? () => setPlaying(true) : edit}>
       <span className={`nr-thumb${kind ? ` k-${kind}` : ''}`}>
-        <Icon size={16} />
+        {thumb && !noThumb ? <img src={thumb} alt="" draggable={false} onError={() => setNoThumb(true)} /> : <Icon size={16} />}
         {secs > 0 && <small>{fmt(secs)}</small>}
       </span>
       <div>
@@ -372,6 +411,11 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
       </div>
       <div className="end">
         {lost ? <Badge>{t('No device')}</Badge> : <ItemStatus status={m.status} />}
+        {m.proxy && (
+          <button type="button" className="st-icon-btn ghost" title={t('Play')} onClick={() => setPlaying(true)}>
+            <Play size={14} />
+          </button>
+        )}
         {edit && (
           <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={edit}>
             <Pencil size={14} />
@@ -383,6 +427,7 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
           </button>
         )}
       </div>
+      {playing && <VideoModal s={s} b={b} write={write} onClose={() => setPlaying(false)} />}
     </div>
   );
 }

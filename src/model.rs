@@ -197,6 +197,9 @@ pub enum Op {
         slug: String,
         #[serde(default)]
         secs: u32,
+        /// Un direct : la source du Core qui le porte.
+        #[serde(default)]
+        source: String,
     },
     /// Le titre et la durée d'un élément à fournir.
     SetElement {
@@ -206,6 +209,17 @@ pub enum Op {
         slug: String,
         #[serde(default)]
         secs: u32,
+        #[serde(default)]
+        source: String,
+    },
+    /// Les points d'entrée et de durée d'un élément (à sa base de temps ; 0 : l'objet entier).
+    TrimMos {
+        story: String,
+        block: String,
+        #[serde(default, rename = "edStart")]
+        ed_start: u64,
+        #[serde(default, rename = "edDur")]
+        ed_dur: u64,
     },
     /// Un élément MOS changé (rouvert dans son plugin) : il garde sa place et son identifiant.
     ReplaceMos {
@@ -276,6 +290,7 @@ impl Op {
             Op::SetBlock { story, block, .. }
             | Op::DeleteBlock { story, block }
             | Op::ReplaceMos { story, block, .. }
+            | Op::TrimMos { story, block, .. }
             | Op::SetElement { story, block, .. } => Some((story, block)),
             _ => None,
         }
@@ -621,6 +636,7 @@ impl Doc {
                 kind,
                 slug,
                 secs,
+                source,
             } => {
                 if !ELEMENTS.contains(&kind.as_str()) {
                     return Err("unknown element".into());
@@ -640,6 +656,11 @@ impl Doc {
                         obj_id: new_id("x"),
                         dur: u64::from(secs.min(24 * 3600)),
                         tb: 1,
+                        source: if kind == "LIVE" {
+                            cut(source.trim(), 200)
+                        } else {
+                            String::new()
+                        },
                         kind,
                         ..MosItem::default()
                     }),
@@ -659,6 +680,7 @@ impl Doc {
                 block,
                 slug,
                 secs,
+                source,
             } => {
                 let s = self.story_mut(&story)?;
                 let m = s
@@ -671,6 +693,39 @@ impl Doc {
                 m.slug = cut(slug.trim(), MAX_SLUG);
                 m.dur = u64::from(secs.min(24 * 3600));
                 m.tb = 1;
+                m.source = if m.kind == "LIVE" {
+                    cut(source.trim(), 200)
+                } else {
+                    String::new()
+                };
+                touch(s);
+                ch.stories.push(story);
+            }
+            Op::TrimMos {
+                story,
+                block,
+                ed_start,
+                ed_dur,
+            } => {
+                let s = self.story_mut(&story)?;
+                let m = s
+                    .blocks
+                    .iter_mut()
+                    .find(|b| b.id == block)
+                    .and_then(|b| b.mos.as_mut())
+                    .filter(|m| !m.mos_id.is_empty())
+                    .ok_or("this item no longer exists")?;
+                // Dans l'objet (quand sa durée est connue) ; rien de choisi : l'objet entier.
+                let (mut a, mut d) = (ed_start, ed_dur);
+                if m.dur > 0 {
+                    a = a.min(m.dur);
+                    d = d.min(m.dur - a);
+                }
+                if d == 0 || (a == 0 && d == m.dur) {
+                    (a, d) = (0, 0);
+                }
+                m.ed_start = a;
+                m.ed_dur = d;
                 touch(s);
                 ch.stories.push(story);
             }
@@ -965,6 +1020,7 @@ mod tests {
             kind: kind.into(),
             slug: " Grève · gare ".into(),
             secs: 80,
+            source: String::new(),
         };
         assert!(d.apply(op("NOPE"), "a").is_err());
         let b = d.apply(op("VIDEO"), "a").unwrap().created.unwrap();
@@ -984,6 +1040,7 @@ mod tests {
                 block: b,
                 slug: "Grève".into(),
                 secs: 95,
+                source: String::new(),
             },
             "a",
         )

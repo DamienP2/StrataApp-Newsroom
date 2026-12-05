@@ -50,6 +50,14 @@ export interface MosItem {
   status: string;
   /** Un élément à fournir (sans appareil). */
   kind?: ElementKind;
+  /** Ses points d'entrée et de durée choisis ici, à `tb` par seconde. */
+  edStart?: number;
+  edDur?: number;
+  /** Ce qui se lit dans la page et son image (une adresse, ou un chemin chez son plugin Strata). */
+  proxy?: string;
+  thumb?: string;
+  /** Un direct : la source du Core qui le porte. */
+  source?: string;
 }
 
 export type ElementKind = 'VIDEO' | 'CG' | 'LIVE' | 'AUDIO';
@@ -135,8 +143,9 @@ export type Op =
   | { op: 'moveBlock'; story: string; block: string; before?: string | null }
   | { op: 'addMos'; story: string; after?: string | null; xml: string }
   | { op: 'replaceMos'; story: string; block: string; xml: string }
-  | { op: 'addElement'; story: string; after?: string | null; kind: ElementKind; slug: string; secs: number }
-  | { op: 'setElement'; story: string; block: string; slug: string; secs: number }
+  | { op: 'addElement'; story: string; after?: string | null; kind: ElementKind; slug: string; secs: number; source?: string }
+  | { op: 'setElement'; story: string; block: string; slug: string; secs: number; source?: string }
+  | { op: 'trimMos'; story: string; block: string; edStart: number; edDur: number }
   | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean; presenter?: string; room?: string }
   | { op: 'airStart' }
   | { op: 'airNext' }

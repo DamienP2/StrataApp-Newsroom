@@ -87,6 +87,18 @@ de Restream… : ce que chaque plugin déclare au Core, `[mos] kind` et `channel
   schéma `urn:strata:room`) ; un élément sans canal prend celui de sa régie (`itemChannel`).
 - Les appareils d'une autre régie ne reçoivent pas le conducteur.
 
+## Vidéos et directs
+
+- « Vidéo » à fournir, avec « Réserver chez » : une place est réservée chez le plugin Strata choisi
+  (LiveCut : `mosObjCreate` au Core) ; le montage la remplit. L'élément passe de « Pas prêt » à
+  « Prêt », avec sa durée réelle, son image et sa lecture.
+- Une vidéo qui se lit (`objProxyPath` de l'objet : LiveCut, un serveur vidéo, une médiathèque) :
+  bouton ▶, lecture dans la page avec le son, points d'entrée et de sortie (In, Out) envoyés à
+  l'appareil (`itemEdStart`, `itemEdDur`) ; la durée du sujet les suit.
+- « Direct » : lié à une source reçue par le Core (SDI, 2110, NDI, flux réseau), avec son image
+  et « Signal » ou « Pas de signal ».
+- Menu ⋮ du conducteur › Médias : les vidéos (livrées ou manquantes) et les directs, dans l'ordre.
+
 ## Synthés, export, antenne
 
 - Bouton ▶ d'un synthé : Graphics le joue en grand (entrée, tenue, sortie).

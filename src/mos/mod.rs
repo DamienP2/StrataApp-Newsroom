@@ -67,6 +67,8 @@ pub struct Connector {
     /// Sa page de plugin HTML5.
     pub url: Option<String>,
     pub objects: bool,
+    /// La rédaction peut lui réserver une place (une vidéo à fournir).
+    pub create: bool,
     pub channels: Vec<Channel>,
 }
 
@@ -134,8 +136,10 @@ struct State {
     /// Les adresses des appareils des réglages : les seules, avec cette machine, à pouvoir nous
     /// parler.
     allowed: Vec<IpAddr>,
-    /// Les plugins du Core vus depuis une adresse (`at`), gardés un instant.
-    plugins: HashMap<String, (Instant, Vec<CorePlugin>)>,
+    /// Les appareils dont les objets sont à relire sans attendre.
+    refresh: Vec<String>,
+    /// Le Core vu depuis une adresse (`at`), gardé un instant.
+    plugins: HashMap<String, (Instant, CoreDevice)>,
 }
 
 pub struct Mos {
@@ -233,12 +237,17 @@ impl Mos {
 
     /// Les plugins HTML5 des plugins Strata, à l'adresse où la personne les ouvre (`at`).
     pub fn core_plugins(&self, core_url: &str, at: &str) -> Vec<CorePlugin> {
+        self.core_at(core_url, at).plugins
+    }
+
+    /// Le Core tel que la personne le voit : les adresses de ses plugins sont pour elle (`at`).
+    pub fn core_at(&self, core_url: &str, at: &str) -> CoreDevice {
         if let Some((t, p)) = self.state.lock().unwrap().plugins.get(at) {
             if t.elapsed() < Duration::from_secs(30) {
                 return p.clone();
             }
         }
-        let got = fetch_core(core_url, Some(at)).map(|c| c.plugins);
+        let got = fetch_core(core_url, Some(at));
         let mut st = self.state.lock().unwrap();
         match got {
             Some(p) => {
@@ -249,11 +258,7 @@ impl Mos {
                     .insert(at.to_string(), (Instant::now(), p.clone()));
                 p
             }
-            None => st
-                .core
-                .as_ref()
-                .map(|c| c.plugins.clone())
-                .unwrap_or_default(),
+            None => st.core.clone().unwrap_or_default(),
         }
     }
 }
@@ -757,6 +762,13 @@ async fn device_loop(app: Arc<App>, t: Target, ncs_id: String) {
     let mut beat_at = Instant::now();
     let mut tick = tokio::time::interval(Duration::from_secs(10));
     loop {
+        {
+            let mut st = app.mos.state.lock().unwrap();
+            if st.refresh.contains(&t.mos_id) {
+                st.refresh.retain(|x| *x != t.mos_id);
+                objects_at = None;
+            }
+        }
         if objects_at.is_none_or(|t| t.elapsed() > OBJECTS_EVERY) {
             objects_at = Some(Instant::now());
             ask_objects(&app, &mut link).await;
@@ -791,6 +803,62 @@ fn seen(app: &App, t: &Target, error: Option<String>) {
     });
 }
 
+/// Réserve une place chez un plugin Strata (`mosObjCreate` au Core, qui le lui demande) : l'objet
+/// à remplir, que le montage livrera.
+pub async fn reserve(
+    app: &App,
+    connector: &str,
+    slug: &str,
+    group: &str,
+    secs: u32,
+    by: &str,
+) -> Result<MosObj, String> {
+    let set = app.settings();
+    let core = app.mos.core();
+    let t = targets(&set, core.as_ref())
+        .into_iter()
+        .find(|t| core.as_ref().is_some_and(|c| c.mos_id == t.mos_id))
+        .ok_or("the Core's MOS device is off")?;
+    let mut link = Link {
+        t,
+        ncs_id: set.ncs_id.clone(),
+        lower: None,
+        upper: None,
+        id: crate::now_ms() % 1_000_000_000,
+    };
+    let body = format!(
+        "<mosObjCreate><objSlug>{}</objSlug><objGroup>{}</objGroup><objType>VIDEO</objType><objTB>25</objTB><objDur>{}</objDur><createdBy>{}</createdBy><description></description><mosExternalMetadata><mosScope>OBJECT</mosScope><mosSchema>urn:strata:connector</mosSchema><mosPayload><connector id=\"{}\"/></mosPayload></mosExternalMetadata></mosObjCreate>",
+        esc(slug),
+        esc(group),
+        u64::from(secs) * 25,
+        esc(by),
+        esc(connector)
+    );
+    let reply = link.request(Port::Lower, &body).await?;
+    let doc = roxmltree::Document::parse(&reply).map_err(|e| e.to_string())?;
+    let ack = doc
+        .descendants()
+        .find(|n| n.has_tag_name("mosAck"))
+        .ok_or("no answer")?;
+    if !text(ack, "status").eq_ignore_ascii_case("ACK") {
+        return Err(text(ack, "statusDescription"));
+    }
+    let o = MosObj {
+        obj_id: text(ack, "objID"),
+        slug: slug.to_string(),
+        group: group.to_string(),
+        kind: "VIDEO".into(),
+        dur: u64::from(secs) * 25,
+        tb: 25,
+        ..MosObj::default()
+    };
+    if o.obj_id.is_empty() {
+        return Err("no object".into());
+    }
+    app.mos.upsert_object(&link.t.mos_id, o.clone());
+    Ok(o)
+}
+
 /// `mosReqAll` : l'appareil répond la liste (le Core) ou l'envoie ensuite à notre port bas.
 async fn ask_objects(app: &App, link: &mut Link) {
     let r = link
@@ -806,6 +874,7 @@ async fn ask_objects(app: &App, link: &mut Link) {
                         .map(proto::parse_obj)
                         .filter(|o| !o.obj_id.is_empty())
                         .collect();
+                    app.hub.mos_objects_seen(&link.t.mos_id, &objs);
                     app.mos.set_objects(&link.t.mos_id, objs);
                 }
             }
@@ -1041,7 +1110,14 @@ pub fn handle(app: &App, xml: &str) -> Option<String> {
             let r = if item.is_empty() {
                 Ok(())
             } else {
-                app.hub.mos_status(&ro_id, &story, &item, &status)
+                app.hub
+                    .mos_status(&ro_id, &story, &item, &status)
+                    .map(|changed| {
+                        // Prêt : sa durée réelle et ce qui s'en lit sont à relire chez l'appareil.
+                        if changed && status.trim().eq_ignore_ascii_case("READY") {
+                            app.mos.state.lock().unwrap().refresh.push(mos_id.clone());
+                        }
+                    })
             };
             proto::ro_ack(&ro_id, r.as_ref().map_or_else(|e| e.as_str(), |_| "OK"))
         }
