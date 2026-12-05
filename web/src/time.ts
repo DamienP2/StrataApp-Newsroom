@@ -1,13 +1,16 @@
 // Le minutage : durée lue d'un texte, durées du conducteur, pages, heures.
-import type { Story } from './live';
+import type { Block, Story } from './live';
 
 export const words = (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0);
 
 /** La durée lue d'un texte (s), à `rate` mots par minute. */
 export const readSecs = (t: string, rate: number) => Math.round((words(t) * 60) / Math.max(rate, 1));
 
-/** La durée d'un sujet d'après son texte. */
-export const actual = (s: Story, rate: number) => (s.blocks ?? []).reduce((n, b) => n + (b.kind === 'text' ? readSecs(b.text, rate) : 0), 0);
+/** La durée d'un élément MOS (s). */
+export const mosSecs = (b: Block) => (b.mos && b.mos.tb ? Math.round(b.mos.dur / b.mos.tb) : 0);
+
+/** La durée d'un sujet : son texte lu et ses éléments MOS. */
+export const actual = (s: Story, rate: number) => (s.blocks ?? []).reduce((n, b) => n + (b.kind === 'text' ? readSecs(b.text, rate) : mosSecs(b)), 0);
 
 /** La durée comptée : le texte, sinon le prévu. */
 export const est = (s: Story, rate: number) => actual(s, rate) || s.plan;

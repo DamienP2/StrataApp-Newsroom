@@ -1,0 +1,144 @@
+// Le MOS vu du navigateur : les appareils (le Core d'abord) et leurs objets, les plugins HTML5
+// (ceux des plugins Strata et ceux des réglages), l'onglet ouvert du panneau, l'élément qu'on
+// rouvre dans son plugin. Un plugin HTML5 parle par postMessage (MOS 2.8.5, « ActiveX/HTML5 ») :
+// il demande `ncsReqAppInfo`, on répond `ncsAppInfo` ; il envoie un `ncsItem`, on le met dans le
+// sujet ; pour changer un élément, on lui envoie son `ncsItem`.
+import { create } from 'zustand';
+import { api } from './api';
+import { send, useLive, type Block } from './live';
+import { getPref, setPref } from './prefs';
+
+export interface Device {
+  name: string;
+  mosId: string;
+  core: boolean;
+  connected: boolean;
+  error: string | null;
+  lastAt: number | null;
+  objects: number;
+}
+
+export interface Plugin {
+  id: string;
+  name: string;
+  icon: string;
+  url: string;
+  mosId: string;
+  /** Le plugin Strata qui le sert (vide pour un plugin des réglages). */
+  app: string;
+}
+
+export interface MosObj {
+  objId: string;
+  slug: string;
+  group: string;
+  kind: string;
+  dur: number;
+  tb: number;
+  description: string;
+  xml: string;
+}
+
+interface MosInfo {
+  ncsId: string;
+  devices: Device[];
+  listenError: string | null;
+  plugins: Plugin[];
+}
+
+interface MosState {
+  info: MosInfo | null;
+  /** L'onglet ouvert : `dev:<mosID>` ou `plug:<id>` ; null, panneau fermé. */
+  tab: string | null;
+  /** L'élément rouvert dans un plugin. */
+  editing: { story: string; block: string; plugin: string } | null;
+}
+
+export const useMos = create<MosState>(() => ({ info: null, tab: getPref('panel'), editing: null }));
+
+export async function loadMos() {
+  try {
+    useMos.setState({ info: await api<MosInfo>('GET', '/api/mos') });
+  } catch {
+    /* gardé */
+  }
+}
+
+export function setTab(tab: string | null) {
+  setPref('panel', tab);
+  useMos.setState({ tab, editing: null });
+}
+
+export async function objects(device: string, q: string): Promise<MosObj[]> {
+  const r = await api<{ devices: { mosId: string; objects: MosObj[] }[] }>('GET', `/api/mos/objects?device=${encodeURIComponent(device)}&q=${encodeURIComponent(q)}`);
+  return r.devices.find((d) => d.mosId === device)?.objects ?? [];
+}
+
+/** Le nom de l'appareil d'un MOS ID. */
+export function deviceName(mosId: string): string {
+  return useMos.getState().info?.devices.find((d) => d.mosId === mosId)?.name ?? mosId;
+}
+
+/** Le plugin qui sait rouvrir un élément : celui du plugin Strata nommé au début de l'objID pour le
+ *  Core (`graphics:…`), sinon le premier de cet appareil. */
+export function pluginFor(b: Block): Plugin | undefined {
+  const m = b.mos;
+  const list = useMos.getState().info?.plugins ?? [];
+  if (!m) return undefined;
+  const app = m.objId.split(':')[0];
+  return list.find((p) => p.mosId === m.mosId && p.app && p.app === app) ?? list.find((p) => p.mosId === m.mosId && !p.app);
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** La réponse à `ncsReqAppInfo`. */
+export function appInfo(p: Plugin, edit: boolean, size: { w: number; h: number }): string {
+  const info = useMos.getState().info;
+  const me = useLive.getState().me;
+  return (
+    `<mos><ncsAppInfo><mosID>${esc(p.mosId)}</mosID><ncsID>${esc(info?.ncsId ?? '')}</ncsID>` +
+    `<ncsInformation><userID>${esc(me?.user.name ?? '')}</userID><runContext>${edit ? 'EDIT' : 'BROWSE'}</runContext>` +
+    `<software><manufacturer>Strata</manufacturer><product>Strata Newsroom</product><version>${esc(me?.version ?? '')}</version></software>` +
+    `<UImetric num="1"><startx>0</startx><starty>0</starty><endx>${size.w}</endx><endy>${size.h}</endy><mode>CONTAINED</mode><canClose>FALSE</canClose></UImetric>` +
+    `</ncsInformation></ncsAppInfo></mos>`
+  );
+}
+
+/** L'élément d'un morceau, en XML, pour le rouvrir dans son plugin. */
+export function itemXml(b: Block): string {
+  const m = b.mos!;
+  return (
+    `<mos><ncsItem><item><itemID>${esc(b.id)}</itemID><itemSlug>${esc(m.slug)}</itemSlug><objID>${esc(m.objId)}</objID><mosID>${esc(m.mosId)}</mosID>` +
+    (m.abstract ? `<mosAbstract>${esc(m.abstract)}</mosAbstract>` : '') +
+    (m.channel ? `<itemChannel>${esc(m.channel)}</itemChannel>` : '') +
+    (m.dur ? `<objDur>${m.dur}</objDur><objTB>${m.tb || 1}</objTB>` : '') +
+    (m.metadata ?? [])
+      .map((x) => `<mosExternalMetadata><mosScope>${esc(x.scope || 'PLAYLIST')}</mosScope><mosSchema>${esc(x.schema)}</mosSchema><mosPayload>${x.payload}</mosPayload></mosExternalMetadata>`)
+      .join('') +
+    `</item></ncsItem></mos>`
+  );
+}
+
+/** Ce qu'un plugin ou un glisser apporte : un `<item>` (seul ou dans un `ncsItem`). */
+export const isItem = (data: string) => /<item[\s>]/.test(data) && data.includes('objID');
+
+/** Met un élément dans le sujet ouvert (après `after`), ou remplace celui qu'on rouvre. */
+export async function putItem(xml: string, after?: string | null) {
+  const { editing } = useMos.getState();
+  const story = useLive.getState().sel;
+  if (editing) {
+    useMos.setState({ editing: null });
+    await send([{ op: 'replaceMos', story: editing.story, block: editing.block, xml }]);
+    return;
+  }
+  if (!story) return;
+  await send([{ op: 'addMos', story, after: after ?? null, xml }]);
+}
+
+/** Rouvre un élément dans son plugin. */
+export function editItem(story: string, b: Block) {
+  const p = pluginFor(b);
+  if (!p) return;
+  setPref('panel', `plug:${p.id}`);
+  useMos.setState({ tab: `plug:${p.id}`, editing: { story, block: b.id, plugin: p.id } });
+}

@@ -8,3 +8,14 @@ Un plugin derrière le Core (voir `docs/APPLIS.md` du Core).
 - `mockups/` : la maquette interactive.
 
 Développement : `STRATA_NEWSROOM_DEV=1 cargo run` puis `cd web && npm run dev`.
+
+## MOS
+
+Newsroom est le système de rédaction (NCS) des appareils MOS : le Core d'abord, puis ceux de
+Strata Core › Newsroom › MOS. Un conducteur marqué « MOS » leur est envoyé (roCreate, roReplace,
+roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElementStat).
+
+- Écoute : ports 10640 (bas) et 10641 (haut), réglables.
+- Dans Strata Core › MOS, l'adresse de la rédaction est `127.0.0.1:10641`.
+- Panneau de droite : les objets de chaque appareil (mosReqAll) et les plugins HTML5 (ceux des
+  plugins Strata, puis ceux des réglages), qui envoient leurs éléments par postMessage (`ncsItem`).

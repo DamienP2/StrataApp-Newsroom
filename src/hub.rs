@@ -21,7 +21,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::{
     model::{new_id, valid_day, Block, Change, Doc, Need, Op, Rundown},
@@ -59,6 +59,8 @@ struct Inner {
 pub struct Hub {
     inner: Mutex<Inner>,
     tx: broadcast::Sender<Arc<Msg>>,
+    /// Monte à chaque changement d'un conducteur : les liens MOS regardent s'il faut renvoyer.
+    pub changed: watch::Sender<u64>,
 }
 
 fn fail(code: StatusCode, e: impl Into<String>) -> (StatusCode, String) {
@@ -116,7 +118,60 @@ impl Hub {
                 next: 1,
             }),
             tx,
+            changed: watch::Sender::new(0),
         }
+    }
+
+    fn bump(&self) {
+        self.changed.send_modify(|n| *n += 1);
+    }
+
+    /// Les conducteurs envoyés aux appareils MOS, tels qu'ils sont maintenant.
+    pub fn mos_docs(&self) -> Vec<Doc> {
+        let mut g = self.inner.lock().unwrap();
+        let ids = g.store.mos_ids().unwrap_or_else(|e| {
+            tracing::warn!("{e}");
+            Vec::new()
+        });
+        ids.iter()
+            .filter_map(|id| g.doc(id).ok().filter(|d| d.rundown.mos).cloned())
+            .collect()
+    }
+
+    /// L'état d'un élément dit par son appareil (`roElementStat`) : gardé et montré à tous.
+    pub fn mos_status(
+        &self,
+        rd: &str,
+        story: &str,
+        item: &str,
+        status: &str,
+    ) -> Result<(), String> {
+        let mut g = self.inner.lock().unwrap();
+        let doc = g.doc(rd).map_err(|(_, e)| e)?;
+        let s = doc
+            .stories
+            .iter_mut()
+            .find(|s| s.id == story)
+            .ok_or_else(|| format!("unknown story {story}"))?;
+        let m = s
+            .blocks
+            .iter_mut()
+            .find(|b| b.id == item)
+            .and_then(|b| b.mos.as_mut())
+            .ok_or_else(|| format!("unknown item {item}"))?;
+        let status: String = status.trim().to_uppercase().chars().take(24).collect();
+        if m.status == status {
+            return Ok(());
+        }
+        m.status = status;
+        let s = s.clone();
+        let rev = doc.rundown.rev;
+        g.store.save_story(&s).map_err(|e| e.to_string())?;
+        drop(g);
+        let m =
+            json!({ "t": "change", "rd": rd, "rev": rev, "by": "", "stories": [s], "removed": [] });
+        self.send(Some(rd), m.to_string());
+        Ok(())
     }
 
     fn send(&self, rd: Option<&str>, text: String) {
@@ -175,9 +230,14 @@ impl Hub {
                 c.blocks = c
                     .blocks
                     .into_iter()
-                    .map(|b| Block {
-                        id: new_id("b"),
-                        ..b
+                    .map(|mut b| {
+                        if let Some(m) = b.mos.as_mut() {
+                            m.status.clear();
+                        }
+                        Block {
+                            id: new_id("b"),
+                            ..b
+                        }
                     })
                     .collect();
                 doc.rundown.order.push(c.id.clone());
@@ -195,6 +255,7 @@ impl Hub {
         drop(g);
         tracing::info!("rundown {} ({}) created by {}", r.name, r.day, me.name);
         self.send(None, json!({ "t": "rundowns" }).to_string());
+        self.bump();
         Ok(r)
     }
 
@@ -207,6 +268,7 @@ impl Hub {
         tracing::info!("rundown {name} deleted by {}", me.name);
         self.send(None, json!({ "t": "rundowns" }).to_string());
         self.send(Some(id), json!({ "t": "deleted", "rd": id }).to_string());
+        self.bump();
         Ok(())
     }
 
@@ -293,6 +355,7 @@ impl Hub {
         if list_changed {
             self.send(None, json!({ "t": "rundowns" }).to_string());
         }
+        self.bump();
         Ok(json!({ "rev": rev, "created": created }))
     }
 

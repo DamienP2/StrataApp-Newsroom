@@ -30,11 +30,24 @@ export interface Settings {
   kinds: string[];
 }
 
+export interface MosItem {
+  slug: string;
+  mosId: string;
+  objId: string;
+  channel: string;
+  abstract: string;
+  dur: number;
+  tb: number;
+  metadata: { scope: string; schema: string; payload: string }[];
+  status: string;
+}
+
 export interface Block {
   id: string;
   kind: string;
   cam: string;
   text: string;
+  mos?: MosItem;
 }
 
 export interface Story {
@@ -59,6 +72,7 @@ export interface Rundown {
   start: number;
   end: number;
   order: string[];
+  mos?: boolean;
   rev: number;
   by: string;
 }
@@ -91,7 +105,9 @@ export type Op =
   | { op: 'setBlock'; story: string; block: string; text?: string; cam?: string }
   | { op: 'deleteBlock'; story: string; block: string }
   | { op: 'moveBlock'; story: string; block: string; before?: string | null }
-  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number };
+  | { op: 'addMos'; story: string; after?: string | null; xml: string }
+  | { op: 'replaceMos'; story: string; block: string; xml: string }
+  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean };
 
 export type StoryPatch = Extract<Op, { op: 'patchStory' }>['fields'];
 

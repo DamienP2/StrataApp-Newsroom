@@ -7,6 +7,7 @@ import { api } from './api';
 import { ServerClock } from './clock';
 import { getPref, setPref, setPrefUser } from './prefs';
 import { connect, loadList, open, useLive, type Me, type Settings } from './live';
+import { Panel } from './Panel';
 import { RundownView } from './Rundown';
 import { StoryView } from './Story';
 import { Avatar } from './parts';
@@ -119,6 +120,7 @@ function Main({ me }: { me: Me }) {
         <main className="nr-main">
           <RundownView />
           {rd && <StoryView />}
+          {rd && <Panel />}
         </main>
       </div>
     </div>

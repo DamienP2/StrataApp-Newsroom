@@ -80,6 +80,20 @@ impl Store {
         Ok(out)
     }
 
+    /// Les conducteurs envoyés aux appareils MOS.
+    pub fn mos_ids(&self) -> Res<Vec<String>> {
+        let mut q = self
+            .db
+            .prepare("SELECT id FROM rundowns WHERE json_extract(json, '$.mos') = 1")
+            .map_err(err)?;
+        let ids = q
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(err);
+        ids
+    }
+
     pub fn load(&self, id: &str) -> Res<Option<Doc>> {
         let j: Option<String> = self
             .db

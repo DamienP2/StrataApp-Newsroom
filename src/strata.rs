@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-use crate::{user::User, ApiResult, App};
+use crate::{user::User, ApiResult, App, Device, PluginLink};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -36,6 +36,42 @@ fn doc(s: &App, fr: bool) -> Value {
             "fields": [
                 { "key": "readRate", "type": "number", "label": w("Reading speed", "Vitesse de lecture"), "value": c.read_rate, "min": 60, "max": 400, "step": 5, "unit": w("words/min", "mots/min") },
                 { "key": "kinds", "type": "text", "label": w("Story types", "Types de sujet"), "value": c.kinds.join(", "), "placeholder": "CAM, SUJET, DUPLEX" },
+            ],
+        }],
+    }, {
+        "id": "mos",
+        "name": "MOS",
+        "icon": "cast",
+        "cards": [{
+            "title": w("Newsroom system", "Rédaction"),
+            "icon": "cast",
+            "fields": [
+                { "key": "ncsId", "type": "text", "label": "NCS ID", "value": c.ncs_id, "placeholder": "strata.newsroom" },
+                { "key": "lowerPort", "type": "number", "label": w("Lower port", "Port bas"), "value": c.lower_port, "min": 1, "max": 65535, "step": 1 },
+                { "key": "upperPort", "type": "number", "label": w("Upper port", "Port haut"), "value": c.upper_port, "min": 1, "max": 65535, "step": 1 },
+            ],
+        }, {
+            "title": w("Devices", "Appareils"),
+            "icon": "radio",
+            "fields": [
+                { "key": "devices", "type": "list", "label": w("MOS devices", "Appareils MOS"), "value": c.devices, "columns": [
+                    { "key": "name", "label": w("Name", "Nom"), "placeholder": "Mimir", "width": 2 },
+                    { "key": "mosId", "label": "MOS ID", "placeholder": "mimir.mos", "width": 2 },
+                    { "key": "host", "label": w("Address", "Adresse"), "placeholder": "10.0.0.20", "width": 2 },
+                    { "key": "lowerPort", "label": w("Lower", "Bas"), "type": "number", "placeholder": "10540" },
+                    { "key": "upperPort", "label": w("Upper", "Haut"), "type": "number", "placeholder": "10541" },
+                    { "key": "enabled", "label": w("On", "Actif"), "type": "switch" },
+                ]},
+            ],
+        }, {
+            "title": w("HTML5 plugins", "Plugins HTML5"),
+            "icon": "monitor-play",
+            "fields": [
+                { "key": "plugins", "type": "list", "label": w("Plugins", "Plugins"), "value": c.plugins, "columns": [
+                    { "key": "name", "label": w("Name", "Nom"), "placeholder": "Mimir", "width": 2 },
+                    { "key": "url", "label": "URL", "placeholder": "https://mimir.example.com/plugin", "width": 4 },
+                    { "key": "mosId", "label": "MOS ID", "placeholder": "mimir.mos", "width": 2 },
+                ]},
             ],
         }],
     }]})
@@ -88,8 +124,41 @@ async fn put_settings(
                     c.kinds = t.split([',', ';', '\n']).map(str::to_string).collect();
                 }
             }
+            "ncsId" => {
+                if let Some(t) = v.as_str() {
+                    c.ncs_id = t.to_string();
+                }
+            }
+            "lowerPort" | "upperPort" => {
+                let n = v
+                    .as_u64()
+                    .or_else(|| v.as_str().and_then(|x| x.parse().ok()))
+                    .filter(|n| (1..=65535).contains(n))
+                    .ok_or((StatusCode::BAD_REQUEST, "ports are 1 to 65535".to_string()))?
+                    as u16;
+                if k == "lowerPort" {
+                    c.lower_port = n;
+                } else {
+                    c.upper_port = n;
+                }
+            }
+            "devices" => {
+                c.devices = serde_json::from_value::<Vec<Device>>(v.clone())
+                    .map_err(|e| (StatusCode::BAD_REQUEST, format!("devices: {e}")))?;
+            }
+            "plugins" => {
+                c.plugins = serde_json::from_value::<Vec<PluginLink>>(v.clone())
+                    .map_err(|e| (StatusCode::BAD_REQUEST, format!("plugins: {e}")))?;
+            }
             _ => {}
         }
+    }
+    c.check().map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    if c.lower_port == c.upper_port {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "the lower and upper ports must differ".into(),
+        ));
     }
     s.set_settings(c)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;

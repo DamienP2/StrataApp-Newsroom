@@ -2,7 +2,8 @@
 //! disque ni au réseau : [`Doc::apply`] change un conducteur en mémoire et dit ce qui a changé ;
 //! le [`crate::hub`] l'enregistre et le diffuse.
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+
+use crate::mos::proto::{parse_item, MosItem};
 
 /// Les états d'un sujet, dans l'ordre de la relecture.
 pub const STATUSES: [&str; 3] = ["draft", "review", "ok"];
@@ -26,6 +27,8 @@ pub struct Rundown {
     pub updated: u64,
     /// Monte à chaque changement du conducteur ou d'un de ses sujets.
     pub rev: u64,
+    /// Envoyé aux appareils MOS (le Core, les serveurs vidéo, le prompteur…).
+    pub mos: bool,
 }
 
 /// Un sujet, ou une pause (`brk`) qui sépare les parties du conducteur.
@@ -52,8 +55,8 @@ pub struct Story {
     pub by: String,
 }
 
-/// Un morceau du texte d'un sujet : la consigne (caméra, plateau) et le texte lu ; plus tard les
-/// éléments MOS.
+/// Un morceau d'un sujet : la consigne (caméra, plateau) et le texte lu, ou un élément MOS (ce
+/// qu'un appareil joue : un habillage, une vidéo…), dont l'`itemID` est l'identifiant du morceau.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Block {
@@ -63,7 +66,7 @@ pub struct Block {
     pub cam: String,
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub mos: Option<Value>,
+    pub mos: Option<MosItem>,
 }
 
 /// Les champs d'un sujet qu'on change ; ceux qui manquent restent.
@@ -141,6 +144,20 @@ pub enum Op {
         #[serde(default)]
         before: Option<String>,
     },
+    /// Un élément MOS (le `<item>` qu'un plugin HTML5 envoie, ou celui d'un objet) après `after`,
+    /// ou à la fin.
+    AddMos {
+        story: String,
+        #[serde(default)]
+        after: Option<String>,
+        xml: String,
+    },
+    /// Un élément MOS changé (rouvert dans son plugin) : il garde sa place et son identifiant.
+    ReplaceMos {
+        story: String,
+        block: String,
+        xml: String,
+    },
     PatchRundown {
         #[serde(default)]
         name: Option<String>,
@@ -150,6 +167,8 @@ pub enum Op {
         start: Option<u32>,
         #[serde(default)]
         end: Option<u32>,
+        #[serde(default)]
+        mos: Option<bool>,
     },
 }
 
@@ -181,9 +200,9 @@ impl Op {
     /// Le texte d'un morceau qu'il change (pour le verrou de celui qui y écrit).
     pub fn block(&self) -> Option<(&str, &str)> {
         match self {
-            Op::SetBlock { story, block, .. } | Op::DeleteBlock { story, block } => {
-                Some((story, block))
-            }
+            Op::SetBlock { story, block, .. }
+            | Op::DeleteBlock { story, block }
+            | Op::ReplaceMos { story, block, .. } => Some((story, block)),
             _ => None,
         }
     }
@@ -461,11 +480,48 @@ impl Doc {
                 touch(s);
                 ch.stories.push(story);
             }
+            Op::AddMos { story, after, xml } => {
+                let item = parse_item(&cut(&xml, MAX_TEXT))?;
+                let s = self.story_mut(&story)?;
+                if s.brk {
+                    return Err("a break has no items".into());
+                }
+                if s.blocks.len() >= MAX_BLOCKS {
+                    return Err("too many blocks in this story".into());
+                }
+                let b = Block {
+                    id: new_id("b"),
+                    kind: "mos".into(),
+                    mos: Some(item),
+                    ..Block::default()
+                };
+                let at = after
+                    .and_then(|a| s.blocks.iter().position(|x| x.id == a))
+                    .map(|i| i + 1)
+                    .unwrap_or(s.blocks.len());
+                ch.created = Some(b.id.clone());
+                s.blocks.insert(at, b);
+                touch(s);
+                ch.stories.push(story);
+            }
+            Op::ReplaceMos { story, block, xml } => {
+                let item = parse_item(&cut(&xml, MAX_TEXT))?;
+                let s = self.story_mut(&story)?;
+                let b = s
+                    .blocks
+                    .iter_mut()
+                    .find(|b| b.id == block && b.kind == "mos")
+                    .ok_or("this item no longer exists")?;
+                b.mos = Some(item);
+                touch(s);
+                ch.stories.push(story);
+            }
             Op::PatchRundown {
                 name,
                 day,
                 start,
                 end,
+                mos,
             } => {
                 let r = &mut self.rundown;
                 if let Some(v) = name {
@@ -486,6 +542,9 @@ impl Doc {
                 }
                 if let Some(v) = end {
                     r.end = v.min(2 * 86400);
+                }
+                if let Some(v) = mos {
+                    r.mos = v;
                 }
                 ch.rundown = true;
             }

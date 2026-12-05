@@ -2,11 +2,13 @@
 // morceau par morceau (consigne à gauche, texte lu à droite). Un morceau où quelqu'un écrit est en
 // lecture seule pour les autres, avec son nom.
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Clock, Eye, EyeOff, FileText, Plus, Trash2, UserRound, Video } from 'lucide-react';
+import { Check, ChevronDown, Clock, Eye, EyeOff, Film, FileText, Pencil, Plus, Trash2, UserRound, Video, X } from 'lucide-react';
 import { Dropdown, Empty, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type Person, type Story, type StoryPatch } from './live';
+import { deviceName, editItem, isItem, pluginFor, useMos } from './mos';
+import { pluginIcon } from './Panel';
 import { Avatar, STATUS_LABEL, StatusBadge } from './parts';
-import { actual, fmt, parseDur, readSecs } from './time';
+import { actual, fmt, mosSecs, parseDur, readSecs } from './time';
 
 /** Un texte qui grandit avec son contenu. */
 function Grow({ value, onChange, readOnly, placeholder, onFocus, onBlur }: { value: string; onChange: (v: string) => void; readOnly?: boolean; placeholder?: string; onFocus?: () => void; onBlur?: () => void }) {
@@ -72,7 +74,7 @@ function BlockRow({ s, b, writer, rate, write }: { s: Story; b: Block; writer?: 
     openContextMenu(e, items);
   };
   return (
-    <div className={`nr-blk${locked ? ' locked' : ''}`} onContextMenu={menu}>
+    <div className={`nr-blk${locked ? ' locked' : ''}`} data-blk={b.id} onContextMenu={menu}>
       <div className="nr-ins">
         <input
           className="cam"
@@ -115,12 +117,76 @@ function BlockRow({ s, b, writer, rate, write }: { s: Story; b: Block; writer?: 
   );
 }
 
+/** L'état d'un élément dit par son appareil. */
+function ItemStatus({ status }: { status: string }) {
+  const s = status.toUpperCase();
+  if (!s) return null;
+  const [cls, label] = s === 'READY' ? ['ok', 'Ready'] : s === 'PLAY' ? ['ok', 'On air'] : s === 'STOP' ? ['', 'Stopped'] : s === 'NOT READY' ? ['warn', 'Not ready'] : s === 'ERROR' ? ['bad', 'Error'] : ['', status];
+  return <span className={`st-badge ${cls}`}>{t(label)}</span>;
+}
+
+function MosCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
+  useMos((x) => x.info);
+  const m = b.mos!;
+  const plugin = pluginFor(b);
+  const Icon = plugin ? pluginIcon(plugin.icon) : Film;
+  const secs = mosSecs(b);
+  const canDelete = write && s.blocks.length > 1;
+  const edit = plugin && write ? () => editItem(s.id, b) : undefined;
+  const menu = (e: React.MouseEvent) => {
+    if (!write) return;
+    e.preventDefault();
+    openContextMenu(e, [
+      { label: t('Edit'), icon: <Pencil size={14} />, disabled: !edit, onClick: () => edit?.() },
+      { label: t('Text after'), icon: <Plus size={14} />, onClick: () => void send([{ op: 'addBlock', story: s.id, after: b.id }]) },
+      { label: t('Remove'), icon: <Trash2 size={14} />, danger: true, disabled: !canDelete, onClick: () => void send([{ op: 'deleteBlock', story: s.id, block: b.id }]) },
+    ]);
+  };
+  return (
+    <div className="nr-mos" data-blk={b.id} onContextMenu={menu} onDoubleClick={edit}>
+      <span className="nr-thumb">
+        <Icon size={16} />
+        {secs > 0 && <small>{fmt(secs)}</small>}
+      </span>
+      <div>
+        <b>{m.slug || m.objId}</b>
+        <span className="sub">{[deviceName(m.mosId), m.abstract].filter(Boolean).join(' · ')}</span>
+      </div>
+      <div className="end">
+        <ItemStatus status={m.status} />
+        {edit && (
+          <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={edit}>
+            <Pencil size={14} />
+          </button>
+        )}
+        {canDelete && (
+          <button type="button" className="st-icon-btn ghost" title={t('Remove')} onClick={() => void send([{ op: 'deleteBlock', story: s.id, block: b.id }])}>
+            <X size={14} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Les morceaux du sujet : un texte par ligne, les éléments MOS qui se suivent groupés. */
+function groups(blocks: Block[]): Block[][] {
+  const out: Block[][] = [];
+  for (const b of blocks) {
+    const last = out[out.length - 1];
+    if (b.kind === 'mos' && last && last[0].kind === 'mos') last.push(b);
+    else out.push([b]);
+  }
+  return out;
+}
+
 export function StoryView() {
   const sel = useLive((s) => s.sel);
   const story = useLive((s) => s.stories.find((x) => x.id === s.sel));
   const people = useLive((s) => s.people);
   const me = useLive((s) => s.me);
   const settings = useLive((s) => s.settings);
+  const [drop, setDrop] = useState(false);
   if (!sel || !story || story.brk)
     return (
       <section className="nr-story">
@@ -199,10 +265,39 @@ export function StoryView() {
           </button>
         </div>
       </div>
-      <div className="nr-script">
-        {s.blocks.map((b) => (
-          <BlockRow key={b.id} s={s} b={b} writer={writerOf(b)} rate={rate} write={write} />
-        ))}
+      <div
+        className={`nr-script${drop ? ' drop' : ''}`}
+        onDragOver={(e) => {
+          if (!write || !e.dataTransfer.types.includes('text/plain')) return;
+          e.preventDefault();
+          setDrop(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop(false);
+        }}
+        onDrop={(e) => {
+          setDrop(false);
+          const data = e.dataTransfer.getData('text/plain');
+          if (!write || !isItem(data)) return;
+          e.preventDefault();
+          const at = (e.target as HTMLElement).closest('[data-blk]')?.getAttribute('data-blk');
+          void send([{ op: 'addMos', story: s.id, after: at ?? null, xml: data }]);
+        }}
+      >
+        {groups(s.blocks).map((g) =>
+          g[0].kind === 'mos' ? (
+            <div key={g[0].id} className="nr-blk">
+              <div className="nr-ins" />
+              <div className="nr-items">
+                {g.map((b) => (
+                  <MosCard key={b.id} s={s} b={b} write={write} />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <BlockRow key={g[0].id} s={s} b={g[0]} writer={writerOf(g[0])} rate={rate} write={write} />
+          ),
+        )}
         {write && (
           <div className="nr-add">
             <button type="button" className="st-btn small ghost" onClick={() => void send([{ op: 'addBlock', story: s.id }])}>

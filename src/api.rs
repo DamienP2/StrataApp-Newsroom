@@ -6,6 +6,8 @@
 //! - `GET /api/rundowns/:id` : un conducteur et ses sujets ; `DELETE` : le supprimer.
 //! - `POST /api/rundowns/:id/ops` `{"ops": [...]}` : des changements (voir [`crate::model::Op`]).
 //! - `GET /api/ws` : les changements des autres et la présence (voir [`crate::hub`]).
+//! - `GET /api/mos` : les appareils MOS et leur état, les plugins HTML5 ; `GET /api/mos/objects`
+//!   (`?q=`, `?device=`) : leurs objets (voir [`crate::mos`]).
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -27,6 +29,63 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/rundowns/{id}", get(one).delete(remove))
         .route("/api/rundowns/{id}/ops", post(ops))
         .route("/api/ws", get(hub::ws))
+        .route("/api/mos", get(mos))
+        .route("/api/mos/objects", get(mos_objects))
+}
+
+/// Les appareils MOS (le Core d'abord) et les plugins HTML5 : ceux des plugins Strata (à
+/// l'adresse où la personne arrive), puis ceux des réglages.
+async fn mos(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> ApiResult<Json<Value>> {
+    need(&me, "newsroom.access")?;
+    let at = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get("host"))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let s2 = s.clone();
+    let core_plugins = tokio::task::spawn_blocking(move || s2.mos.core_plugins(&s2.core_url, &at))
+        .await
+        .unwrap_or_default();
+    let core = s.mos.core();
+    let core_id = core
+        .as_ref()
+        .filter(|c| c.enabled)
+        .map(|c| c.mos_id.clone())
+        .unwrap_or_default();
+    let set = s.settings();
+    let mut plugins: Vec<Value> = core_plugins
+        .iter()
+        .filter(|p| p.running)
+        .map(|p| json!({ "id": format!("core:{}", p.id), "name": p.name, "icon": p.icon, "url": p.url, "mosId": core_id, "app": p.id }))
+        .collect();
+    plugins.extend(set.plugins.iter().enumerate().map(|(i, p)| {
+        json!({ "id": format!("own:{i}"), "name": if p.name.is_empty() { &p.url } else { &p.name }, "icon": "", "url": p.url, "mosId": p.mos_id, "app": "" })
+    }));
+    Ok(Json(json!({
+        "ncsId": set.ncs_id,
+        "devices": s.mos.devices(),
+        "listenError": s.mos.listen_error(),
+        "plugins": plugins,
+    })))
+}
+
+#[derive(Deserialize)]
+struct ObjQ {
+    #[serde(default)]
+    q: String,
+    device: Option<String>,
+}
+
+async fn mos_objects(
+    State(s): State<Arc<App>>,
+    me: User,
+    Query(q): Query<ObjQ>,
+) -> ApiResult<Json<Value>> {
+    need(&me, "newsroom.access")?;
+    Ok(Json(
+        json!({ "devices": s.mos.objects(q.device.as_deref(), &q.q, 300) }),
+    ))
 }
 
 fn need(me: &User, right: &str) -> ApiResult<()> {
@@ -150,6 +209,7 @@ mod tests {
             data_dir: dir,
             core_url: "http://127.0.0.1:1".into(),
             hub: Hub::new(Store::memory()),
+            mos: crate::mos::Mos::default(),
             settings: RwLock::new(Settings::default()),
             shared: Mutex::new(None),
         }))

@@ -5,6 +5,7 @@
 mod api;
 mod hub;
 mod model;
+mod mos;
 mod store;
 mod strata;
 mod user;
@@ -38,6 +39,37 @@ pub struct Settings {
     pub read_rate: u32,
     /// Les types de sujet proposés, dans l'ordre.
     pub kinds: Vec<String>,
+    /// Le NCS ID de cette rédaction, donné aux appareils MOS.
+    pub ncs_id: String,
+    /// Les ports où les appareils lui parlent (les 10540/10541 de la machine sont au Core).
+    pub lower_port: u16,
+    pub upper_port: u16,
+    /// Les appareils MOS en plus du Core (serveurs vidéo, MAM, prompteur…).
+    pub devices: Vec<Device>,
+    /// Les plugins HTML5 en plus de ceux des plugins Strata (un MAM, par exemple).
+    pub plugins: Vec<PluginLink>,
+}
+
+/// Un appareil MOS : la rédaction lui envoie les conducteurs et lui demande ses objets.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Device {
+    pub name: String,
+    pub mos_id: String,
+    pub host: String,
+    pub lower_port: u16,
+    pub upper_port: u16,
+    pub enabled: bool,
+}
+
+/// Un plugin HTML5 (MOS 2.8.5) ouvert dans le panneau de droite.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PluginLink {
+    pub name: String,
+    pub url: String,
+    /// Le MOS ID de ses éléments (pour les rouvrir) ; vide : aucun.
+    pub mos_id: String,
 }
 
 impl Default for Settings {
@@ -47,8 +79,18 @@ impl Default for Settings {
             kinds: ["CAM", "SUJET", "DUPLEX", "PLATEAU", "ITW", "MÉTÉO", "BRÈVE"]
                 .map(String::from)
                 .to_vec(),
+            ncs_id: "strata.newsroom".into(),
+            lower_port: 10640,
+            upper_port: 10641,
+            devices: Vec::new(),
+            plugins: Vec::new(),
         }
     }
+}
+
+/// Un MOS ID : 1 à 128 lettres, chiffres et signes, sans espace.
+fn mos_id_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_graphic())
 }
 
 impl Settings {
@@ -80,6 +122,51 @@ impl Settings {
         } else {
             seen
         };
+        self.ncs_id = self.ncs_id.trim().to_string();
+        if !mos_id_ok(&self.ncs_id) {
+            self.ncs_id = Settings::default().ncs_id;
+        }
+        if self.lower_port == 0 {
+            self.lower_port = 10640;
+        }
+        if self.upper_port == 0 || self.upper_port == self.lower_port {
+            self.upper_port = self.lower_port.wrapping_add(1).max(1);
+        }
+        for d in &mut self.devices {
+            d.name = d.name.trim().chars().take(60).collect();
+            d.mos_id = d.mos_id.trim().to_string();
+            d.host = d.host.trim().to_string();
+            if d.lower_port == 0 {
+                d.lower_port = 10540;
+            }
+            if d.upper_port == 0 {
+                d.upper_port = 10541;
+            }
+        }
+        self.devices.truncate(32);
+        for p in &mut self.plugins {
+            p.name = p.name.trim().chars().take(60).collect();
+            p.url = p.url.trim().to_string();
+            p.mos_id = p.mos_id.trim().to_string();
+        }
+        self.plugins
+            .retain(|p| p.url.starts_with("https://") || p.url.starts_with("http://"));
+        self.plugins.truncate(32);
+    }
+
+    /// Ce qui ne peut pas être gardé (dit à l'administrateur).
+    pub(crate) fn check(&self) -> Result<(), String> {
+        for d in &self.devices {
+            if !d.mos_id.is_empty() && !mos_id_ok(&d.mos_id) {
+                return Err(format!("not a MOS ID: {}", d.mos_id));
+            }
+            if d.host
+                .contains(|c: char| c.is_whitespace() || "/?#@".contains(c))
+            {
+                return Err(format!("not an address: {}", d.host));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn save(&self, dir: &Path) -> std::io::Result<()> {
@@ -93,6 +180,7 @@ pub struct App {
     pub data_dir: PathBuf,
     pub core_url: String,
     pub hub: hub::Hub,
+    pub mos: mos::Mos,
     settings: RwLock<Settings>,
     /// Ce que le Core partage (fuseau horaire), gardé un instant.
     shared: Mutex<Option<(Instant, Value)>>,
@@ -107,6 +195,7 @@ impl App {
         v.clamp();
         v.save(&self.data_dir)?;
         *self.settings.write().unwrap() = v.clone();
+        self.mos.settings_changed();
         Ok(v)
     }
 
@@ -209,6 +298,7 @@ async fn main() {
         data_dir: data_dir.clone(),
         core_url: core_url.trim_end_matches('/').to_string(),
         hub: hub::Hub::new(store),
+        mos: mos::Mos::default(),
         settings: RwLock::new(Settings::load(&data_dir)),
         shared: Mutex::new(None),
     });
@@ -223,6 +313,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    tokio::spawn(mos::run(app.clone()));
     let shutdown = async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("SIGTERM");
@@ -246,11 +337,24 @@ mod tests {
         let mut s = Settings {
             read_rate: 5,
             kinds: vec![" cam ".into(), "CAM".into(), "".into(), "sujet".into()],
+            ncs_id: " ".into(),
+            upper_port: 10640,
+            plugins: vec![PluginLink {
+                name: "x".into(),
+                url: "javascript:alert(1)".into(),
+                mos_id: String::new(),
+            }],
+            ..Settings::default()
         };
         s.clamp();
         assert_eq!(
             (s.read_rate, s.kinds),
             (60, vec!["CAM".to_string(), "SUJET".to_string()])
         );
+        assert_eq!(
+            (s.ncs_id.as_str(), s.upper_port),
+            ("strata.newsroom", 10641)
+        );
+        assert!(s.plugins.is_empty(), "only web addresses");
     }
 }

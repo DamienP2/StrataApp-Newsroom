@@ -265,6 +265,9 @@ export function RundownView() {
     <section className="nr-rd">
       <div className="nr-rdhead">
         <Picker onNew={() => setDialog('new')} onEdit={() => setDialog('edit')} />
+        <button type="button" className="nr-chip" title={t('Send to the MOS devices')} disabled={!can('newsroom.rundown')} onClick={() => void send([{ op: 'patchRundown', mos: !rd.mos }])}>
+          <span className={`st-dot ${rd.mos ? 'ok' : 'off'}`} /> MOS
+        </button>
         <div className="nr-timing">
           <div>
             {t('Planned')}
