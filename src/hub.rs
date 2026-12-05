@@ -91,6 +91,10 @@ pub struct NewRundown {
     pub template: bool,
     /// La régie qui le produit (« » : celle du conducteur repris, sinon aucune).
     pub room: String,
+    /// L'émission dont il est l'édition.
+    pub show: String,
+    /// Le présentateur donné aux nouveaux sujets (« » : celui du conducteur repris).
+    pub presenter: String,
 }
 
 impl Inner {
@@ -308,8 +312,7 @@ impl Hub {
                 day: if n.template { String::new() } else { n.day },
                 template: n.template,
                 room: n.room.trim().chars().take(60).collect(),
-                // Avec une régie, il part d'emblée à ses connecteurs.
-                mos: !n.template && !n.room.trim().is_empty(),
+                show: n.show.trim().chars().take(80).collect(),
                 start: n.start.min(86399),
                 end: n.end.min(2 * 86400),
                 created: now,
@@ -334,6 +337,9 @@ impl Hub {
                 doc.rundown.order.push(c.id.clone());
                 doc.stories.push(c);
             }
+        }
+        if !n.presenter.trim().is_empty() {
+            doc.rundown.presenter = n.presenter.trim().chars().take(120).collect();
         }
         let entry = crate::audit::Entry {
             at: now,
@@ -781,6 +787,8 @@ mod tests {
                 &boss,
                 NewRundown {
                     room: String::new(),
+                    show: String::new(),
+                    presenter: String::new(),
                     name: "JT 13H".into(),
                     day: "2026-12-05".into(),
                     start: 46800,
@@ -857,6 +865,8 @@ mod tests {
                 &boss,
                 NewRundown {
                     room: String::new(),
+                    show: String::new(),
+                    presenter: String::new(),
                     name: "JT 13H".into(),
                     day: "2026-12-06".into(),
                     start: 46800,
@@ -891,6 +901,8 @@ mod tests {
                 &boss,
                 NewRundown {
                     room: String::new(),
+                    show: String::new(),
+                    presenter: String::new(),
                     name: name.into(),
                     day: "2026-12-05".into(),
                     start: 46800,

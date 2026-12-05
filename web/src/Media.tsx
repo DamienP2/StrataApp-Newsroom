@@ -31,7 +31,7 @@ export const sourceLabel = (key: string) => useSources.getState().sources.find((
 
 /** L'adresse de ce qui se lit (ou de l'image) d'un élément : telle quelle, ou chez le plugin
  *  Strata de l'objet (`livecut:…`) pour cette personne. */
-export function mediaUrl(m: MosItem, path?: string): string | null {
+export function mediaUrl(m: Pick<MosItem, 'objId'>, path?: string): string | null {
   if (!path) return null;
   if (/^https?:\/\//i.test(path)) return path;
   const base = useMos.getState().info?.bases?.[m.objId.split(':')[0]];

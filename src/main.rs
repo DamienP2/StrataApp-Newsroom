@@ -9,6 +9,7 @@ mod model;
 mod mos;
 mod people;
 mod plan;
+mod shows;
 mod store;
 mod strata;
 mod user;
@@ -302,6 +303,7 @@ pub struct App {
     pub mos: mos::Mos,
     pub plans: plan::Plans,
     pub people: people::People,
+    pub shows: shows::Shows,
     pub wires: wires::Wires,
     settings: RwLock<Settings>,
     /// Ce que le Core partage (fuseau horaire), gardé un instant.
@@ -387,6 +389,7 @@ pub fn router(app: Arc<App>) -> axum::Router {
         .merge(strata::routes())
         .merge(plan::routes())
         .merge(people::routes())
+        .merge(shows::routes())
         .merge(wires::routes())
         .fallback(web)
         .with_state(app)
@@ -424,10 +427,11 @@ async fn main() {
         plan::Plans::open(&db),
         wires::Wires::open(&db),
         people::People::open(&db),
+        shows::Shows::open(&db),
     );
-    let (plans, wires, people) = match opened {
-        (Ok(p), Ok(w), Ok(h)) => (p, w, h),
-        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+    let (plans, wires, people, shows) = match opened {
+        (Ok(p), Ok(w), Ok(h), Ok(e)) => (p, w, h, e),
+        (Err(e), _, _, _) | (_, Err(e), _, _) | (_, _, Err(e), _) | (_, _, _, Err(e)) => {
             tracing::error!("ERROR {e}");
             std::process::exit(1);
         }
@@ -440,6 +444,7 @@ async fn main() {
         plans,
         wires,
         people,
+        shows,
         settings: RwLock::new(Settings::load(&data_dir)),
         shared: Mutex::new(None),
     });

@@ -1,81 +1,142 @@
-// Le panneau MOS à droite : un onglet par appareil (ses objets, à chercher, ajouter ou glisser dans
-// le sujet) et par plugin HTML5 (dans une iframe, qui envoie ses éléments par postMessage).
-// Replié, il ne garde que ses onglets.
+// Le panneau de droite : son contenu, puis un rail d'icônes (Vidéos, Graphics, Sons, Directs, et
+// les plugins HTML5 des réglages). Les objets viennent de tous les appareils, rangés par genre ;
+// chaque onglet commence par une place « à fournir ». Un clic ouvre l'élément pour le sujet
+// ouvert ; on peut aussi le glisser dans le sujet (ou sur une place à fournir du même genre).
+// Un clic sur l'onglet ouvert, ou sur « replier », ne laisse que le rail.
 import { useEffect, useRef, useState } from 'react';
-import { Box, Cast, Clapperboard, Database, Film, Image, Layers, Mic, MonitorPlay, Music, Plus, Radio, Scissors, Search, Server, Tv, type LucideIcon } from 'lucide-react';
-import { Empty, t } from '@strata/ui';
-import { can, useLive } from './live';
-import { appInfo, isItem, itemXml, loadMos, objects, putItem, setTab, withMosId, elKind, useMos, type Device, type MosObj, type Plugin } from './mos';
+import { CircleDashed, Film, Layers, Mic, MonitorPlay, PanelRightClose, Radio, Search, type LucideIcon } from 'lucide-react';
+import { Segmented, t } from '@strata/ui';
+import { can, useLive, type ElementKind } from './live';
+import { allObjects, appInfo, graphic, graphicPreview, isItem, itemXml, loadMos, objKind, openEl, putItem, setTab, srcOf, SRC_LABEL, useMos, withMosId, type MosObj, type Plugin } from './mos';
+import { loadSources, mediaUrl, SourceThumb, useSources, type Source } from './Media';
+import { useShow } from './shows';
 import { fmt } from './time';
 
-const ICONS: Record<string, LucideIcon> = { layers: Layers, scissors: Scissors, film: Film, cast: Cast, radio: Radio, 'monitor-play': MonitorPlay, tv: Tv, image: Image, mic: Mic, clapperboard: Clapperboard };
-
+const ICONS: Record<string, LucideIcon> = { layers: Layers, film: Film, radio: Radio, mic: Mic };
 export const pluginIcon = (name: string): LucideIcon => ICONS[name] ?? MonitorPlay;
-const deviceIcon = (d: Device): LucideIcon => (d.core ? Server : Database);
-const kindIcon = (k: string): LucideIcon => (k === 'VIDEO' ? Film : k === 'AUDIO' ? Music : k === 'STILL' ? Image : Box);
 
-function Objects({ d }: { d: Device }) {
-  const [q, setQ] = useState('');
-  const [list, setList] = useState<MosObj[]>([]);
-  const canAdd = useLive((s) => !!s.rd) && can('newsroom.write');
-  const admin = useLive((s) => !!s.me?.user.admin);
-  useEffect(() => {
-    let live = true;
-    const load = () =>
-      void objects(d.mosId, q)
-        .then((l) => live && setList(l))
-        .catch(() => {});
-    const first = setTimeout(load, 250);
-    const every = setInterval(load, 30_000);
-    return () => {
-      live = false;
-      clearTimeout(first);
-      clearInterval(every);
-    };
-  }, [d.mosId, q, d.objects]);
-  return (
-    <>
-      <div className="nr-search">
-        <Search size={14} />
-        <input value={q} placeholder={t('Search')} onChange={(e) => setQ(e.target.value)} />
+export const KINDS: { id: ElementKind; label: string; Icon: LucideIcon }[] = [
+  { id: 'VIDEO', label: 'Videos', Icon: Film },
+  { id: 'CG', label: 'Graphics', Icon: Layers },
+  { id: 'AUDIO', label: 'Sounds', Icon: Mic },
+  { id: 'LIVE', label: 'Lives', Icon: Radio },
+];
+
+/** Ce qu'une carte du panneau emporte quand on la glisse. */
+export const DRAG = 'application/x-strata-element';
+export interface Drag {
+  what: 'obj' | 'ph' | 'live';
+  kind: ElementKind;
+  obj?: MosObj;
+  source?: string;
+}
+
+const dragProps = (d: Drag, write: boolean) => ({
+  draggable: write,
+  onDragStart: (e: React.DragEvent) => {
+    e.dataTransfer.setData(DRAG, JSON.stringify(d));
+    // Sur une ligne du conducteur, un objet va droit dans ce sujet.
+    if (d.obj) e.dataTransfer.setData('text/plain', d.obj.xml);
+    e.dataTransfer.effectAllowed = 'copy';
+  },
+});
+
+/** L'élément ouvert pour le sujet ouvert. */
+function pick(d: Drag) {
+  const { sel, stories } = useLive.getState();
+  const s = stories.find((x) => x.id === sel && !x.brk);
+  if (!s || !can('newsroom.write')) return;
+  openEl({ kind: d.kind, story: s.id, after: null, obj: d.obj, source: d.source });
+}
+
+function Placeholder({ kind, row, write }: { kind: ElementKind; row?: boolean; write: boolean }) {
+  const d: Drag = { what: 'ph', kind };
+  return row ? (
+    <button type="button" className="nr-lrow ph" {...dragProps(d, write)} onClick={() => pick(d)}>
+      <CircleDashed size={16} />
+      <div>
+        <b>{t('To supply')}</b>
       </div>
-      {list.map((o) => {
-        const k = elKind(o.objId, o.kind);
-        const K = k === 'CG' ? Layers : kindIcon(o.kind);
-        return (
-          <div
-            key={o.objId}
-            className="nr-clip"
-            draggable={canAdd}
-            onDragStart={(e) => {
-              e.dataTransfer.setData('text/plain', o.xml);
-              e.dataTransfer.effectAllowed = 'copy';
-            }}
-            title={o.description || undefined}
-          >
-            <span className={`nr-thumb${k ? ` k-${k}` : ''}`}>
-              <K size={14} />
-              {o.dur > 0 && o.tb > 0 && <small>{fmt(o.dur / o.tb)}</small>}
-            </span>
-            <div>
-              <b>{o.slug || o.objId}</b>
-              <small>{[o.group, o.kind].filter(Boolean).join(' · ')}</small>
-            </div>
-            <button type="button" className="st-icon-btn ghost" title={t('Add to the story')} disabled={!canAdd} onClick={() => void putItem(o.xml)}>
-              <Plus size={15} />
-            </button>
-          </div>
-        );
-      })}
-      {!list.length && (
-        <div className="nr-pempty">
-          <Empty icon={Database} text={d.connected ? t('No object') : t('Device unreachable')}>{!d.connected && admin && d.error && <small className="nr-errdetail">{d.error}</small>}</Empty>
-        </div>
-      )}
-    </>
+    </button>
+  ) : (
+    <button type="button" className="nr-card ph" {...dragProps(d, write)} onClick={() => pick(d)}>
+      <span className="ph-area">
+        <CircleDashed size={20} />
+      </span>
+      <span className="cap">
+        <span>{t('To supply')}</span>
+      </span>
+    </button>
   );
 }
 
+function ClipCard({ o, write }: { o: MosObj; write: boolean }) {
+  const thumb = mediaUrl(o, o.thumb);
+  const [broken, setBroken] = useState(false);
+  const d: Drag = { what: 'obj', kind: 'VIDEO', obj: o };
+  return (
+    <button type="button" className="nr-card" title={o.description || o.slug} {...dragProps(d, write)} onClick={() => pick(d)}>
+      <span className="nr-cthumb">
+        {thumb && !broken ? <img src={thumb} alt="" draggable={false} onError={() => setBroken(true)} /> : <Film size={18} />}
+        <small className="tag">{t(SRC_LABEL[srcOf(o.objId)])}</small>
+        {o.dur > 0 && o.tb > 0 && <small>{fmt(o.dur / o.tb)}</small>}
+      </span>
+      <span className="cap">
+        <span>{o.slug || o.objId}</span>
+      </span>
+    </button>
+  );
+}
+
+function TemplateCard({ o, write }: { o: MosObj; write: boolean }) {
+  const g = graphic({ metadata: o.metadata ?? [] });
+  const src = g ? graphicPreview(g, 360) : null;
+  const [broken, setBroken] = useState(false);
+  const d: Drag = { what: 'obj', kind: 'CG', obj: o };
+  return (
+    <button type="button" className="nr-card" title={o.description || o.slug} {...dragProps(d, write)} onClick={() => pick(d)}>
+      <span className="nr-cthumb gfx">{src && !broken ? <img src={src} alt="" draggable={false} onError={() => setBroken(true)} /> : <Layers size={18} />}</span>
+      <span className="cap">
+        <span>{o.slug.split(' — ').pop() || o.objId}</span>
+      </span>
+    </button>
+  );
+}
+
+function SoundRow({ o, write }: { o: MosObj; write: boolean }) {
+  const d: Drag = { what: 'obj', kind: 'AUDIO', obj: o };
+  return (
+    <button type="button" className="nr-lrow" title={o.description || o.slug} {...dragProps(d, write)} onClick={() => pick(d)}>
+      <i className="k k-AUDIO">
+        <Mic size={15} />
+      </i>
+      <div>
+        <b>{o.slug || o.objId}</b>
+        <small>{t(SRC_LABEL[srcOf(o.objId)])}</small>
+      </div>
+      {o.dur > 0 && o.tb > 0 && <small>{fmt(o.dur / o.tb)}</small>}
+    </button>
+  );
+}
+
+function LiveRow({ s, write }: { s: Source; write: boolean }) {
+  const [ok, setOk] = useState(true);
+  const d: Drag = { what: 'live', kind: 'LIVE', source: s.key };
+  return (
+    <button type="button" className="nr-lrow" {...dragProps(d, write)} onClick={() => pick(d)}>
+      <span className="nr-thumb k-LIVE">
+        <SourceThumb source={s.key} onSignal={setOk} />
+      </span>
+      <div>
+        <b>{s.label}</b>
+        <small>{s.kind}</small>
+      </div>
+      <span className={`st-dot ${ok ? 'ok' : 'off'}`} title={ok ? t('Signal') : t('No signal')} />
+    </button>
+  );
+}
+
+/** Un plugin HTML5 des réglages (MOS 2.8.5), qui envoie ses éléments par postMessage. */
 function Frame({ p }: { p: Plugin }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const ready = useRef(false);
@@ -121,54 +182,128 @@ function Frame({ p }: { p: Plugin }) {
   return <iframe ref={ref} className="nr-frame" src={p.url} title={p.name} allow="clipboard-write" />;
 }
 
-export function Panel() {
+/** Les objets de tous les appareils, relus toutes les 30 s et quand on cherche. */
+function useObjects(q: string, on: boolean) {
+  const [list, setList] = useState<MosObj[]>([]);
+  const n = useMos((s) => s.info?.devices.reduce((a, d) => a + d.objects, 0) ?? 0);
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    const load = () =>
+      void allObjects(q)
+        .then((l) => live && setList(l))
+        .catch(() => {});
+    const first = setTimeout(load, 200);
+    const every = setInterval(load, 30_000);
+    return () => {
+      live = false;
+      clearTimeout(first);
+      clearInterval(every);
+    };
+  }, [q, on, n]);
+  return list;
+}
+
+export function Panel({ width }: { width: number }) {
   const info = useMos((s) => s.info);
   const tab = useMos((s) => s.tab);
+  const show = useShow();
+  const write = useLive((s) => !!s.rd) && can('newsroom.write');
+  const [q, setQ] = useState('');
+  const [src, setSrc] = useState<'' | 'ext' | 'med'>('');
+  const kind = KINDS.find((k) => `k:${k.id}` === tab);
+  const plug = info?.plugins.find((p) => !p.app && `plug:${p.id}` === tab);
+  const list = useObjects(q, !!kind && kind.id !== 'LIVE');
+  const sources = useSources((s) => s.sources);
   useEffect(() => {
     void loadMos();
     const every = setInterval(() => void loadMos(), 10_000);
     return () => clearInterval(every);
   }, []);
-  if (!info) return null;
-  const tabs: { id: string; name: string; Icon: LucideIcon; dot?: string }[] = [
-    ...info.devices.map((d) => ({ id: `dev:${d.mosId}`, name: d.name, Icon: deviceIcon(d), dot: d.connected ? 'ok' : 'bad' })),
-    ...info.plugins.map((p) => ({ id: `plug:${p.id}`, name: p.name, Icon: pluginIcon(p.icon) })),
-  ];
-  if (!tabs.length) return null;
-  const cur = tabs.find((x) => x.id === tab);
-  const dev = cur && info.devices.find((d) => `dev:${d.mosId}` === cur.id);
-  const plug = cur && info.plugins.find((p) => `plug:${p.id}` === cur.id);
+  useEffect(() => {
+    if (kind?.id === 'LIVE') loadSources();
+  }, [kind?.id]);
+  const go = (id: string | null) => {
+    setQ('');
+    setSrc('');
+    setTab(id === tab ? null : id);
+  };
+  // Les plugins HTML5 des réglages (ceux des plugins Strata sont dans les onglets).
+  const own = (info?.plugins ?? []).filter((p) => !p.app);
+  const hit = (s: string) => s.toLowerCase().includes(q.trim().toLowerCase());
+  let body: React.ReactNode = null;
+  let rows = false;
+  if (kind?.id === 'VIDEO') body = list.filter((o) => objKind(o) === 'VIDEO' && (!src || srcOf(o.objId) === src)).map((o) => <ClipCard key={o.objId} o={o} write={write} />);
+  else if (kind?.id === 'CG') body = list.filter((o) => objKind(o) === 'CG' && (!show?.graphics.length || show.graphics.includes(o.objId))).map((o) => <TemplateCard key={o.objId} o={o} write={write} />);
+  else if (kind?.id === 'AUDIO') {
+    rows = true;
+    body = list.filter((o) => objKind(o) === 'AUDIO' && (!src || srcOf(o.objId) === src)).map((o) => <SoundRow key={o.objId} o={o} write={write} />);
+  } else if (kind?.id === 'LIVE') {
+    rows = true;
+    body = sources.filter((s) => hit(s.label)).map((s) => <LiveRow key={s.key} s={s} write={write} />);
+  }
+  const open = kind || plug;
   return (
-    <aside className={`nr-panel${cur ? '' : ' closed'}`}>
-      <div className="nr-ptabs">
-        {tabs.map(({ id, name, Icon, dot }) => (
-          <button key={id} type="button" className={id === cur?.id ? 'on' : ''} title={name} aria-label={name} onClick={() => setTab(id === cur?.id ? null : id)}>
-            <Icon size={17} />
-            {dot && <span className={`st-dot ${dot}`} />}
+    <aside className="nr-panel" style={open ? { width: width + 48 } : undefined}>
+      {kind && (
+        <div className="nr-pmain">
+          <div className="nr-phead">
+            <kind.Icon size={15} />
+            <span>{t(kind.label)}</span>
+            <button type="button" className="st-icon-btn ghost" title={t('Collapse')} onClick={() => go(null)}>
+              <PanelRightClose size={15} />
+            </button>
+          </div>
+          <div className="nr-search">
+            <Search size={14} />
+            <input value={q} placeholder={t('Search')} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          {(kind.id === 'VIDEO' || kind.id === 'AUDIO') && (
+            <div className="nr-pfilter">
+              <Segmented
+                value={src}
+                options={[
+                  { value: '', label: t('All') },
+                  { value: 'ext', label: t('Excerpts') },
+                  { value: 'med', label: t('Media') },
+                ]}
+                onChange={(v) => setSrc(v as '' | 'ext' | 'med')}
+              />
+            </div>
+          )}
+          <div className={`nr-pbody${rows ? ' rows' : ''}`}>
+            <Placeholder kind={kind.id} row={rows} write={write} />
+            {body}
+          </div>
+        </div>
+      )}
+      {plug && (
+        <div className="nr-pmain">
+          <div className="nr-phead">
+            <MonitorPlay size={15} />
+            <span>{plug.name}</span>
+            <button type="button" className="st-icon-btn ghost" title={t('Collapse')} onClick={() => go(null)}>
+              <PanelRightClose size={15} />
+            </button>
+          </div>
+          <div className="nr-pbody frame">
+            <Frame key={plug.id} p={plug} />
+          </div>
+        </div>
+      )}
+      <div className="nr-prail">
+        {KINDS.map((k) => (
+          <button key={k.id} type="button" className={`k-${k.id}${tab === `k:${k.id}` ? ' on' : ''}`} title={t(k.label)} aria-label={t(k.label)} onClick={() => go(`k:${k.id}`)}>
+            <k.Icon size={18} />
+          </button>
+        ))}
+        {own.length > 0 && <span className="sep" />}
+        {own.map((p) => (
+          <button key={p.id} type="button" className={tab === `plug:${p.id}` ? 'on' : ''} title={p.name} aria-label={p.name} onClick={() => go(`plug:${p.id}`)}>
+            <MonitorPlay size={18} />
           </button>
         ))}
       </div>
-      {cur && (
-        <>
-          <div className="nr-phead">
-            <cur.Icon size={15} />
-            <b>{cur.name}</b>
-            <small>
-              {dev && <span className={`st-dot ${dev.connected ? 'ok' : 'bad'}`} />} MOS
-            </small>
-          </div>
-          {dev && (
-            <div className="nr-pbody">
-              <Objects d={dev} />
-            </div>
-          )}
-          {plug && (
-            <div className="nr-pbody frame">
-              <Frame key={plug.id} p={plug} />
-            </div>
-          )}
-        </>
-      )}
     </aside>
   );
 }

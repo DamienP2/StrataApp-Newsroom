@@ -8,7 +8,7 @@ import { Avatar, STATUS_LABEL } from './parts';
 import { serverTz } from './servertime';
 import { fmt } from './time';
 
-interface Entry {
+export interface Entry {
   id: number;
   at: number;
   story: string;
@@ -21,7 +21,7 @@ interface Entry {
 const KINDS: Record<string, string> = { VIDEO: 'Video', CG: 'Graphic', LIVE: 'Live', AUDIO: 'Sound' };
 
 /** Ce qu'une ligne dit, en clair. */
-function says(e: Entry): string {
+export function says(e: Entry): string {
   const d = (e.detail ?? {}) as Record<string, string | number | boolean>;
   const item = String(d.item ?? '');
   switch (e.what) {
@@ -45,6 +45,10 @@ function says(e: Entry): string {
       return `${t('Added')} ${t(KINDS[String(d.kind)] ?? 'Element').toLowerCase()} ${item}`.trim();
     case 'element.set':
       return t('Changed {name}', { name: item });
+    case 'room.send':
+      return t('Sent to the control room');
+    case 'room.unsend':
+      return t('Removed from the control room');
     case 'rundown.create':
       return t('Created the rundown');
     case 'rundown.patch':

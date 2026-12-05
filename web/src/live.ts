@@ -109,6 +109,11 @@ export interface Rundown {
   presenter?: string;
   /** La régie qui le produit. */
   room?: string;
+  /** L'émission dont il est l'édition. */
+  show?: string;
+  /** Envoyé en régie : quand (ms ; 0 : pas envoyé) et par qui. */
+  sentAt?: number;
+  sentBy?: string;
 }
 
 export interface RundownInfo {
@@ -120,6 +125,7 @@ export interface RundownInfo {
   stories: number;
   template?: boolean;
   room?: string;
+  show?: string;
 }
 
 export interface Person {
@@ -143,10 +149,11 @@ export type Op =
   | { op: 'moveBlock'; story: string; block: string; before?: string | null }
   | { op: 'addMos'; story: string; after?: string | null; xml: string }
   | { op: 'replaceMos'; story: string; block: string; xml: string }
-  | { op: 'addElement'; story: string; after?: string | null; kind: ElementKind; slug: string; secs: number; source?: string }
-  | { op: 'setElement'; story: string; block: string; slug: string; secs: number; source?: string }
+  | { op: 'addElement'; story: string; after?: string | null; kind: ElementKind; slug: string; secs: number; source?: string; channel?: string }
+  | { op: 'setElement'; story: string; block: string; slug: string; secs: number; source?: string; channel?: string }
   | { op: 'trimMos'; story: string; block: string; edStart: number; edDur: number }
-  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean; presenter?: string; room?: string }
+  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean; presenter?: string; room?: string; show?: string }
+  | { op: 'sendRoom'; room?: string }
   | { op: 'airStart' }
   | { op: 'airNext' }
   | { op: 'airSet'; story: string }

@@ -1,11 +1,15 @@
 // La coquille de Newsroom : barre du haut (le conducteur ouvert, qui est en ligne, l'heure du
 // serveur), rail des vues, puis le conducteur et le sujet ouvert.
-import { useEffect, useState } from 'react';
-import { ArrowUpRight, BookUser, CalendarDays, ListOrdered, Moon, Rss, ScrollText, Sun, Wrench } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, BookUser, CalendarDays, Clapperboard, ListOrdered, Moon, Rss, ScrollText, Sun, Wrench } from 'lucide-react';
 import { TopBar, UserMenu, locale, setLang, setTheme, t, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { ServerClock } from './clock';
-import { getPref, setPref, setPrefUser } from './prefs';
+import { getPref, setPref, setPrefUser, usePref } from './prefs';
+import { useMos } from './mos';
+import { ElementHost } from './Elements';
+import { ShowLogo, ShowsView } from './Shows';
+import { useShow, watchShows } from './shows';
 import { connect, loadList, onEvent, open, useLive, type Me, type Settings } from './live';
 import { Panel } from './Panel';
 import { PeopleView } from './People';
@@ -43,6 +47,7 @@ export function App() {
     void (async () => {
       const m = await api<Me>('GET', '/api/me');
       setPrefUser(m.user.name || m.user.id);
+      useMos.setState({ tab: getPref('panel') ?? 'k:VIDEO' });
       const settings = await api<Settings>('GET', '/api/settings').catch(() => useLive.getState().settings);
       useLive.setState({ me: m, settings });
       setLang((m.user.lang || 'fr') as 'fr' | 'en');
@@ -77,8 +82,53 @@ function Presence({ me }: { me: Me }) {
   );
 }
 
-type View = 'rundown' | 'prompter' | 'planning' | 'wires' | 'people';
-const VIEWS: View[] = ['rundown', 'prompter', 'planning', 'wires', 'people'];
+type View = 'rundown' | 'prompter' | 'planning' | 'wires' | 'people' | 'shows';
+const VIEWS: View[] = ['rundown', 'prompter', 'planning', 'wires', 'people', 'shows'];
+
+/** Une poignée entre deux colonnes : glisser change la largeur gardée. */
+function Split({ onMove }: { onMove: (dx: number) => void }) {
+  const [on, setOn] = useState(false);
+  const x0 = useRef(0);
+  return (
+    <div
+      className={`nr-split${on ? ' on' : ''}`}
+      onPointerDown={(e) => {
+        x0.current = e.clientX;
+        setOn(true);
+        e.currentTarget.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      }}
+      onPointerMove={(e) => {
+        if (!on) return;
+        const dx = e.clientX - x0.current;
+        x0.current = e.clientX;
+        if (dx) onMove(dx);
+      }}
+      onPointerUp={() => setOn(false)}
+      onPointerCancel={() => setOn(false)}
+    />
+  );
+}
+
+/** Le conducteur, le sujet et le panneau, séparés par des poignées. */
+function Desk() {
+  const rd = useLive((s) => s.rd);
+  const tab = useMos((s) => s.tab);
+  const main = useRef<HTMLDivElement>(null);
+  const [wRd, setWRd] = usePref<number>('wRd', 560);
+  const [wPn, setWPn] = usePref<number>('wPn', 330);
+  const room = () => main.current?.parentElement?.clientWidth ?? 1600;
+  const pn = tab ? wPn + 48 : 48;
+  return (
+    <div ref={main} className="nr-desk">
+      <RundownView width={rd ? wRd : undefined} />
+      {rd && <Split onMove={(dx) => setWRd((w) => Math.round(Math.max(260, Math.min(room() - pn - 320, w + dx))))} />}
+      {rd && <StoryView />}
+      {rd && tab && <Split onMove={(dx) => setWPn((w) => Math.round(Math.max(220, Math.min(room() - wRd - 368, w - dx))))} />}
+      {rd && <Panel width={wPn} />}
+    </div>
+  );
+}
 
 /** Les dépêches arrivées depuis la dernière fois qu'on les a regardées. */
 function useUnread(looking: boolean) {
@@ -119,6 +169,8 @@ function Main({ me }: { me: Me }) {
     setPref('view', v);
   };
   const unread = useUnread(view === 'wires');
+  const show = useShow();
+  useEffect(watchShows, []);
   useEffect(() => {
     // Pas avant d'avoir rouvert le dernier : rien d'ouvert au démarrage ne veut pas dire fermé.
     if (restored) setPref('rundown', rd?.id ?? null);
@@ -155,8 +207,11 @@ function Main({ me }: { me: Me }) {
         <div className="nr-title">
           {view === 'people' ? (
             t('Directory')
+          ) : view === 'shows' ? (
+            t('Shows')
           ) : rd ? (
             <>
+              <ShowLogo show={show} size={20} />
               {rd.name} <small>{rd.template ? t('Template') : dayLabel(rd.day, locale())}</small>
             </>
           ) : (
@@ -177,6 +232,9 @@ function Main({ me }: { me: Me }) {
             <Rss size={18} />
             {unread > 0 && <span className="nr-badge">{unread > 99 ? '99+' : unread}</span>}
           </button>
+          <button type="button" className={view === 'shows' ? 'on' : ''} title={t('Shows')} aria-label={t('Shows')} onClick={() => go('shows')}>
+            <Clapperboard size={18} />
+          </button>
           <button type="button" className={view === 'people' ? 'on' : ''} title={t('Directory')} aria-label={t('Directory')} onClick={() => go('people')}>
             <BookUser size={18} />
           </button>
@@ -196,6 +254,8 @@ function Main({ me }: { me: Me }) {
         <main className="nr-main">
           {view === 'people' ? (
             <PeopleView />
+          ) : view === 'shows' ? (
+            <ShowsView />
           ) : view === 'planning' ? (
             <Planning toRundown={() => go('rundown')} />
           ) : view === 'wires' ? (
@@ -203,14 +263,11 @@ function Main({ me }: { me: Me }) {
           ) : view === 'prompter' && rd ? (
             <Prompter />
           ) : (
-            <>
-              <RundownView />
-              {rd && <StoryView />}
-              {rd && <Panel />}
-            </>
+            <Desk />
           )}
         </main>
       </div>
+      <ElementHost />
     </div>
   );
 }

@@ -37,6 +37,12 @@ pub struct Rundown {
     pub presenter: String,
     /// La régie qui le produit (son nom dans les réglages ; « » : aucune).
     pub room: String,
+    /// L'émission dont il est l'édition (son identifiant ; « » : aucune).
+    pub show: String,
+    /// Envoyé en régie : quand (ms Unix ; 0 : pas envoyé) et par qui. « Renvoyer tout » le remet
+    /// à l'heure, et les appareils reçoivent alors le conducteur entier.
+    pub sent_at: u64,
+    pub sent_by: String,
 }
 
 /// Le sujet à l'antenne et depuis quand (ms Unix, heure du serveur).
@@ -200,6 +206,9 @@ pub enum Op {
         /// Un direct : la source du Core qui le porte.
         #[serde(default)]
         source: String,
+        /// Le canal qui le jouera (un lecteur vidéo), gardé quand le vrai le remplace.
+        #[serde(default)]
+        channel: String,
     },
     /// Le titre et la durée d'un élément à fournir.
     SetElement {
@@ -211,6 +220,8 @@ pub enum Op {
         secs: u32,
         #[serde(default)]
         source: String,
+        #[serde(default)]
+        channel: String,
     },
     /// Les points d'entrée et de durée d'un élément (à sa base de temps ; 0 : l'objet entier).
     TrimMos {
@@ -240,6 +251,13 @@ pub enum Op {
         mos: Option<bool>,
         #[serde(default)]
         presenter: Option<String>,
+        #[serde(default)]
+        room: Option<String>,
+        #[serde(default)]
+        show: Option<String>,
+    },
+    /// Envoyé en régie (cette régie, si elle est dite), ou renvoyé en entier.
+    SendRoom {
         #[serde(default)]
         room: Option<String>,
     },
@@ -274,7 +292,8 @@ impl Op {
             Op::AddStory { .. }
             | Op::DeleteStory { .. }
             | Op::MoveStory { .. }
-            | Op::PatchRundown { .. } => Need::Rundown,
+            | Op::PatchRundown { .. }
+            | Op::SendRoom { .. } => Need::Rundown,
             Op::PatchStory { fields, .. } if fields.status.as_deref() == Some("ok") => {
                 Need::Validate
             }
@@ -637,6 +656,7 @@ impl Doc {
                 slug,
                 secs,
                 source,
+                channel,
             } => {
                 if !ELEMENTS.contains(&kind.as_str()) {
                     return Err("unknown element".into());
@@ -661,6 +681,7 @@ impl Doc {
                         } else {
                             String::new()
                         },
+                        channel: cut(channel.trim(), 120),
                         kind,
                         ..MosItem::default()
                     }),
@@ -681,6 +702,7 @@ impl Doc {
                 slug,
                 secs,
                 source,
+                channel,
             } => {
                 let s = self.story_mut(&story)?;
                 let m = s
@@ -698,6 +720,7 @@ impl Doc {
                 } else {
                     String::new()
                 };
+                m.channel = cut(channel.trim(), 120);
                 touch(s);
                 ch.stories.push(story);
             }
@@ -730,13 +753,21 @@ impl Doc {
                 ch.stories.push(story);
             }
             Op::ReplaceMos { story, block, xml } => {
-                let item = parse_item(&cut(&xml, MAX_TEXT))?;
+                let mut item = parse_item(&cut(&xml, MAX_TEXT))?;
                 let s = self.story_mut(&story)?;
                 let b = s
                     .blocks
                     .iter_mut()
                     .find(|b| b.id == block && b.kind == "mos")
                     .ok_or("this item no longer exists")?;
+                // Sans canal, il garde celui qui lui était donné (le lecteur d'une vidéo à fournir).
+                if item.channel.is_empty() {
+                    item.channel = b
+                        .mos
+                        .as_ref()
+                        .map(|m| m.channel.clone())
+                        .unwrap_or_default();
+                }
                 b.mos = Some(item);
                 touch(s);
                 ch.stories.push(story);
@@ -749,8 +780,12 @@ impl Doc {
                 mos,
                 presenter,
                 room,
+                show,
             } => {
                 let r = &mut self.rundown;
+                if let Some(v) = show {
+                    r.show = cut(v.trim(), 80);
+                }
                 if let Some(v) = room {
                     r.room = cut(v.trim(), 60);
                 }
@@ -777,8 +812,30 @@ impl Doc {
                     r.end = v.min(2 * 86400);
                 }
                 if let Some(v) = mos {
-                    r.mos = v && !r.template;
+                    let v = v && !r.template;
+                    if v && !r.mos {
+                        r.sent_at = now;
+                        r.sent_by = by.to_string();
+                    }
+                    if !v {
+                        r.sent_at = 0;
+                        r.sent_by.clear();
+                    }
+                    r.mos = v;
                 }
+                ch.rundown = true;
+            }
+            Op::SendRoom { room } => {
+                let r = &mut self.rundown;
+                if r.template {
+                    return Err("a template does not go to a control room".into());
+                }
+                if let Some(v) = room {
+                    r.room = cut(v.trim(), 60);
+                }
+                r.mos = true;
+                r.sent_at = now;
+                r.sent_by = by.to_string();
                 ch.rundown = true;
             }
             Op::AirStart | Op::AirNext | Op::AirSet { .. } if self.rundown.template => {
@@ -1021,6 +1078,7 @@ mod tests {
             slug: " Grève · gare ".into(),
             secs: 80,
             source: String::new(),
+            channel: String::new(),
         };
         assert!(d.apply(op("NOPE"), "a").is_err());
         let b = d.apply(op("VIDEO"), "a").unwrap().created.unwrap();
@@ -1041,6 +1099,7 @@ mod tests {
                 slug: "Grève".into(),
                 secs: 95,
                 source: String::new(),
+                channel: String::new(),
             },
             "a",
         )
@@ -1060,11 +1119,41 @@ mod tests {
                 mos: Some(true),
                 presenter: None,
                 room: None,
+                show: None,
             },
             "a",
         )
         .unwrap();
         assert!(!d.rundown.mos && d.rundown.day.is_empty());
+    }
+
+    #[test]
+    fn sent_to_the_control_room() {
+        let mut d = doc();
+        let room = |r: &str| Op::SendRoom {
+            room: Some(r.into()),
+        };
+        d.apply(room("Régie A"), "Ada").unwrap();
+        let at = d.rundown.sent_at;
+        assert!(d.rundown.mos && at > 0 && d.rundown.room == "Régie A");
+        assert_eq!(d.rundown.sent_by, "Ada");
+        d.apply(
+            Op::PatchRundown {
+                name: None,
+                day: None,
+                start: None,
+                end: None,
+                mos: Some(false),
+                presenter: None,
+                room: None,
+                show: None,
+            },
+            "a",
+        )
+        .unwrap();
+        assert!(!d.rundown.mos && d.rundown.sent_at == 0);
+        d.rundown.template = true;
+        assert!(d.apply(room("Régie B"), "a").is_err());
     }
 
     #[test]

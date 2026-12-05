@@ -77,6 +77,8 @@ async fn mos(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> ApiResu
         "places": core_at.connectors.iter().filter(|c| !core_id.is_empty() && c.running && c.create).map(|c| json!({ "id": c.id, "name": c.name })).collect::<Vec<_>>(),
         // L'adresse de chaque plugin Strata pour cette personne : ses lectures et ses images.
         "bases": core_at.connectors.iter().map(|c| (c.id.clone(), json!(c.base))).collect::<serde_json::Map<String, Value>>(),
+        // Les plugins Strata connectés : leur genre (Graphics, extraits, médias, lecteurs) et leurs canaux.
+        "connectors": core_at.connectors.iter().map(|c| json!({ "id": c.id, "name": c.name, "kind": c.kind, "icon": c.icon, "running": c.running, "channels": c.channels })).collect::<Vec<_>>(),
     })))
 }
 
@@ -301,9 +303,32 @@ async fn list(
 async fn create(
     State(s): State<Arc<App>>,
     me: User,
-    Json(n): Json<hub::NewRundown>,
+    Json(mut n): Json<hub::NewRundown>,
 ) -> ApiResult<Json<Value>> {
     need(&me, "newsroom.manage")?;
+    // L'édition d'une émission : ce qui n'est pas dit vient d'elle.
+    if let Some(e) = s
+        .shows
+        .get(n.show.trim())
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    {
+        if n.name.trim().is_empty() {
+            n.name = e.name.clone();
+        }
+        if n.room.trim().is_empty() {
+            n.room = e.room.clone();
+        }
+        let kept = s.hub.list(None)?.iter().any(|r| r.id == e.template);
+        if n.from.as_deref().is_none_or(str::is_empty) && kept {
+            n.from = Some(e.template.clone());
+        }
+        if n.presenter.trim().is_empty() {
+            n.presenter = e.presenters.first().cloned().unwrap_or_default();
+        }
+        if n.start == 0 && n.end == 0 {
+            (n.start, n.end) = (e.start, e.end);
+        }
+    }
     Ok(Json(json!(s.hub.create(&me, n)?)))
 }
 
@@ -405,6 +430,7 @@ mod tests {
             mos: crate::mos::Mos::default(),
             plans: crate::plan::Plans::memory(),
             people: crate::people::People::memory(),
+            shows: crate::shows::Shows::memory(),
             wires: crate::wires::Wires::memory(),
             settings: RwLock::new(Settings::default()),
             shared: Mutex::new(None),

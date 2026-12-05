@@ -23,6 +23,7 @@ pub struct RundownInfo {
     pub updated: u64,
     pub template: bool,
     pub room: String,
+    pub show: String,
 }
 
 type Res<T> = Result<T, String>;
@@ -83,6 +84,7 @@ impl Store {
                     updated: r.updated,
                     template: r.template,
                     room: r.room,
+                    show: r.show,
                 });
             }
         }

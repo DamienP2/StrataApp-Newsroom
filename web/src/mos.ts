@@ -5,7 +5,8 @@
 // sujet ; pour changer un élément, on lui envoie son `ncsItem`.
 import { create } from 'zustand';
 import { api } from './api';
-import { select, send, useLive, type Block, type MosItem } from './live';
+import { select, send, useLive, type Block, type ElementKind, type MosItem } from './live';
+import { elKind } from './time';
 import { getPref, setPref } from './prefs';
 
 export interface Device {
@@ -37,6 +38,20 @@ export interface MosObj {
   tb: number;
   description: string;
   xml: string;
+  metadata?: { scope: string; schema: string; payload: string }[];
+  proxy?: string;
+  thumb?: string;
+  ready?: boolean;
+}
+
+/** Un plugin Strata connecté à la rédaction : son genre et ses canaux. */
+export interface Connector {
+  id: string;
+  name: string;
+  kind: string;
+  icon: string;
+  running: boolean;
+  channels: { id: string; name: string }[];
 }
 
 interface MosInfo {
@@ -48,6 +63,7 @@ interface MosInfo {
   places?: { id: string; name: string }[];
   /** L'adresse de chaque plugin Strata pour cette personne. */
   bases?: Record<string, string>;
+  connectors?: Connector[];
 }
 
 interface MosState {
@@ -110,7 +126,7 @@ export function withMosId(xml: string, mosId: string): string {
   return head + item;
 }
 
-export { elKind } from './time';
+export { elKind };
 
 /** Un champ d'un synthé de Graphics (son libellé et son type, si Graphics les a donnés). */
 export interface GfxField {
@@ -127,7 +143,7 @@ export interface Gfx {
   fields: GfxField[];
 }
 
-function strataOf(m: MosItem): { i: number; doc: Document; el: Element } | null {
+function strataOf(m: Pick<MosItem, 'metadata'>): { i: number; doc: Document; el: Element } | null {
   const i = (m.metadata ?? []).findIndex((x) => x.payload.includes('<strata'));
   if (i < 0) return null;
   const doc = new DOMParser().parseFromString(`<r>${m.metadata[i].payload}</r>`, 'application/xml');
@@ -135,7 +151,7 @@ function strataOf(m: MosItem): { i: number; doc: Document; el: Element } | null 
   return el && !doc.querySelector('parsererror') ? { i, doc, el } : null;
 }
 
-export function graphic(m: MosItem): Gfx | null {
+export function graphic(m: Pick<MosItem, 'metadata'>): Gfx | null {
   const s = strataOf(m);
   if (!s) return null;
   return {
@@ -200,10 +216,13 @@ export function appInfo(p: Plugin, edit: boolean, size: { w: number; h: number }
 /** L'élément d'un morceau, en XML, pour le rouvrir dans son plugin. */
 export function itemXml(b: Block): string {
   const m = b.mos!;
+  const paths = [m.proxy && `<objProxyPath techDescription="MP4">${esc(m.proxy)}</objProxyPath>`, m.thumb && `<objProxyPath techDescription="JPEG">${esc(m.thumb)}</objProxyPath>`].filter(Boolean).join('');
   return (
     `<mos><ncsItem><item><itemID>${esc(b.id)}</itemID><itemSlug>${esc(m.slug)}</itemSlug><objID>${esc(m.objId)}</objID><mosID>${esc(m.mosId)}</mosID>` +
     (m.abstract ? `<mosAbstract>${esc(m.abstract)}</mosAbstract>` : '') +
+    (paths ? `<objPaths>${paths}</objPaths>` : '') +
     (m.channel ? `<itemChannel>${esc(m.channel)}</itemChannel>` : '') +
+    (m.edDur ? `<itemEdStart>${m.edStart ?? 0}</itemEdStart><itemEdDur>${m.edDur}</itemEdDur>` : '') +
     (m.dur ? `<objDur>${m.dur}</objDur><objTB>${m.tb || 1}</objTB>` : '') +
     (m.metadata ?? [])
       .map((x) => `<mosExternalMetadata><mosScope>${esc(x.scope || 'PLAYLIST')}</mosScope><mosSchema>${esc(x.schema)}</mosSchema><mosPayload>${x.payload}</mosPayload></mosExternalMetadata>`)
@@ -255,3 +274,113 @@ export function editItem(story: string, b: Block) {
   setPref('panel', `plug:${p.id}`);
   useMos.setState({ tab: `plug:${p.id}`, editing: { story, block: b.id, plugin: p.id } });
 }
+
+
+// ---------- Les objets par genre, et l'élément qu'on en fait ----------
+
+/** Le plugin Strata d'un objet (`livecut:7` → `livecut`). */
+export const objApp = (objId: string) => (objId.includes(':') ? objId.split(':')[0] : '');
+
+/** D'où vient une vidéo ou un son : les extraits (LiveCut) ou les médias (MAM et autres). */
+export const srcOf = (objId: string): 'ext' | 'med' => (objApp(objId) === 'livecut' ? 'ext' : 'med');
+export const SRC_LABEL = { ext: 'Excerpts', med: 'Media' } as const;
+
+/** Le genre d'un objet : un modèle Graphics, une vidéo, un son (vide : autre). */
+export function objKind(o: { objId: string; kind: string; metadata?: { payload: string }[] }): ElementKind | '' {
+  if (o.objId.startsWith('graphics:') || o.metadata?.some((m) => m.payload.includes('<strata'))) return 'CG';
+  if (o.kind === 'AUDIO') return 'AUDIO';
+  if (o.kind === 'VIDEO' || elKind(o.objId) === 'VIDEO') return 'VIDEO';
+  return '';
+}
+
+/** Les objets de tous les appareils (le Core d'abord), sans doublon. */
+export async function allObjects(q: string): Promise<MosObj[]> {
+  const r = await api<{ devices: { mosId: string; objects: MosObj[] }[] }>('GET', `/api/mos/objects?q=${encodeURIComponent(q)}`);
+  const seen = new Set<string>();
+  const out: MosObj[] = [];
+  for (const d of r.devices) for (const o of d.objects) if (!seen.has(`${d.mosId}|${o.objId}`)) (seen.add(`${d.mosId}|${o.objId}`), out.push(o));
+  return out;
+}
+
+/** Un canal de plugin : sa valeur (`itemChannel`), son nom, et `<connecteur>/<canal>`. */
+export interface ChannelOpt {
+  value: string;
+  label: string;
+  key: string;
+}
+
+const channelsOf = (pred: (c: Connector) => boolean): ChannelOpt[] =>
+  (useMos.getState().info?.connectors ?? []).filter(pred).flatMap((c) => c.channels.map((ch) => ({ value: ch.id, label: ch.name || ch.id, key: `${c.id}/${ch.id}` })));
+
+/** Les lecteurs vidéo (RecPlay et autres serveurs de lecture). */
+export const playerChannels = () => channelsOf((c) => c.id === 'recplay' || ['playout', 'player', 'playback'].includes(c.kind));
+/** Les sorties de Graphics. */
+export const graphicsChannels = () => channelsOf((c) => c.id === 'graphics');
+
+/** Le `<strata>` d'un élément de Graphics : son entrée, sa sortie (s) et sa tenue (s ; 0 : sortie manuelle). */
+export function gfxTiming(m: { metadata?: { payload: string }[] }): { in: number; out: number; hold: number } | null {
+  const p = m.metadata?.find((x) => x.payload.includes('<strata'));
+  if (!p) return null;
+  const el = new DOMParser().parseFromString(`<r>${p.payload}</r>`, 'application/xml').querySelector('strata');
+  if (!el) return null;
+  const n = (a: string) => Math.max(0, Number(el.getAttribute(a)) || 0);
+  return { in: n('in'), out: n('out'), hold: n('hold') };
+}
+
+/** Un `<item>` changé : son titre, son canal, ses points d'entrée et de durée, et pour Graphics
+ *  ses champs et sa tenue. */
+export function editItemXml(xml: string, c: { slug?: string; channel?: string; edStart?: number; edDur?: number; fields?: Record<string, string>; hold?: number }): string {
+  const i = xml.search(/<item[\s>]/);
+  const j = xml.lastIndexOf('</item>');
+  if (i < 0 || j < 0) return xml;
+  const doc = new DOMParser().parseFromString(xml.slice(i, j + 7), 'application/xml');
+  const item = doc.documentElement;
+  if (doc.querySelector('parsererror')) return xml;
+  const tag = (name: string, value: string | null) => {
+    let el = [...item.children].find((x) => x.tagName === name);
+    if (value === null || value === '') return void el?.remove();
+    if (!el) {
+      el = doc.createElement(name);
+      const meta = [...item.children].find((x) => x.tagName === 'mosExternalMetadata');
+      item.insertBefore(el, meta ?? null);
+    }
+    el.textContent = value;
+  };
+  if (c.slug !== undefined) tag('itemSlug', c.slug);
+  if (c.channel !== undefined) tag('itemChannel', c.channel);
+  if (c.edDur !== undefined) {
+    tag('itemEdStart', c.edDur ? String(Math.round(c.edStart ?? 0)) : null);
+    tag('itemEdDur', c.edDur ? String(Math.round(c.edDur)) : null);
+  }
+  const strata = item.getElementsByTagName('strata')[0];
+  if (strata) {
+    for (const [k, v] of Object.entries(c.fields ?? {})) {
+      let f = [...strata.children].find((x) => x.tagName === 'field' && x.getAttribute('key') === k);
+      if (!f) {
+        f = doc.createElement('field');
+        f.setAttribute('key', k);
+        strata.appendChild(f);
+      }
+      f.textContent = v;
+    }
+    if (c.hold !== undefined) strata.setAttribute('hold', String(Math.max(0, Math.round(c.hold * 10) / 10)));
+  }
+  return xml.slice(0, i) + new XMLSerializer().serializeToString(item).replace(/ xmlns="[^"]*"/, '') + xml.slice(j + 7);
+}
+
+/** La fenêtre d'un élément : un objet choisi (aperçu, champs), ou une place à fournir. */
+export interface ElOpen {
+  kind: ElementKind;
+  story: string;
+  /** Où le mettre (après ce morceau ; null : à la fin). */
+  after?: string | null;
+  /** L'objet choisi dans le panneau. */
+  obj?: MosObj;
+  /** Une source du Core (un direct). */
+  source?: string;
+  /** Le morceau changé : l'élément lui-même, ou la place à fournir que l'objet remplit. */
+  block?: Block;
+}
+
+export const useEl = create<{ open: ElOpen | null }>(() => ({ open: null }));
+export const openEl = (o: ElOpen | null) => useEl.setState({ open: o });

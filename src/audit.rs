@@ -27,7 +27,7 @@ pub struct Entry {
     pub by: String,
     /// Ce qui a été fait : `story.add`, `story.delete`, `story.move`, `story.patch`, `text`,
     /// `item.add`, `item.replace`, `item.remove`, `element.add`, `element.set`, `rundown.create`,
-    /// `rundown.patch`, `story.copy`, `air.start`, `air.next`, `air.set`, `air.stop`.
+    /// `rundown.patch`, `room.send`, `room.unsend`, `story.copy`, `air.start`, `air.next`, `air.set`, `air.stop`.
     pub what: String,
     /// Le détail (champs changés, nom d'un élément…).
     pub detail: Value,
@@ -106,7 +106,11 @@ pub fn describe(op: &Op, doc: &Doc) -> Option<Entry> {
             "item.replace",
             json!({ "item": block_slug(story, block) }),
         ),
+        Op::PatchRundown {
+            mos: Some(false), ..
+        } => e("", "room.unsend", Value::Null),
         Op::PatchRundown { .. } => e("", "rundown.patch", Value::Null),
+        Op::SendRoom { room } => e("", "room.send", json!({ "room": room })),
         Op::AirStart => e("", "air.start", Value::Null),
         Op::AirNext => e("", "air.next", Value::Null),
         Op::AirSet { story } => e(story, "air.set", Value::Null),

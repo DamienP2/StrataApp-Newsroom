@@ -527,6 +527,8 @@ pub struct RoView {
     stories: Vec<(String, String)>,
     /// Le sujet à l'antenne (vide : aucun).
     air: String,
+    /// L'envoi en régie (son heure) : renvoyé, le conducteur part en entier.
+    sent: u64,
 }
 
 /// `room` : les canaux (connecteur, canal) de la régie du conducteur, pour le Core seulement —
@@ -592,6 +594,7 @@ pub fn ro_view(d: &Doc, mos_id: &str, room: Option<&[(String, String)]>) -> RoVi
         head,
         stories,
         air,
+        sent: r.sent_at,
     }
 }
 
@@ -603,7 +606,7 @@ impl RoView {
     }
 
     fn same_content(&self, o: &RoView) -> bool {
-        self.head == o.head && self.stories == o.stories
+        self.head == o.head && self.stories == o.stories && self.sent == o.sent
     }
 }
 
@@ -621,6 +624,9 @@ const MAX_UNIT_CHANGES: usize = 12;
 /// (`roMetadataReplace`, `roElementAction` DELETE, INSERT, MOVE, REPLACE de sujets) : `None` s'il
 /// en faut trop.
 fn unit_changes(old: &RoView, new: &RoView) -> Option<Vec<String>> {
+    if old.sent != new.sent {
+        return None;
+    }
     let mut out = Vec::new();
     if old.head != new.head {
         out.push(format!(
@@ -1292,6 +1298,7 @@ mod tests {
             mos: Mos::default(),
             plans: crate::plan::Plans::memory(),
             people: crate::people::People::memory(),
+            shows: crate::shows::Shows::memory(),
             wires: crate::wires::Wires::memory(),
             settings: RwLock::new(set),
             shared: Mutex::new(None),
@@ -1326,6 +1333,8 @@ mod tests {
                 &me,
                 crate::hub::NewRundown {
                     room: String::new(),
+                    show: String::new(),
+                    presenter: String::new(),
                     name: "JT 13H".into(),
                     day: "2026-12-05".into(),
                     start: 46800,
@@ -1395,6 +1404,7 @@ mod tests {
                     end: None,
                     mos: Some(true),
                     presenter: None,
+                    show: None,
                 }],
             )
             .unwrap();
@@ -1503,6 +1513,7 @@ mod tests {
                     end: None,
                     mos: Some(false),
                     presenter: None,
+                    show: None,
                 }],
             )
             .unwrap();
@@ -1623,6 +1634,7 @@ mod tests {
             head: "<roID>R</roID><roSlug>JT</roSlug>".into(),
             stories: l.iter().map(|(i, s)| st(i, s)).collect(),
             air: String::new(),
+            sent: 0,
         };
         let base = view(&[("a", "A"), ("b", "B"), ("c", "C"), ("d", "D"), ("e", "E")]);
         let cases: Vec<(RoView, usize)> = vec![

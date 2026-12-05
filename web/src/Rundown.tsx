@@ -26,6 +26,8 @@ import {
   Pencil,
   Plus,
   Printer,
+  RefreshCw,
+  Timer,
   Radio,
   Repeat,
   Settings2,
@@ -45,7 +47,14 @@ import { dropItem, elKind, isItem } from './mos';
 import { Avatar, StatusBadge, gapCls, itemState, useServerNow } from './parts';
 import { usePref } from './prefs';
 import { MediaList } from './Media';
-import { actual, clipSecs, dayLabel, daySecs, est, fmt, held, hm, hms, mosSecs, onAir, pages, parseHm, speakSecs, today } from './time';
+import { Paper } from './Paper';
+import { SendButton } from './Send';
+import { ShowLogo } from './Shows';
+import { showOf, useShow, useShows } from './shows';
+import { actual, clipSecs, dayLabel, daySecs, est, fmt, held, hm, hms, mosSecs, onAir, pages, parseDur, parseHm, speakSecs, today } from './time';
+
+/** Ce qui compte dans le minutage : les sujets à l'antenne et les pauses minutées. */
+const timed = (s: Story) => onAir(s) || (s.brk && !s.prep && s.plan > 0);
 
 /** Ce qu'une case de la ligne reçoit. */
 interface Cell {
@@ -58,6 +67,8 @@ interface Cell {
   build: boolean;
   /** Le présentateur par défaut du conducteur. */
   dp: string;
+  /** Changé depuis l'envoi en régie. */
+  chg: boolean;
 }
 
 const EL_ICON: Record<string, LucideIcon> = { VIDEO: Film, CG: Layers, LIVE: Radio, AUDIO: Mic };
@@ -109,6 +120,11 @@ const COLS: { id: string; label: string; w: string; px: number; drop?: number; t
     cell: (c) => (
       <span className="slug">
         <span className="txt">{c.s.slug || <i className="st-muted">{t('Untitled')}</i>}</span>
+        {c.chg && (
+          <span className="chg" title={t('Changed since sending')}>
+            <RefreshCw size={12} />
+          </span>
+        )}
         {c.eds.map(([id, name]) => (
           <Avatar key={id} id={id} name={name} />
         ))}
@@ -214,6 +230,18 @@ function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { e
   const [from, setFrom] = useState(from0 ?? '');
   const rooms = roomNames(useLive((x) => x.settings));
   const [room, setRoom] = useState(edit?.room ?? '');
+  const shows = useShows((x) => x.list);
+  const [show, setShow] = useState(edit?.show ?? '');
+  const pickShow = (id: string) => {
+    setShow(id);
+    const sh = showOf(id);
+    if (!sh) return;
+    setName(sh.name);
+    setStart(hm(sh.start));
+    setEnd(hm(sh.end));
+    if (sh.room) setRoom(sh.room);
+    if (!edit && sh.template && list.some((r) => r.id === sh.template)) setFrom(sh.template);
+  };
   const pick = (id: string) => {
     setFrom(id);
     const r = list.find((x) => x.id === id);
@@ -233,9 +261,9 @@ function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { e
     try {
       const endSec = e! <= s! ? e! + 86400 : e!;
       if (edit) {
-        await send([{ op: 'patchRundown', name: name.trim(), ...(template ? {} : { day }), start: s!, end: endSec, ...(room !== (edit.room ?? '') ? { room } : {}) }]);
+        await send([{ op: 'patchRundown', name: name.trim(), ...(template ? {} : { day }), start: s!, end: endSec, ...(room !== (edit.room ?? '') ? { room } : {}), ...(show !== (edit.show ?? '') ? { show } : {}) }]);
       } else {
-        const r = await api<Rundown>('POST', '/api/rundowns', { name: name.trim(), day: template ? '' : day, start: s, end: endSec, from: from || null, template, room });
+        const r = await api<Rundown>('POST', '/api/rundowns', { name: name.trim(), day: template ? '' : day, start: s, end: endSec, from: from || null, template, room, show, presenter: showOf(show)?.presenters[0] ?? '' });
         await loadList();
         await open(r.id);
       }
@@ -263,6 +291,12 @@ function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { e
       }
     >
       <div className="nr-form">
+        {!template && shows.length > 0 && (
+          <label>
+            {t('Show')}
+            <Dropdown value={show} options={[{ value: '', label: '—' }, ...shows.map((x) => ({ value: x.id, label: x.name, sub: `${hm(x.start)} – ${hm(x.end)}` }))]} onChange={pickShow} />
+          </label>
+        )}
         <label>
           {t('Name')}
           <input autoFocus value={name} placeholder="JT 13H" onChange={(x) => setName(x.target.value)} />
@@ -314,7 +348,11 @@ function LiveEnd({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: n
   const live = stories.filter(onAir);
   const i = live.findIndex((x) => x.id === air.story);
   const cur = live[i];
-  const rest = Math.max(0, (cur ? est(cur, rate) : 0) - (now - air.since) / 1000) + live.slice(i + 1).reduce((n, s) => n + est(s, rate), 0);
+  const after = stories.filter(timed);
+  const j = after.findIndex((x) => x.id === air.story);
+  void live;
+  void i;
+  const rest = Math.max(0, (cur ? est(cur, rate) : 0) - (now - air.since) / 1000) + after.slice(j + 1).reduce((n, s) => n + est(s, rate), 0);
   let end = daySecs(now) + rest;
   if (end < rd.start - 43200) end += 86400;
   const diff = end - rd.end;
@@ -363,6 +401,8 @@ function OnAirBar({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: 
 
 function Picker({ onNew, onEdit, onTemplate }: { onNew: () => void; onEdit: () => void; onTemplate: (from?: string) => void }) {
   const rd = useLive((s) => s.rd);
+  const show = useShow();
+  const shows = useShows((s) => s.list);
   const all = useLive((s) => s.list);
   const rooms = roomNames(useLive((s) => s.settings));
   // Sa régie : seuls ses conducteurs (et ceux sans régie) sont proposés.
@@ -381,7 +421,8 @@ function Picker({ onNew, onEdit, onTemplate }: { onNew: () => void; onEdit: () =
         day = r.day;
         entries.push({ note: dayLabel(r.day, locale()) });
       }
-      entries.push({ label: r.name, side: `${r.room && !room ? `${r.room} · ` : ''}${hm(r.start)} – ${hm(r.end)}`, onClick: () => void open(r.id) });
+      const sh = shows.find((x) => x.id === r.show);
+      entries.push({ label: r.name, icon: sh ? <ShowLogo show={sh} size={16} /> : undefined, side: `${r.room && !room ? `${r.room} · ` : ''}${hm(r.start)} – ${hm(r.end)}`, onClick: () => void open(r.id) });
     }
     const templates = list.filter((x) => x.template);
     if (templates.length) {
@@ -410,7 +451,7 @@ function Picker({ onNew, onEdit, onTemplate }: { onNew: () => void; onEdit: () =
   };
   return (
     <button type="button" className="nr-rdsel" onClick={menu}>
-      <ListOrdered size={15} />
+      {show ? <ShowLogo show={show} /> : <ListOrdered size={15} />}
       {rd ? rd.name : t('Rundowns')}
       {rd && (
         <small>
@@ -422,7 +463,7 @@ function Picker({ onNew, onEdit, onTemplate }: { onNew: () => void; onEdit: () =
   );
 }
 
-export function RundownView() {
+export function RundownView({ width: fixed }: { width?: number }) {
   const rd = useLive((s) => s.rd);
   const stories = useLive((s) => s.stories);
   const people = useLive((s) => s.people);
@@ -436,6 +477,8 @@ export function RundownView() {
   const [copy, setCopy] = useState<string[] | null>(null);
   const [hist, setHist] = useState<{ story?: string; title: string } | null>(null);
   const [media, setMedia] = useState(false);
+  const [paper, setPaper] = useState(false);
+  const [brkEdit, setBrkEdit] = useState<string | null>(null);
   const [shown, setShown] = usePref<string[]>('cols', DEFAULT_COLS);
   const [prepOpen, setPrepOpen] = usePref<boolean>('prepOpen', true);
   const [size, setSize] = usePref<'' | 'l' | 'xl'>('textSize', '');
@@ -480,7 +523,7 @@ export function RundownView() {
   const picker = <Picker onNew={() => setDialog({ kind: 'new' })} onEdit={() => setDialog({ kind: 'edit' })} onTemplate={(from) => setDialog({ kind: 'template', from })} />;
   if (!rd)
     return (
-      <section className="nr-rd">
+      <section className="nr-rd" style={fixed ? { width: fixed, flex: 'none' } : undefined}>
         <div className="nr-rdhead">
           {picker}
         </div>
@@ -500,8 +543,10 @@ export function RundownView() {
   const prepList = stories.filter((x) => x.prep && !x.brk);
   const pg = pages(ready);
   const live = stories.filter(onAir);
-  const planned = live.reduce((n, s) => n + s.plan, 0);
-  const total = live.reduce((n, s) => n + est(s, rate), 0);
+  const counted = ready.filter(timed);
+  const planned = counted.reduce((n, s) => n + s.plan, 0);
+  const total = counted.reduce((n, s) => n + est(s, rate), 0);
+  const chg = new Set(rd.mos && rd.sentAt ? stories.filter((x) => !x.prep && x.updated > rd.sentAt!).map((x) => x.id) : []);
   const diff = total - (rd.end - rd.start);
   const airIdx = rd.air ? live.findIndex((s) => s.id === rd.air!.story) : -1;
   const nextId = airIdx > -1 ? live[airIdx + 1]?.id : undefined;
@@ -660,9 +705,15 @@ export function RundownView() {
   const times = new Map<string, { at: number; cume: number; back: number }>();
   {
     let clock = rd.start;
-    let left = live.reduce((n, x) => n + est(x, rate), 0);
+    let left = total;
     for (const x of ready) {
-      if (x.brk) continue;
+      if (x.brk) {
+        if (x.plan > 0) {
+          clock += x.plan;
+          left -= x.plan;
+        }
+        continue;
+      }
       times.set(x.id, { at: clock, cume: clock - rd.start, back: rd.end - left });
       if (onAir(x)) {
         clock += est(x, rate);
@@ -678,6 +729,28 @@ export function RundownView() {
         <div key={s.id} className={`nr-break${over === s.id ? ' drop' : ''}`} onContextMenu={(e) => rowMenu(e, s)} onDoubleClick={() => build && void renameBreak(s)} {...dnd(s.id, false)}>
           <Repeat size={12} /> {s.slug || t('Break')}
           <span className="st-spacer" />
+          {brkEdit === s.id ? (
+            <input
+              className="nr-bdin"
+              autoFocus
+              defaultValue={s.plan ? fmt(s.plan) : ''}
+              placeholder="0:00"
+              onFocus={(e) => e.target.select()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+                if (e.key === 'Escape') setBrkEdit(null);
+              }}
+              onBlur={(e) => {
+                const v = e.target.value.trim() ? parseDur(e.target.value) : 0;
+                if (v !== null && v !== s.plan) void send([{ op: 'patchStory', id: s.id, fields: { plan: v } }]);
+                setBrkEdit(null);
+              }}
+            />
+          ) : (
+            <button type="button" className={`nr-bdur${s.plan ? '' : ' zero'}`} title={t('Duration')} disabled={!build} onClick={(e) => (e.stopPropagation(), setBrkEdit(s.id))}>
+              <Timer size={12} /> {fmt(s.plan)}
+            </button>
+          )}
           {!!parts.get(s.id) && <span className="sub">{fmt(parts.get(s.id)!)}</span>}
         </div>
       );
@@ -685,7 +758,7 @@ export function RundownView() {
     const eds = others(s.id);
     const li = live.indexOf(s);
     const airCls = !rd.air ? '' : s.id === rd.air.story ? ' air' : s.id === nextId ? ' next' : li > -1 && li < airIdx ? ' done' : '';
-    const ctx: Cell = { s, rate, pg: s.float || s.prep ? '—' : (pg.get(s.id) ?? ''), tm: s.float || s.prep ? undefined : tm, eds, build, dp: rd.presenter ?? '' };
+    const ctx: Cell = { s, rate, pg: s.float || s.prep ? '—' : (pg.get(s.id) ?? ''), tm: s.float || s.prep ? undefined : tm, eds, build, dp: rd.presenter ?? '', chg: chg.has(s.id) };
     return (
       <div
         key={s.id}
@@ -717,7 +790,6 @@ export function RundownView() {
     if (build && ready.some((x) => !x.brk)) items.push({ label: t('Copy the stories to…'), icon: <CopyPlus size={14} />, onClick: () => setCopy(ready.filter((x) => !x.brk).map((x) => x.id)) });
     items.push({ label: t('History'), icon: <HistoryIcon size={14} />, onClick: () => setHist({ title: rd.name }) });
     items.push({ label: t('Media'), icon: <Film size={14} />, onClick: () => setMedia(true) });
-    items.push({ label: t('Print'), icon: <Printer size={14} />, onClick: () => window.print() });
     items.push({ label: t('Export XML'), icon: <Download size={14} />, onClick: () => exportXml(rd, stories) });
     items.push({ label: t('Follow the air'), icon: follow ? <Check size={14} /> : <span style={{ width: 14 }} />, onClick: () => setFollow(!follow) });
     items.push('sep', { note: t('Text size') });
@@ -727,7 +799,7 @@ export function RundownView() {
     openContextMenu({ clientX: r.right - 220, clientY: r.bottom + 4 }, items);
   };
   return (
-    <section className="nr-rd">
+    <section className="nr-rd" style={fixed ? { width: fixed, flex: 'none' } : undefined}>
       <div className="nr-rdhead">
         {picker}
         <b className="nr-print">
@@ -740,12 +812,11 @@ export function RundownView() {
             {rd.air ? <Square size={13} /> : <CircleDot size={13} />} {rd.air ? t('End of broadcast') : t('Go on air')}
           </button>
         )}
-        {!rd.template && (
-          <button type="button" className="nr-chip" title={t('Send to the MOS devices')} disabled={!can('newsroom.rundown')} onClick={() => void send([{ op: 'patchRundown', mos: !rd.mos }])}>
-            <span className={`st-dot ${rd.mos ? 'ok' : 'off'}`} /> MOS
-          </button>
-        )}
-        {rd.room && (
+        {!rd.template && <SendButton rd={rd} stories={stories} />}
+        <button type="button" className="nr-chip" title={t('Print')} onClick={() => setPaper(true)}>
+          <Printer size={13} /> PDF
+        </button>
+        {rd.room && !(rd.mos && rd.sentAt) && (
           <span className="nr-chip who" title={t('Control room')}>
             <SlidersHorizontal size={12} /> {rd.room}
           </span>
@@ -842,6 +913,7 @@ export function RundownView() {
       </div>
       {copy && <CopyDialog ids={copy} onClose={() => setCopy(null)} />}
       {hist && <HistoryDialog story={hist.story} title={hist.title} onClose={() => setHist(null)} />}
+      {paper && <Paper rd={rd} stories={stories} onClose={() => setPaper(false)} />}
       {media && <MediaList stories={stories.filter((x) => !x.prep)} onClose={() => setMedia(false)} />}
       {dialogs}
     </section>
