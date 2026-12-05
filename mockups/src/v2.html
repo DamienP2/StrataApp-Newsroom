@@ -1,0 +1,594 @@
+<title>Newsroom v2</title>
+<style>
+/*CSS*/
+
+/* ---------- Maquette Newsroom v2 : panneaux réglables, onglets MOS, modales d'éléments, pause, PDF, émissions ---------- */
+html:root { color-scheme: dark; }
+html, body { height: 100%; }
+body { overflow: hidden; }
+.mk-scroll { height: 100%; overflow-x: auto; }
+.nr-app { height: 100%; min-width: 1120px; display: flex; flex-direction: column; }
+.st-topbar { position: relative; }
+.nr-title { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.nr-title small { font-weight: 400; color: var(--text-3); font-size: 12.5px; }
+.nr-body { flex: 1; min-height: 0; display: flex; }
+.nr-rail { width: 52px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid var(--line); background: var(--panel); }
+.nr-rail button { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; }
+.nr-rail button:hover { background: var(--panel-2); color: var(--text); }
+.nr-rail button.on { background: var(--accent-soft); color: var(--accent-2); }
+.nr-rail button:disabled { opacity: .45; cursor: default; background: none; }
+.nr-rail .sep { width: 24px; height: 1px; background: var(--line); margin: 4px 0; }
+.nr-main { flex: 1; min-width: 0; display: flex; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* Séparateurs réglables */
+.nr-split { width: 7px; margin: 0 -3px; flex: none; cursor: col-resize; position: relative; z-index: 3; touch-action: none; }
+.nr-split::after { content: ''; position: absolute; inset: 0 3px; background: var(--line); }
+.nr-split:hover::after, .nr-split.on::after { inset: 0 2px; background: var(--text-3); }
+
+/* Conducteur */
+.nr-rd { flex: none; min-width: 0; display: flex; flex-direction: column; container-type: inline-size; }
+.nr-rdhead { display: flex; align-items: center; gap: 8px; padding: 10px 12px; flex-wrap: wrap; }
+.nr-chip { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.nr-chip b { font-weight: 600; } .nr-chip small { color: var(--text-3); }
+.nr-logo { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: #fff; font-size: 8.5px; font-weight: 800; letter-spacing: -.02em; background-size: cover; background-position: center; flex: none; }
+.nr-logo.big { width: 64px; height: 64px; border-radius: 14px; font-size: 21px; }
+.nr-logo.mid { width: 36px; height: 36px; border-radius: 9px; font-size: 12px; }
+.nr-timing { display: flex; gap: 16px; margin-left: auto; font-size: 11px; color: var(--text-3); padding: 0 12px 8px; justify-content: flex-end; }
+.nr-timing div { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.nr-timing b { font: 600 13px var(--mono); color: var(--text); }
+.nr-timing b.over { color: var(--t-red); }
+.nr-table { flex: 1; overflow: auto; border-top: 1px solid var(--line); }
+.nr-row { display: grid; grid-template-columns: 46px 74px minmax(110px, 1fr) 50px 50px 76px 74px; gap: 8px; align-items: center; padding: 0 12px; height: 38px; border-bottom: 1px solid var(--line); font-size: 12.5px; cursor: pointer; }
+.nr-row.h { height: 30px; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); cursor: default; position: sticky; top: 0; background: var(--bg); z-index: 2; }
+.nr-row:not(.h):hover { background: var(--panel-2); }
+.nr-row.sel { background: var(--accent-soft); }
+.nr-row .pg { font: 11.5px var(--mono); color: var(--text-3); }
+.nr-row .slug { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nr-row .r { text-align: right; } .nr-row .over { color: var(--t-red); }
+.nr-els { display: flex; gap: 3px; }
+.nr-el { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); }
+.k-VIDEO { color: var(--t-blue); } .k-CG { color: var(--t-yellow); } .k-LIVE { color: var(--t-red); } .k-AUDIO { color: var(--t-green); } .k-TEXT { color: var(--t-violet); }
+@container (max-width: 620px) { .nr-row { grid-template-columns: 46px minmax(110px, 1fr) 50px 76px 74px; } .nr-row .c-els, .nr-row .c-real { display: none; } }
+@container (max-width: 470px) { .nr-row { grid-template-columns: 40px minmax(90px, 1fr) 50px; } .nr-row .c-hr, .nr-row .c-st { display: none; } }
+.nr-break { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 22px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-2); }
+.nr-break .sp { flex: 1; }
+.nr-bdur { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel-3); color: var(--text); font: 600 11.5px var(--mono); cursor: text; }
+.nr-bdur.zero { color: var(--text-3); }
+.nr-break input { width: 58px; height: 22px; padding: 0 6px; font: 600 11.5px var(--mono); text-align: right; }
+.nr-break .sub { font: 11.5px var(--mono); color: var(--text-3); letter-spacing: 0; min-width: 36px; text-align: right; }
+.nr-rdfoot { display: flex; gap: 6px; padding: 8px 12px; }
+
+/* Sujet */
+.nr-story { flex: 1; min-width: 340px; display: flex; flex-direction: column; container-type: inline-size; }
+@container (max-width: 560px) { .nr-blk { grid-template-columns: 1fr; gap: 2px; } .nr-blk > div:first-child { display: flex; gap: 10px; align-items: baseline; } .nr-item, .nr-hint { margin-left: 0; } }
+.nr-shead { padding: 12px 16px 10px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.nr-shead h2 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; } .nr-shead h2 > span:first-child { flex: 1; }
+.nr-smeta { display: flex; gap: 6px; flex-wrap: wrap; }
+.nr-sbody { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.nr-sbody.drop { background: var(--panel-2); box-shadow: inset 0 0 0 2px var(--line-2); }
+.nr-blk { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: start; }
+.nr-blk input.cam { width: 100%; background: none; border-color: transparent; padding: 2px 0; font-size: 11px; font-weight: 700; letter-spacing: .04em; color: var(--t-violet); text-transform: uppercase; }
+.nr-blk input.cam:hover, .nr-blk input.cam:focus { border-color: var(--line); padding: 2px 5px; }
+.nr-blk small { font: 11px var(--mono); color: var(--text-3); }
+.nr-blk textarea { background: none; border-color: transparent; font-size: 14.5px; line-height: 1.5; resize: none; padding: 2px 6px; field-sizing: content; min-height: 28px; }
+.nr-blk textarea:hover, .nr-blk textarea:focus { border-color: var(--line); }
+.nr-item { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin-left: 108px; }
+.nr-item.todo { border-style: dashed; }
+.nr-item > div { flex: 1; min-width: 0; } .nr-item b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .nr-item small { color: var(--text-3); font-size: 11.5px; }
+.nr-thumb { width: 64px; height: 36px; border-radius: 6px; flex: none; display: grid; place-items: center; background: var(--panel-3); position: relative; overflow: hidden; }
+.nr-thumb small { position: absolute; right: 3px; bottom: 2px; font: 600 10px var(--mono); color: #fff; background: rgba(0, 0, 0, .55); border-radius: 3px; padding: 0 3px; }
+.nr-sfoot { display: flex; gap: 18px; justify-content: flex-end; padding: 9px 16px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--text-3); }
+.nr-sfoot b { font: 600 12.5px var(--mono); color: var(--text); margin-left: 4px; }
+.nr-hint { margin: 6px 0 0 108px; padding: 14px; border: 1px dashed var(--line-2); border-radius: 10px; color: var(--text-3); font-size: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+
+/* Panneau de droite : son contenu, puis son rail d'icônes (un clic sur l'onglet ouvert le replie) */
+.nr-panel { flex: none; min-width: 0; display: flex; background: var(--panel); }
+.nr-pmain { flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+.nr-phead { display: flex; align-items: center; gap: 8px; padding: 12px 12px 4px; font-weight: 600; }
+.nr-phead span { flex: 1; }
+.nr-prail { width: 48px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; }
+.nr-prail button { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; }
+.nr-prail button:hover { background: var(--panel-2); color: var(--text); }
+.nr-prail button.on { background: var(--panel-3); color: var(--text); }
+.nr-prail .sep { width: 22px; height: 1px; background: var(--line); margin: 4px 0; }
+.nr-search { display: flex; align-items: center; gap: 8px; margin: 6px 10px 4px; padding: 0 10px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-3); color: var(--text-3); }
+.nr-search input { flex: 1; border: 0; background: none; padding: 0; }
+.nr-pfilter { padding: 4px 10px 2px; }
+.nr-pbody { flex: 1; overflow: auto; padding: 8px 10px 12px; display: grid; gap: 8px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.nr-pbody.rows { grid-template-columns: 1fr; }
+.nr-card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); overflow: hidden; cursor: grab; display: flex; flex-direction: column; text-align: left; padding: 0; color: inherit; font: inherit; }
+.nr-card:hover { border-color: var(--text-3); }
+.nr-card .cap { display: flex; align-items: center; gap: 6px; padding: 7px 9px; font-size: 12px; font-weight: 600; }
+.nr-card .cap span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nr-card .cap small { font: 11px var(--mono); color: var(--text-3); font-weight: 400; }
+.nr-thumb small.tag { left: 4px; top: 3px; right: auto; bottom: auto; font: 600 9.5px var(--font); padding: 1px 5px; }
+.nr-card .src { font-size: 10.5px; color: var(--text-3); padding: 0 9px 8px; margin-top: -4px; }
+.nr-card.ph { border-style: dashed; background: none; }
+.nr-card.ph .ph-area { aspect-ratio: 16 / 9; display: grid; place-items: center; color: var(--text-3); border-bottom: 1px dashed var(--line-2); }
+.nr-lrow { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); cursor: grab; text-align: left; color: inherit; font: inherit; width: 100%; }
+.nr-lrow:hover { border-color: var(--text-3); }
+.nr-lrow.on { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); cursor: pointer; }
+.nr-lrow.ph { border-style: dashed; background: none; color: var(--text-2); }
+.nr-lrow > div { flex: 1; min-width: 0; display: flex; flex-direction: column; } .nr-lrow b { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .nr-lrow div small { font-size: 10.5px; color: var(--text-3); }
+.nr-lrow > small { color: var(--text-3); font: 11px var(--mono); }
+.nr-item.over { border-color: var(--text); border-style: solid; }
+
+/* Aperçus : habillage et vidéo */
+.gx { aspect-ratio: 16 / 9; width: 100%; position: relative; overflow: hidden; container-type: inline-size; background: linear-gradient(160deg, #3b4a66, #1c2233 55%, #2a2338); color: #fff; }
+.gx .who { position: absolute; left: 6cqw; bottom: 9cqw; display: flex; flex-direction: column; align-items: flex-start; }
+.gx .who b { background: #fff; color: #10131f; font-size: 4.6cqw; font-weight: 700; padding: .8cqw 2.2cqw; white-space: nowrap; }
+.gx .who i { font-style: normal; background: var(--gx, #1d3fae); font-size: 3.1cqw; padding: .6cqw 2.2cqw; white-space: nowrap; }
+.gx .who u { text-decoration: none; background: #e11d48; font-size: 2.6cqw; font-weight: 800; letter-spacing: .08em; padding: .4cqw 1.6cqw; }
+.gx .band { position: absolute; left: 0; right: 0; bottom: 7cqw; background: rgba(255, 255, 255, .96); color: #10131f; padding: 1.6cqw 6cqw; border-left: 2.4cqw solid var(--gx, #1d3fae); }
+.gx .band b { display: block; font-size: 4.6cqw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .gx .band i { font-style: normal; font-size: 3cqw; color: #4a5068; }
+.gx .loc { position: absolute; left: 5cqw; top: 5cqw; background: var(--gx, #1d3fae); font-size: 3cqw; font-weight: 700; letter-spacing: .06em; padding: .8cqw 2cqw; text-transform: uppercase; }
+.gx .quote { position: absolute; inset: 22% 12% auto; background: rgba(12, 14, 24, .78); padding: 3cqw 4cqw; font-size: 3.8cqw; line-height: 1.35; border-left: 1cqw solid #fff; }
+.gx .quote i { display: block; margin-top: 1.6cqw; font-style: normal; font-size: 2.8cqw; color: #c6cbe0; }
+.gx .score { position: absolute; top: 5cqw; left: 50%; transform: translateX(-50%); display: flex; font-size: 3.6cqw; font-weight: 700; white-space: nowrap; }
+.gx .score span { background: #fff; color: #10131f; padding: .8cqw 2.4cqw; } .gx .score b { background: var(--gx, #1d3fae); padding: .8cqw 2cqw; }
+.vp { aspect-ratio: 16 / 9; width: 100%; border-radius: 10px; position: relative; overflow: hidden; display: grid; place-items: center; color: rgba(255, 255, 255, .9); }
+.vp b { position: absolute; left: 12px; top: 10px; font-size: 12px; font-weight: 600; text-shadow: 0 1px 3px #000; }
+.vp .tc { position: absolute; right: 12px; bottom: 10px; font: 600 13px var(--mono); background: rgba(0, 0, 0, .55); padding: 2px 7px; border-radius: 5px; }
+.vp button { width: 56px; height: 56px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .5); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.vp .vu { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 3px; align-items: flex-end; height: 34px; }
+.vp .vu i { width: 5px; background: #4ade80; border-radius: 2px; height: 8%; transition: height .1s; }
+.tl { position: relative; height: 44px; margin-top: 10px; border-radius: 8px; background: var(--panel-3); cursor: pointer; touch-action: none; overflow: hidden; }
+.tl .wave { position: absolute; inset: 6px 0; display: flex; align-items: center; gap: 2px; padding: 0 4px; }
+.tl .wave i { flex: 1; background: var(--text-3); opacity: .45; border-radius: 1px; }
+.tl .cut { position: absolute; top: 0; bottom: 0; background: rgba(5, 6, 10, .62); }
+.tl .hd { position: absolute; top: 0; bottom: 0; width: 12px; margin-left: -6px; cursor: ew-resize; display: grid; place-items: center; }
+.tl .hd::after { content: ''; width: 4px; height: 100%; background: var(--text); border-radius: 2px; }
+.tl .ph { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--live); pointer-events: none; }
+.vctl { display: flex; align-items: center; gap: 8px; margin-top: 10px; } .vctl .sp { flex: 1; } .vctl input[type='range'] { width: 110px; padding: 0; }
+
+/* Modales */
+.st-modal.xl { width: min(1180px, 100%); }
+.st-modal.mid { width: min(620px, 100%); }
+.mk-mbody { display: grid; gap: 18px; min-height: 0; }
+.mk-mbody.c3 { grid-template-columns: 290px minmax(0, 1fr) 290px; }
+.mk-mbody.c2 { grid-template-columns: minmax(0, 1fr) 320px; }
+.mk-list { display: flex; flex-direction: column; gap: 8px; max-height: 62vh; overflow: auto; padding-right: 2px; }
+.mk-list .nr-search { margin: 0; flex: none; }
+.mk-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mk-form { display: flex; flex-direction: column; gap: 12px; }
+.mk-form label { display: flex; flex-direction: column; gap: 5px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
+.mk-form input, .mk-form select { padding: 7px 10px; font-size: 13px; width: 100%; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.mk-prev { border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }
+.mk-live { aspect-ratio: 16 / 9; border-radius: 10px; background: linear-gradient(150deg, #2b3a2f, #151a22); display: grid; place-items: center; color: rgba(255, 255, 255, .85); position: relative; }
+
+/* Émissions */
+.nr-shows { flex: 1; display: flex; min-width: 0; }
+.nr-showlist { width: 300px; flex: none; border-right: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; overflow: auto; }
+.nr-showlist h3 { margin: 2px 4px 6px; font-size: 15px; display: flex; align-items: center; } .nr-showlist h3 span { flex: 1; }
+.nr-showform { flex: 1; overflow: auto; padding: 22px 28px; }
+.nr-showform > div { max-width: 760px; display: flex; flex-direction: column; }
+.nr-set { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.nr-set > span { color: var(--text-2); }
+.nr-set input[type='text'], .nr-set select { padding: 7px 10px; font-size: 13px; width: 100%; max-width: 360px; }
+.nr-days { display: flex; gap: 4px; } .nr-days button, .nr-tog { min-width: 30px; height: 30px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel-3); color: var(--text-3); font: inherit; font-size: 12px; cursor: pointer; }
+.nr-days button.on, .nr-tog.on { color: var(--text); border-color: var(--text-3); background: var(--panel-2); font-weight: 600; }
+.nr-togs { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* Sortie papier */
+.pr-back { position: fixed; inset: 0; z-index: 120; background: rgba(5, 6, 10, .8); overflow: auto; padding: 56px 16px 32px; }
+.pr-bar { position: fixed; top: 12px; right: 16px; display: flex; gap: 8px; z-index: 121; }
+.pr-page { width: min(1120px, 100%); margin: 0 auto; background: #fff; color: #111; padding: 30px 34px 26px; font-size: 11.5px; user-select: text; }
+.pr-top { display: grid; grid-template-columns: auto 1fr auto; gap: 18px; align-items: center; padding-bottom: 12px; border-bottom: 3px solid #111; }
+.pr-top h1 { margin: 0; font-size: 24px; letter-spacing: -.01em; } .pr-top h1 small { display: block; font-size: 11px; font-weight: 600; letter-spacing: .14em; color: #555; }
+.pr-top dl { margin: 0; display: grid; grid-template-columns: auto auto; gap: 2px 12px; font-size: 11px; } .pr-top dt { color: #666; } .pr-top dd { margin: 0; font-weight: 600; text-align: right; }
+.pr-page table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+.pr-page th { font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; text-align: left; padding: 5px 6px; border: 1px solid #111; background: #111; color: #fff; }
+.pr-page td { padding: 6px; border: 1px solid #9aa; vertical-align: top; color: #111; font-size: 11.5px; }
+.pr-page td * { color: inherit; }
+.pr-page td.n, .pr-page th.n { text-align: right; font-family: var(--mono); white-space: nowrap; font-size: 11px; }
+.pr-page td.t b { font-size: 12.5px; } .pr-page td.t small { display: block; color: #555; margin-top: 2px; font-size: 10.5px; }
+.pr-page tr.b td { background: #e4e6ea; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; font-size: 10.5px; border-color: #111; }
+.pr-page td.k { font-weight: 700; font-size: 10.5px; } .pr-page td.o { width: 15%; }
+.pr-foot { display: flex; gap: 26px; justify-content: flex-end; margin-top: 12px; padding-top: 10px; border-top: 3px solid #111; font-size: 11px; color: #555; }
+.pr-foot b { font: 700 14px var(--mono); color: #111; margin-left: 6px; }
+.pr-sign { display: flex; justify-content: space-between; margin-top: 10px; font-size: 10px; color: #777; }
+/* Durée d'un habillage : entrée, tenue, sortie */
+.mk-hold { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.mk-hold > div:first-child { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
+.mk-bar { display: flex; gap: 3px; height: 34px; }
+.mk-bar > span { display: grid; place-items: center; border-radius: 6px; background: var(--panel-3); font-size: 10.5px; color: var(--text-3); white-space: nowrap; padding: 0 6px; }
+.mk-bar > span.h { flex: 1; background: var(--panel-2); border: 1px solid var(--line-2); color: var(--text); }
+.mk-bar > span.h input { width: 64px; height: 24px; padding: 0 6px; text-align: center; font: 600 12px var(--mono); }
+.mk-bar.off > span.h { border-style: dashed; color: var(--text-3); }
+.mk-hold .tot { display: flex; justify-content: flex-end; font-size: 11px; color: var(--text-3); } .mk-hold .tot b { font: 600 12px var(--mono); color: var(--text); margin-left: 6px; }
+.nr-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.nr-chips .c { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 4px 0 10px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--panel-2); font-size: 12.5px; }
+.nr-chips .c button { width: 22px; height: 22px; border: 0; background: none; color: var(--text-3); display: grid; place-items: center; border-radius: 5px; cursor: pointer; } .nr-chips .c button:hover { background: var(--panel-3); color: var(--text); }
+.nr-chips select { width: auto !important; height: 30px; padding: 0 8px !important; }
+
+/* Envoi vers la régie */
+.nr-send { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-3); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.nr-send:hover { background: var(--line); }
+.nr-send small { font-weight: 400; color: var(--text-3); font-family: var(--mono); }
+.nr-send .n { min-width: 18px; height: 18px; border-radius: 9px; background: var(--warn); color: #1a1205; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; padding: 0 4px; }
+.nr-row .chg { color: var(--warn); display: inline-grid; margin-left: 6px; vertical-align: -2px; }
+.mk-sum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.mk-sum div { padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--text-3); }
+.mk-sum b { font: 600 18px var(--mono); color: var(--text); }
+.mk-sum b.warn { color: var(--warn); }
+.mk-sec { display: flex; flex-direction: column; gap: 6px; }
+.mk-sec > span { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
+.mk-dev { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; }
+.mk-dev span:nth-child(2) { flex: 1; } .mk-dev small { color: var(--text-3); }
+.mk-todo { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px dashed var(--line-2); border-radius: 8px; font-size: 12.5px; }
+.mk-todo span { flex: 1; } .mk-todo small { color: var(--text-3); font-family: var(--mono); }
+.mk-log { display: flex; gap: 10px; font-size: 12px; padding: 5px 2px; border-bottom: 1px solid var(--line); } .mk-log small { font-family: var(--mono); color: var(--text-3); width: 62px; flex: none; }
+.mk-modal-body { display: flex; flex-direction: column; gap: 16px; }
+
+</style>
+<div class="mk-scroll"><div id="root"></div></div>
+<script>
+const ICONS = /*ICONS*/{};
+const F_PATH = '/*F*/';
+const ic = (n, s = 16, cls = '') => `<svg class="${cls}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+const F = (s = 22) => `<svg viewBox="93.8 -0.2 52.3 52.95" width="${s}" height="${s}" aria-hidden="true"><path fill="currentColor" d="${F_PATH}"/></svg>`;
+const _icons = ['list-ordered', 'calendar-days', 'rss', 'contact', 'scroll-text', 'clapperboard', 'chevron-down', 'radio', 'user', 'repeat', 'plus', 'history', 'clock', 'film', 'layers', 'mic', 'pencil', 'x', 'search', 'printer', 'play', 'pause', 'volume-2', 'type', 'upload', 'timer', 'arrow-down-to-line', 'send', 'refresh-cw', 'triangle-alert', 'tv', 'panel-right-close', 'circle-dashed'];
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
+const hms = (s) => [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((x) => String(x).padStart(2, '0')).join(':');
+const parse = (v) => { const m = String(v).trim().match(/^(\d+)(?::(\d{1,2}))?$/); return m ? (m[2] === undefined ? Number(m[1]) : Number(m[1]) * 60 + Number(m[2])) : null; };
+
+// ---------- Données ----------
+const KINDS = { TEXT: ['Texte', 'type'], VIDEO: ['Vidéo', 'film'], CG: ['Graphics', 'layers'], AUDIO: ['Son', 'mic'], LIVE: ['Direct', 'radio'] };
+const SRC = { ext: 'Extraits', med: 'Médias' };
+const TPL = {
+  synthe: { name: 'Synthé nom', anim: [1, 1], hold: 5, fields: [['Nom', 'Marc Lenoir'], ['Fonction', 'Présentateur météo']] },
+  bandeau: { name: 'Bandeau titre', anim: [1, 1], hold: 8, fields: [['Titre', 'Vigilance orange'], ['Sous-titre', '12 départements concernés']] },
+  lieu: { name: 'Lieu et date', anim: [1, 1], hold: 4, fields: [['Lieu', 'Brest'], ['Date', 'Ce matin']] },
+  citation: { name: 'Citation', anim: [1, 1], hold: 7, fields: [['Texte', '« Les pluies vont durer jusqu’à jeudi. »'], ['Auteur', 'Météo-France']] },
+  duplex: { name: 'Duplex', anim: [1, 1], hold: 6, fields: [['Nom', 'Sarah Kern'], ['Lieu', 'En direct de Brest']] },
+  score: { name: 'Score', anim: [1, 1], hold: 6, fields: [['Équipe 1', 'Lens'], ['Score 1', '2'], ['Équipe 2', 'Lille'], ['Score 2', '1']] },
+};
+const MEDIA = {
+  VIDEO: [
+    { id: 'e1', src: 'ext', title: 'TRAINS gare du Nord', dur: 52, hue: 215 }, { id: 'm1', src: 'med', title: 'MÉTÉO carte des pluies', dur: 40, hue: 200 },
+    { id: 'e2', src: 'ext', title: 'DERBY résumé du match', dur: 40, hue: 140 }, { id: 'm2', src: 'med', title: 'Archives SNCF 2019', dur: 72, hue: 250 },
+    { id: 'e3', src: 'ext', title: 'INONDATIONS drone', dur: 88, hue: 195 }, { id: 'm3', src: 'med', title: 'Générique JT', dur: 12, hue: 225 },
+    { id: 'e4', src: 'ext', title: 'BUDGET hémicycle', dur: 34, hue: 28 }, { id: 'm4', src: 'med', title: 'Illustration vaccination', dur: 25, hue: 165 },
+  ],
+  AUDIO: [
+    { id: 'a1', src: 'ext', title: 'Ambiance gare du Nord', dur: 30 }, { id: 'a2', src: 'med', title: 'Ambiance pluie', dur: 20 },
+    { id: 'a3', src: 'med', title: 'Jingle météo', dur: 6 }, { id: 'a4', src: 'ext', title: 'Supporters stade Bollaert', dur: 18 }, { id: 'a5', src: 'med', title: 'Virgule', dur: 3 },
+  ],
+  LIVE: [{ id: 'l1', title: 'DUPLEX Brest', sub: 'SRT' }, { id: 'l2', title: 'Plateau 2', sub: 'SDI 3' }, { id: 'l3', title: 'Envoyé spécial Lille', sub: 'NDI' }],
+};
+const PEOPLE = ['Claire Dumont', 'Hugo Maret', 'Inès Fabre', 'Marc Lenoir', 'Sarah Kern'];
+const PLAYERS = ['RecPlay A', 'RecPlay B', 'RecPlay C', 'RecPlay D'];
+const SHOWS = [
+  { id: 'jt20', name: 'JT 20H', bg: '#1d3fae', txt: '20H', start: '20:00', end: '20:15', days: [1, 1, 1, 1, 1, 1, 1], room: 'Régie A', presenters: ['Claire Dumont', 'Marc Lenoir'], tpl: 'Trame JT 20H', gfx: ['synthe', 'bandeau', 'lieu', 'citation', 'duplex'], players: ['RecPlay A', 'RecPlay B'] },
+  { id: 'jt13', name: 'JT 13H', bg: '#b4530a', txt: '13H', start: '13:00', end: '13:30', days: [1, 1, 1, 1, 1, 0, 0], room: 'Régie A', presenters: ['Hugo Maret'], tpl: 'Trame JT 13H', gfx: ['synthe', 'bandeau', 'lieu'], players: ['RecPlay A'] },
+  { id: 'mat', name: 'La Matinale', bg: '#0f7d6c', txt: 'MAT', start: '06:30', end: '09:00', days: [1, 1, 1, 1, 1, 0, 0], room: 'Régie B', presenters: ['Inès Fabre', 'Hugo Maret'], tpl: 'Trame Matinale', gfx: ['synthe', 'bandeau', 'score', 'citation'], players: ['RecPlay C', 'RecPlay D'] },
+];
+const RD = [
+  { id: 'a01', pg: 'A01', slug: 'TITRES', kind: 'PLATEAU', who: 'C. Dumont', plan: 30, real: 30, st: 'ok', els: ['TEXT'] },
+  { id: 'a02', pg: 'A02', slug: 'TRAINS reprise du trafic', kind: 'SUJET', who: 'C. Dumont', plan: 105, real: 52, st: 'ok', els: ['TEXT', 'VIDEO', 'CG'] },
+  { id: 'a03', pg: 'A03', slug: 'TRAINS duplex gare', kind: 'DUPLEX', who: 'C. Dumont', plan: 90, real: 90, st: 'warn', els: ['TEXT', 'LIVE', 'CG'], todo: 1 },
+  { id: 'a04', pg: 'A04', slug: 'BUDGET vote', kind: 'CAM', who: 'C. Dumont', plan: 40, real: 10, st: 'ok', els: ['TEXT'] },
+  { id: 'p1', brk: 1, slug: 'Pub', dur: 150 },
+  { id: 'b01', pg: 'B01', slug: 'INONDATIONS vigilance', kind: 'SUJET', who: 'C. Dumont', plan: 95, real: 88, st: '', els: ['TEXT', 'VIDEO', 'CG'] },
+  { id: 'b02', pg: 'B02', slug: 'VACCINATION', kind: 'BRÈVE', who: 'C. Dumont', plan: 20, real: 9, st: 'warn', els: ['TEXT'] },
+  { id: 'p2', brk: 1, slug: 'Sport et météo', dur: 0 },
+  { id: 'c01', pg: 'C01', slug: 'SPORT derby', kind: 'SUJET', who: 'C. Dumont', plan: 60, real: 48, st: '', els: ['TEXT', 'VIDEO', 'CG'] },
+  { id: 'c02', pg: 'C02', slug: 'MÉTÉO', kind: 'MÉTÉO', who: 'M. Lenoir', plan: 90, real: 0, st: '', els: [] },
+  { id: 'c03', pg: 'C03', slug: 'FIN', kind: 'PLATEAU', who: 'C. Dumont', plan: 15, real: 15, st: 'ok', els: ['TEXT'] },
+];
+const BLOCKS = [
+  { t: 'TEXT', cam: 'CAM 1', text: 'Et tout de suite, la météo de demain, avec Marc.' },
+  { t: 'VIDEO', obj: 'm1', title: 'MÉTÉO carte des pluies', in: 0, out: 40, player: 'RecPlay A' },
+  { t: 'CG', obj: 'synthe', title: 'Marc Lenoir — Présentateur météo', vals: ['Marc Lenoir', 'Présentateur météo'], hold: 5, out: 'Graphics PGM' },
+  { t: 'LIVE', title: 'DUPLEX Brest', dur: 60 },
+  { t: 'AUDIO', obj: 'a2', title: 'Ambiance pluie', in: 0, out: 20 },
+];
+const S = { view: 'rd', sel: 'c02', tab: 'VIDEO', src: '', wRd: 560, wPn: 330, q: '', show: 'jt20', brk: null, print: false, M: null, sent: null, changed: new Set(), log: [] };
+const show = () => SHOWS.find((x) => x.id === S.show);
+const logo = (s, cls = '') => `<span class="nr-logo ${cls}" style="background:${s.img ? `url(${s.img}) center/cover` : s.bg}">${s.img ? '' : esc(s.txt)}</span>`;
+const thumb = (hue) => `background:linear-gradient(140deg,hsl(${hue} 42% 34%),hsl(${(hue + 40) % 360} 38% 16%))`;
+const media = (k, id) => MEDIA[k]?.find((x) => x.id === id);
+const blkSecs = (b) => (b.obj && (b.t === 'VIDEO' || b.t === 'AUDIO') ? b.out - b.in : b.t === 'TEXT' ? Math.round(b.text.split(/\s+/).filter(Boolean).length / 2.6) : b.t === 'CG' ? b.hold || 0 : b.dur || 0);
+const now = () => { const d = new Date(); return [d.getHours(), d.getMinutes(), d.getSeconds()].map((x) => String(x).padStart(2, '0')).join(':'); };
+// Un changement après l'envoi part tout de suite vers la régie ; la ligne le montre.
+function touched(what) { if (!S.sent) return; S.changed.add(S.sel); S.log.unshift([now(), `${RD.find((r) => r.id === S.sel).slug} · ${what}`]); }
+
+// ---------- Habillage ----------
+function gfx(id, v) {
+  const e = v.map(esc);
+  const body = { synthe: `<div class="who"><b>${e[0]}</b><i>${e[1]}</i></div>`, bandeau: `<div class="band"><b>${e[0]}</b><i>${e[1]}</i></div>`, lieu: `<div class="loc">${e[0]} · ${e[1]}</div>`,
+    citation: `<div class="quote">${e[0]}<i>${e[1]}</i></div>`, duplex: `<div class="who"><u>DUPLEX</u><b>${e[0]}</b><i>${e[1]}</i></div>`, score: `<div class="score"><span>${e[0]}</span><b>${e[1]} – ${e[3]}</b><span>${e[2]}</span></div>` }[id];
+  return `<div class="gx" style="--gx:${show().bg}">${body}</div>`;
+}
+
+// ---------- Vues ----------
+function topbar() {
+  const title = S.view === 'rd' ? `${logo(show())} ${esc(show().name)} <small>Sam. 5 déc.</small>` : 'Émissions';
+  return `<nav class="st-topbar"><div class="st-brand"><span class="st-brand-lockup">${F(24)}<span class="st-brand-name">Strata</span><span class="st-brand-module">Newsroom</span></span></div>
+    <div class="nr-title">${title}</div><div class="st-spacer"></div><span class="st-clock">${ic('clock', 13)} Strata <b>17:08:21</b></span>
+    <div class="st-user"><button type="button" class="st-user-btn named"><span class="st-avatar" style="background:#8fa3ff;color:#0b1236">C</span><span class="st-user-name">Camille Roy</span>${ic('chevron-down')}</button></div></nav>`;
+}
+function rail() {
+  const b = (v, i, tip, off) => `<button type="button" class="${S.view === v ? 'on' : ''}" title="${tip}" aria-label="${tip}" ${off ? 'disabled' : `data-a="view" data-v="${v}"`}>${ic(i, 19)}</button>`;
+  return `<aside class="nr-rail">${b('rd', 'list-ordered', 'Conducteur')}${b('', 'calendar-days', 'Planning', 1)}${b('', 'rss', 'Dépêches', 1)}${b('', 'contact', 'Annuaire', 1)}${b('', 'scroll-text', 'Prompteur', 1)}<span class="sep"></span>${b('shows', 'clapperboard', 'Émissions')}</aside>`;
+}
+function rundown() {
+  let t = 20 * 3600, part = 0, rows = '', plan = 0;
+  const subs = {}; let cur = null;
+  for (const r of RD) { if (r.brk) cur = r.id; else if (cur) subs[cur] = (subs[cur] || 0) + (r.real || r.plan); }
+  for (const r of RD) {
+    if (r.brk) {
+      const d = S.brk === r.id ? `<input class="mono" id="brk-in" value="${r.dur ? fmt(r.dur) : ''}" placeholder="0:00" data-brk="${r.id}">` : `<button type="button" class="nr-bdur${r.dur ? '' : ' zero'}" data-a="brk" data-id="${r.id}" title="Durée">${ic('timer', 12)} ${r.dur ? fmt(r.dur) : '0:00'}</button>`;
+      rows += `<div class="nr-break">${ic('repeat', 12)} ${esc(r.slug)} <span class="sp"></span>${d}<span class="sub">${fmt(subs[r.id] || 0)}</span></div>`;
+      t += r.dur; plan += r.dur; continue;
+    }
+    const secs = r.id === 'c02' ? BLOCKS.reduce((a, b) => a + (b.t === 'TEXT' || b.t === 'VIDEO' ? blkSecs(b) : 0), 0) : r.real;
+    const els = r.id === 'c02' ? [...new Set(BLOCKS.map((b) => b.t))] : r.els;
+    const st = { ok: ['ok', 'Validé'], warn: ['warn', 'À relire'], '': ['', 'Brouillon'] }[r.st];
+    const chg = S.changed.has(r.id) ? `<span class="chg" title="Modifié après l’envoi">${ic('refresh-cw', 12)}</span>` : '';
+    rows += `<div class="nr-row${S.sel === r.id ? ' sel' : ''}" data-a="sel" data-id="${r.id}"><span class="pg">${r.pg}</span><span class="nr-els c-els">${els.map((k) => `<span class="nr-el k-${k}">${ic(KINDS[k][1], 11)}</span>`).join('')}</span>
+      <span class="slug">${esc(r.slug)}${chg}</span><span class="mono r">${fmt(r.plan)}</span><span class="mono r c-real${secs > r.plan + 5 ? ' over' : ''}">${fmt(secs)}</span><span class="mono r c-hr">${hms(t)}</span><span class="c-st"><span class="st-badge ${st[0]}">${st[1]}</span></span></div>`;
+    t += secs || r.plan; plan += r.plan; part += secs;
+  }
+  const end = 20 * 3600 + 15 * 60, gap = t - end;
+  const send = S.sent ? `<button type="button" class="nr-send" data-a="sendbox"><span class="st-dot ok"></span> ${esc(S.sent.room)} <small>${S.sent.at}</small>${S.changed.size ? `<span class="n">${S.changed.size}</span>` : ''}</button>` : `<button type="button" class="nr-send" data-a="sendbox">${ic('send', 14)} Envoyer vers la régie</button>`;
+  return `<section class="nr-rd" style="width:${S.wRd}px"><div class="nr-rdhead">
+    <button type="button" class="nr-chip">${logo(show())}<b>${esc(show().name)}</b><small>20:00 – 20:15</small>${ic('chevron-down', 14)}</button>
+    ${send}<button type="button" class="nr-chip" data-a="print" title="PDF">${ic('printer', 14)} PDF</button></div>
+    <div class="nr-timing"><div>Prévu<b>${fmt(plan)}</b></div><div>Réel<b>${fmt(part)}</b></div><div>Écart<b class="${gap > 0 ? 'over' : ''}">${gap > 0 ? '+' : '−'}${fmt(Math.abs(gap))}</b></div><div>Fin<b>${hms(t)}</b></div></div>
+    <div class="nr-table"><div class="nr-row h"><span>Page</span><span class="c-els">Éléments</span><span>Sujet</span><span class="r">Prévu</span><span class="r c-real">Réel</span><span class="r c-hr">Heure</span><span class="c-st">État</span></div>${rows}
+    <div class="nr-rdfoot"><button type="button" class="st-btn small ghost">${ic('plus', 13)} Sujet</button><button type="button" class="st-btn small ghost">${ic('repeat', 13)} Pause</button></div></div></section>`;
+}
+function item(b, i) {
+  const icon = KINDS[b.t][1];
+  const m = b.obj && media(b.t, b.obj);
+  const sub = !b.obj ? KINDS[b.t][0]
+    : b.t === 'VIDEO' ? `${SRC[m.src]} · ${fmt(b.in)} → ${fmt(b.out)} · ${b.player}`
+    : b.t === 'AUDIO' ? `${SRC[m.src]} · ${fmt(b.in)} → ${fmt(b.out)}`
+    : b.t === 'CG' ? `${TPL[b.obj].name} · ${b.hold ? `tenue ${fmt(b.hold)}` : 'sortie manuelle'} · ${b.out}` : m.sub;
+  const d = b.t === 'CG' && !b.hold ? '—' : fmt(blkSecs(b));
+  return `<div class="nr-item${b.obj ? '' : ' todo'}" data-ph="${b.obj ? '' : `${b.t}:${i}`}"><span class="nr-thumb k-${b.t}" ${m?.hue ? `style="${thumb(m.hue)}"` : ''}>${ic(icon, 15)}<small>${d}</small></span><div><b>${esc(b.title)}</b><small>${esc(sub)}</small></div>
+    ${b.obj ? '' : '<span class="st-badge warn">À fournir</span>'}<button type="button" class="st-icon-btn ghost" data-a="edit" data-i="${i}" title="Modifier">${ic('pencil', 15)}</button><button type="button" class="st-icon-btn ghost" data-a="del" data-i="${i}" title="Retirer">${ic('x', 15)}</button></div>`;
+}
+function story() {
+  const r = RD.find((x) => x.id === S.sel);
+  const mine = r.id === 'c02';
+  const blocks = mine ? BLOCKS.map((b, i) => (b.t === 'TEXT' ? `<div class="nr-blk"><div><input class="cam" value="${esc(b.cam)}" placeholder="Consigne" data-cam="${i}"><small>${fmt(blkSecs(b))}</small></div><textarea rows="1" placeholder="Texte lu à l’antenne" data-text="${i}">${esc(b.text)}</textarea></div>` : item(b, i))).join('') : `<div class="nr-blk"><div><input class="cam" value="CAM 1" placeholder="Consigne"><small>0:00</small></div><textarea rows="1" placeholder="Texte lu à l’antenne"></textarea></div>`;
+  const read = mine ? BLOCKS.filter((b) => b.t === 'TEXT').reduce((a, b) => a + blkSecs(b), 0) : 0, clips = mine ? BLOCKS.filter((b) => b.t === 'VIDEO').reduce((a, b) => a + blkSecs(b), 0) : 0;
+  return `<section class="nr-story"><div class="nr-shead"><h2><span>${esc(r.slug)}</span><button type="button" class="st-icon-btn ghost" title="Historique">${ic('history', 15)}</button><span class="st-badge">Brouillon</span></h2>
+    <div class="nr-smeta"><span class="nr-chip">${esc(r.kind)} ${ic('chevron-down', 13)}</span><span class="nr-chip">${ic('user', 13)} ${esc(r.who)}</span><span class="nr-chip">${ic('clock', 13)} Prévu <b class="mono">${fmt(r.plan)}</b></span></div></div>
+    <div class="nr-sbody" id="drop">${blocks}<div class="nr-hint">${ic('arrow-down-to-line', 15)} Glisser un élément ici</div></div>
+    <div class="nr-sfoot"><span>Lecture<b>${fmt(read)}</b></span><span>Clips<b>${fmt(clips)}</b></span><span>Réel<b>${fmt(read + clips)}</b></span><span>Prévu<b>${fmt(r.plan)}</b></span></div></section>`;
+}
+// Les cartes du panneau : la place à fournir d'abord, puis les objets.
+const phCard = (k) => `<button type="button" class="nr-card ph" draggable="true" data-drag="ph:${k}" data-a="ph" data-k="${k}"><span class="ph-area">${ic('circle-dashed', 20)}</span><span class="cap"><span>À fournir</span></span></button>`;
+const phRow = (k) => `<button type="button" class="nr-lrow ph" draggable="true" data-drag="ph:${k}" data-a="ph" data-k="${k}">${ic('circle-dashed', 16)}<div><b>À fournir</b></div></button>`;
+const clipCard = (c) => `<button type="button" class="nr-card" draggable="true" data-drag="obj:VIDEO:${c.id}" data-a="obj" data-k="VIDEO" data-id="${c.id}"><span class="nr-thumb" style="width:100%;height:auto;aspect-ratio:16/9;border-radius:0;${thumb(c.hue)}">${ic('film', 18)}<small class="tag">${SRC[c.src]}</small><small>${fmt(c.dur)}</small></span><span class="cap"><span>${esc(c.title)}</span></span></button>`;
+const tplCard = (id) => `<button type="button" class="nr-card" draggable="true" data-drag="obj:CG:${id}" data-a="obj" data-k="CG" data-id="${id}">${gfx(id, TPL[id].fields.map((f) => f[1]))}<span class="cap"><span>${TPL[id].name}</span></span></button>`;
+const row = (k, x) => `<button type="button" class="nr-lrow" draggable="true" data-drag="obj:${k}:${x.id}" data-a="obj" data-k="${k}" data-id="${x.id}"><i class="k-${k}" style="display:grid">${ic(KINDS[k][1], 15)}</i><div><b>${esc(x.title)}</b><small>${x.src ? SRC[x.src] : x.sub}</small></div>${x.dur ? `<small>${fmt(x.dur)}</small>` : ''}</button>`;
+function panel() {
+  const tabs = ['VIDEO', 'CG', 'AUDIO', 'LIVE'];
+  const railHtml = `<div class="nr-prail">${tabs.map((k) => `<button type="button" class="${S.tab === k ? 'on' : ''}" data-a="tab" data-v="${k}" title="${KINDS[k][0]}" aria-label="${KINDS[k][0]}">${ic(KINDS[k][1], 18)}</button>`).join('')}<span class="sep"></span><button type="button" draggable="true" data-drag="text" data-a="addtext" title="Texte" aria-label="Texte">${ic('type', 18)}</button></div>`;
+  if (!S.tab) return `<aside class="nr-panel">${railHtml}</aside>`;
+  const q = S.q.toLowerCase(), hit = (s) => s.toLowerCase().includes(q), k = S.tab;
+  const filter = k === 'VIDEO' || k === 'AUDIO' ? `<div class="nr-pfilter"><div class="st-segmented">${[['', 'Tout'], ['ext', 'Extraits'], ['med', 'Médias']].map(([v, n]) => `<button type="button" class="${S.src === v ? 'on' : ''}" data-a="src" data-v="${v}">${n}</button>`).join('')}</div></div>` : '';
+  let body, rows = false;
+  if (k === 'VIDEO') body = phCard(k) + MEDIA.VIDEO.filter((c) => (!S.src || c.src === S.src) && hit(c.title)).map(clipCard).join('');
+  else if (k === 'CG') body = phCard(k) + show().gfx.filter((id) => hit(TPL[id].name)).map(tplCard).join('');
+  else { rows = true; body = phRow(k) + MEDIA[k].filter((x) => (!S.src || k === 'LIVE' || x.src === S.src) && hit(x.title)).map((x) => row(k, x)).join(''); }
+  return `<aside class="nr-panel" style="width:${S.wPn + 48}px"><div class="nr-pmain"><div class="nr-phead">${ic(KINDS[k][1], 15)}<span>${KINDS[k][0]}</span><button type="button" class="st-icon-btn ghost" data-a="tab" data-v="${k}" title="Replier">${ic('panel-right-close', 15)}</button></div>
+    <div class="nr-search">${ic('search', 14)}<input id="pq" value="${esc(S.q)}" placeholder="Rechercher"></div>${filter}<div class="nr-pbody${rows ? ' rows' : ''}">${body}</div></div>${railHtml}</aside>`;
+}
+function shows() {
+  const s = show();
+  const set = (label, html) => `<div class="nr-set"><span>${label}</span><div>${html}</div></div>`;
+  const sel = (k, opts) => `<select data-show="${k}">${opts.map((o) => `<option${o === s[k] ? ' selected' : ''}>${o}</option>`).join('')}</select>`;
+  const rest = PEOPLE.filter((p) => !s.presenters.includes(p));
+  return `<div class="nr-shows"><div class="nr-showlist"><h3><span>Émissions</span><button type="button" class="st-icon-btn" data-a="newshow" title="Nouvelle émission">${ic('plus', 15)}</button></h3>
+    ${SHOWS.map((x) => `<button type="button" class="nr-lrow${x.id === s.id ? ' on' : ''}" data-a="show" data-id="${x.id}">${logo(x, 'mid')}<div><b>${esc(x.name)}</b></div><small>${x.start}</small></button>`).join('')}</div>
+    <div class="nr-showform"><div>
+    ${set('Nom', `<input type="text" value="${esc(s.name)}" data-show="name">`)}
+    ${set('Logo', `<div style="display:flex;align-items:center;gap:12px">${logo(s, 'big')}<label class="st-btn small">${ic('upload', 13)} Changer<input type="file" accept="image/*" id="logo-in" hidden></label></div>`)}
+    ${set('Horaire', `<div style="display:flex;gap:8px;align-items:center"><input type="text" class="mono" style="width:90px" value="${s.start}" data-show="start"> – <input type="text" class="mono" style="width:90px" value="${s.end}" data-show="end"></div>`)}
+    ${set('Jours', `<div class="nr-days">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((d, i) => `<button type="button" class="${s.days[i] ? 'on' : ''}" data-a="day" data-i="${i}">${d}</button>`).join('')}</div>`)}
+    ${set('Régie', sel('room', ['Régie A', 'Régie B']))}
+    ${set('Présentateurs', `<div class="nr-chips">${s.presenters.map((p) => `<span class="c">${esc(p)}<button type="button" data-a="unpres" data-v="${esc(p)}" title="Retirer">${ic('x', 13)}</button></span>`).join('')}${rest.length ? `<select id="addpres"><option value="">+ Ajouter</option>${rest.map((p) => `<option>${esc(p)}</option>`).join('')}</select>` : ''}</div>`)}
+    ${set('Modèle de conducteur', sel('tpl', ['Trame JT 20H', 'Trame JT 13H', 'Trame Matinale']))}
+    ${set('Modèles Graphics', `<div class="nr-togs">${Object.entries(TPL).map(([id, t]) => `<button type="button" class="nr-tog${s.gfx.includes(id) ? ' on' : ''}" data-a="gfxtog" data-id="${id}">${t.name}</button>`).join('')}</div>`)}
+    ${set('Lecteurs vidéo', `<div class="nr-togs">${PLAYERS.map((p) => `<button type="button" class="nr-tog${s.players.includes(p) ? ' on' : ''}" data-a="playtog" data-v="${p}">${p}</button>`).join('')}</div>`)}
+    </div></div></div>`;
+}
+
+// ---------- Fenêtre d'un élément : l'objet choisi (aperçu et champs) ou une place à fournir ----------
+function open(kind, o = {}) {
+  const M = { kind, obj: o.obj ?? null, edit: o.edit ?? null, title: '', dur: '', vals: [], in: 0, out: 0, pos: 0, play: false, vol: 70, player: show().players[0] || PLAYERS[0], out2: 'Graphics PGM', place: '—', holdOn: true, hold: 5 };
+  S.M = M;
+  const b = o.block;
+  if (b && (!o.obj || b.obj === o.obj)) Object.assign(M, { title: b.title, dur: b.dur ? fmt(b.dur) : '', vals: [...(b.vals || [])], in: b.in ?? 0, out: b.out ?? 0, player: b.player || M.player, holdOn: b.t !== 'CG' || !!b.hold, hold: b.hold || 5 });
+  else if (M.obj) pick(M.obj);
+  else if (b) Object.assign(M, { title: b.title, dur: b.dur ? fmt(b.dur) : '' });
+  render();
+}
+function pick(id) {
+  const M = S.M; M.obj = id; M.play = false; M.pos = 0;
+  if (M.kind === 'CG') { M.vals = TPL[id].fields.map((f) => f[1]); M.hold = TPL[id].hold; M.holdOn = true; M.title = M.vals.slice(0, 2).join(' — '); return; }
+  const m = media(M.kind, id); M.title = m.title;
+  if (M.kind === 'LIVE') M.dur = M.dur || '1:00'; else Object.assign(M, { in: 0, out: m.dur });
+}
+const total = () => media(S.M.kind, S.M.obj)?.dur ?? 0;
+function preview() {
+  const M = S.M;
+  if (M.kind === 'CG') return `<div class="mk-prev" id="prev">${gfx(M.obj, M.vals)}</div>`;
+  if (M.kind === 'LIVE') return `<div class="mk-live">${ic('radio', 30)}<span class="st-badge ok" style="position:absolute;left:12px;top:12px"><span class="st-dot ok"></span> Signal</span></div>`;
+  const c = media(M.kind, M.obj);
+  const wave = Array.from({ length: 70 }, (_, i) => `<i style="height:${18 + Math.round(Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.31)) * 78)}%"></i>`).join('');
+  const pic = M.kind === 'VIDEO' ? `<div class="vp" style="${thumb(c.hue)}"><b>${esc(c.title)}</b><button type="button" data-a="play" id="plb">${ic('play', 24)}</button><span class="vu" id="vu">${'<i></i>'.repeat(6)}</span><span class="tc" id="tc"></span></div>` : '';
+  return `<div>${pic}<div class="tl" id="tl" style="${M.kind === 'AUDIO' ? 'height:110px;margin-top:0' : ''}"><div class="wave">${wave}</div><div class="cut" id="cutA" style="left:0"></div><div class="cut" id="cutB" style="right:0"></div><div class="hd" id="hdIn" data-hd="in"></div><div class="hd" id="hdOut" data-hd="out"></div><div class="ph" id="ph"></div></div>
+    <div class="vctl"><button type="button" class="st-icon-btn" data-a="play" id="pl">${ic('play', 15)}</button><button type="button" class="st-btn small" data-a="markin">In</button><button type="button" class="st-btn small" data-a="markout">Out</button>${M.kind === 'AUDIO' ? '<span class="mono" id="tc" style="margin-left:6px"></span>' : ''}<span class="sp"></span>${ic('volume-2', 15)}<input type="range" min="0" max="100" value="${M.vol}" id="vol"></div></div>`;
+}
+// La durée d'un habillage : la tenue, entre la fin de l'entrée et le début de la sortie.
+function holdBox() {
+  const M = S.M, a = M.obj ? TPL[M.obj].anim : null;
+  return `<div class="mk-hold"><div><span>Durée</span><label class="st-switch"><input type="checkbox" id="hold-on" ${M.holdOn ? 'checked' : ''}></label></div>
+    <div class="mk-bar${M.holdOn ? '' : ' off'}">${a ? `<span>Entrée ${fmt(a[0])}</span>` : ''}<span class="h">${M.holdOn ? `<input class="mono" id="hold" value="${fmt(M.hold)}">` : 'Sortie manuelle'}</span>${a ? `<span>Sortie ${fmt(a[1])}</span>` : ''}</div>
+    ${M.holdOn && a ? `<div class="tot">Total<b id="hold-tot">${fmt(a[0] + M.hold + a[1])}</b></div>` : ''}</div>`;
+}
+function fields() {
+  const M = S.M, f = (label, html) => `<label>${label}${html}</label>`, opt = (l, v) => l.map((o) => `<option${o === v ? ' selected' : ''}>${o}</option>`).join('');
+  const title = f('Titre', `<input data-m="title" value="${esc(M.title)}">`), dur = f('Durée', `<input class="mono" data-m="dur" value="${esc(M.dur)}" placeholder="1:20">`), player = f('Lecteur', `<select data-m="player">${opt(show().players, M.player)}</select>`);
+  if (!M.obj) {
+    if (M.kind === 'CG') return title + holdBox();
+    return title + dur + (M.kind === 'VIDEO' ? f('Réserver chez', `<select data-m="place">${opt(['—', 'Extraits', 'Médias'], M.place)}</select>`) + player : '');
+  }
+  if (M.kind === 'VIDEO' || M.kind === 'AUDIO') return title + f('In', `<input class="mono" id="f-in" data-m="in">`) + f('Out', `<input class="mono" id="f-out" data-m="out">`) + f('Durée', `<input class="mono" id="f-dur" readonly>`) + (M.kind === 'VIDEO' ? player : '');
+  if (M.kind === 'CG') return TPL[M.obj].fields.map((x, i) => f(x[0], `<input data-val="${i}" value="${esc(M.vals[i] ?? '')}">`)).join('') + holdBox() + f('Sortie', `<select data-m="out2">${opt(['Graphics PGM', 'Graphics 2'], M.out2)}</select>`);
+  return title + dur;
+}
+function modal() {
+  const M = S.M; if (!M) return '';
+  if (M.kind === 'SEND') return sendModal();
+  const [label, icon] = KINDS[M.kind];
+  const body = M.obj ? `<div class="mk-mbody c2"><div>${preview()}</div><div class="mk-form" id="mf">${fields()}</div></div>` : `<div class="mk-form">${fields()}</div>`;
+  return `<div class="st-modal-back"><div class="st-modal ${M.obj ? 'xl' : 'mid'}" role="dialog" aria-label="${label}"><header><span class="k-${M.kind}" style="display:grid">${ic(icon, 17)}</span><h2>${M.obj ? label : `${label} · à fournir`}</h2><button type="button" class="st-icon-btn ghost" data-a="close" title="Fermer">${ic('x', 15)}</button></header>
+    ${body}<footer><button type="button" class="st-btn" data-a="close">Annuler</button><button type="button" class="st-btn primary" data-a="save">${M.edit !== null ? 'Enregistrer' : 'Ajouter'}</button></footer></div></div>`;
+}
+// L'envoi vers la régie : ce qui part, les appareils, ce qui manque ; une fois envoyé, les changements suivent seuls.
+function sendModal() {
+  const M = S.M, s = show();
+  const stories = RD.filter((r) => !r.brk).length, items = RD.filter((r) => !r.brk && r.id !== 'c02').reduce((a, r) => a + r.els.filter((k) => k !== 'TEXT').length, 0) + BLOCKS.filter((b) => b.t !== 'TEXT').length;
+  const todo = [...BLOCKS.filter((b) => b.t !== 'TEXT' && !b.obj).map((b) => ['C02', b.title, KINDS[b.t][1]]), ['A03', 'TRAINS duplex gare · Direct', 'radio']];
+  const devs = [['Graphics PGM', 'layers', 'ok', 'Graphics'], ['RecPlay A', 'tv', 'ok', 'RecPlay'], ['RecPlay B', 'tv', 'ok', 'RecPlay'], ['Extraits', 'film', 'ok', 'LiveCut']];
+  const info = `<div class="mk-sum"><div>Sujets<b>${stories}</b></div><div>Éléments<b>${items}</b></div><div>À fournir<b class="${todo.length ? 'warn' : ''}">${todo.length}</b></div><div>Antenne<b>${s.start}</b></div></div>
+    <div class="mk-form"><label>Régie<select data-m="room">${['Régie A', 'Régie B'].map((r) => `<option${r === M.room ? ' selected' : ''}>${r}</option>`).join('')}</select></label></div>
+    <div class="mk-sec"><span>Appareils</span>${devs.map(([n, i, st, p]) => `<div class="mk-dev">${ic(i, 15)}<span>${n}</span><small>${p}</small><span class="st-dot ${st}"></span></div>`).join('')}</div>
+    ${todo.length ? `<div class="mk-sec"><span>À fournir</span>${todo.map(([pg, t, i]) => `<div class="mk-todo">${ic(i, 14)}<span>${esc(t)}</span><small>${pg}</small></div>`).join('')}</div>` : ''}`;
+  const log = S.sent ? `<div class="mk-sec"><span>Changements envoyés</span>${S.log.length ? S.log.slice(0, 8).map(([t, x]) => `<div class="mk-log"><small>${t}</small>${esc(x)}</div>`).join('') : `<div class="mk-log"><small>${S.sent.at}</small>Conducteur envoyé</div>`}</div>` : '';
+  const foot = S.sent ? `<button type="button" class="st-btn danger" data-a="unsend">Retirer de la régie</button><span class="st-spacer"></span><button type="button" class="st-btn" data-a="close">Fermer</button><button type="button" class="st-btn primary" data-a="resend">${ic('refresh-cw', 14)} Renvoyer tout</button>`
+    : `<button type="button" class="st-btn" data-a="close">Annuler</button><button type="button" class="st-btn primary" data-a="dosend">${ic('send', 14)} Envoyer</button>`;
+  return `<div class="st-modal-back"><div class="st-modal mid" role="dialog"><header>${ic('send', 16)}<h2>${S.sent ? `En régie · ${esc(S.sent.room)}` : 'Envoyer vers la régie'}</h2><button type="button" class="st-icon-btn ghost" data-a="close" title="Fermer">${ic('x', 15)}</button></header>
+    <div class="mk-modal-body">${S.sent ? log : info}</div><footer>${foot}</footer></div></div>`;
+}
+// Le lecteur : repères In et Out, tête de lecture, écoute.
+function video() {
+  const M = S.M; if (!M || !M.obj || !['VIDEO', 'AUDIO'].includes(M.kind)) return;
+  const n = total(), $ = (id) => document.getElementById(id), pc = (v) => `${(v / n) * 100}%`;
+  $('cutA').style.width = pc(M.in); $('cutB').style.width = pc(n - M.out); $('hdIn').style.left = pc(M.in); $('hdOut').style.left = pc(M.out);
+  if (document.activeElement !== $('f-in')) $('f-in').value = fmt(M.in); if (document.activeElement !== $('f-out')) $('f-out').value = fmt(M.out); $('f-dur').value = fmt(M.out - M.in);
+  $('tc').textContent = `${fmt(M.pos)} / ${fmt(n)}`;
+  if (M.kind === 'VIDEO') { $('plb').innerHTML = ic(M.play ? 'pause' : 'play', 24); [...$('vu').children].forEach((b, i) => (b.style.height = M.play ? `${Math.max(8, (M.vol / 100) * (30 + Math.abs(Math.sin(M.pos * 9 + i * 1.3)) * 70))}%` : '8%')); }
+  $('ph').style.left = pc(M.pos); $('pl').innerHTML = ic(M.play ? 'pause' : 'play', 15);
+}
+setInterval(() => { const M = S.M; if (!M?.play) return; M.pos = Math.min(M.out, M.pos + 0.25); if (M.pos >= M.out) M.play = false; video(); }, 250);
+
+// ---------- Conducteur papier ----------
+function paper() {
+  const s = show(); let t = 20 * 3600, cum = 0, n = 0, rows = '';
+  const src = { TEXT: '', VIDEO: 'VID', CG: 'GFX', LIVE: 'DIR', AUDIO: 'SON' };
+  for (const r of RD) {
+    if (r.brk) { rows += `<tr class="b"><td colspan="6">${esc(r.slug)}</td><td class="n">${r.dur ? fmt(r.dur) : ''}</td><td class="n">${fmt(cum + r.dur)}</td><td class="n">${hms(t)}</td><td></td></tr>`; t += r.dur; cum += r.dur; continue; }
+    const els = (r.id === 'c02' ? [...new Set(BLOCKS.map((b) => b.t))] : r.els).map((k) => src[k]).filter(Boolean).join(' · ');
+    const detail = r.id === 'c02' ? BLOCKS.filter((b) => b.t !== 'TEXT').map((b) => esc(b.title)).join(' / ') : '';
+    rows += `<tr><td class="n">${++n}</td><td class="n">${r.pg}</td><td class="t"><b>${esc(r.slug)}</b>${detail ? `<small>${detail}</small>` : ''}</td><td class="k">${esc(r.kind)}</td><td>${esc(r.who)}</td><td class="k">${els}</td><td class="n">${fmt(r.plan)}</td><td class="n">${fmt(cum + r.plan)}</td><td class="n">${hms(t)}</td><td class="o"></td></tr>`;
+    t += r.plan; cum += r.plan;
+  }
+  return `<div class="pr-back"><div class="pr-bar"><button type="button" class="st-btn" data-a="print">${ic('x', 14)} Fermer</button></div><div class="pr-page">
+    <div class="pr-top">${logo(s, 'big')}<h1><small>CONDUCTEUR</small>${esc(s.name)}</h1><dl><dt>Date</dt><dd>Samedi 5 décembre 2026</dd><dt>Antenne</dt><dd>20:00:00 – 20:15:00</dd><dt>Régie</dt><dd>${esc(s.room)}</dd><dt>Présentation</dt><dd>${esc(s.presenters.join(', '))}</dd></dl></div>
+    <table><thead><tr><th class="n">N°</th><th class="n">Page</th><th>Sujet</th><th>Type</th><th>Présentation</th><th>Sources</th><th class="n">Durée</th><th class="n">Cumul</th><th class="n">Heure</th><th>Observations</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="pr-foot"><span>Total<b>${fmt(cum)}</b></span><span>Fin prévue<b>${hms(t)}</b></span><span>Écart<b>${t > 20 * 3600 + 900 ? '+' : '−'}${fmt(Math.abs(t - 20 * 3600 - 900))}</b></span></div>
+    <div class="pr-sign"><span>Strata Newsroom · imprimé le 05/12/2026 à 17:08 par Camille Roy</span><span>1 / 1</span></div></div></div>`;
+}
+
+// ---------- Rendu et gestes ----------
+function render() {
+  const main = S.view === 'rd' ? `${rundown()}<div class="nr-split" data-split="rd"></div>${story()}${S.tab ? '<div class="nr-split" data-split="pn"></div>' : ''}${panel()}` : shows();
+  document.getElementById('root').innerHTML = `<div class="nr-app">${topbar()}<div class="nr-body">${rail()}<div class="nr-main">${main}</div></div></div>${modal()}${S.print ? paper() : ''}`;
+  video();
+  document.getElementById('brk-in')?.select();
+}
+function put(b, at) { S.sel = 'c02'; if (at === null || at === undefined) BLOCKS.push(b); else BLOCKS[at] = b; touched(at === null || at === undefined ? `${KINDS[b.t][0]} ajouté` : `${KINDS[b.t][0]} modifié`); }
+const ACT = {
+  view: (d) => { S.view = d.v; }, sel: (d) => { S.sel = d.id; }, print: () => { S.print = !S.print; },
+  tab: (d) => { S.tab = S.tab === d.v ? null : d.v; S.q = ''; S.src = ''; }, src: (d) => { S.src = d.v; },
+  brk: (d) => { S.brk = d.id; },
+  addtext: () => { S.sel = 'c02'; BLOCKS.push({ t: 'TEXT', cam: '', text: '' }); touched('texte ajouté'); },
+  ph: (d) => open(d.k), obj: (d) => open(d.k, { obj: d.id }),
+  edit: (d) => { const b = BLOCKS[d.i]; open(b.t, { edit: Number(d.i), block: b, obj: b.obj }); return true; },
+  del: (d) => { const b = BLOCKS.splice(d.i, 1)[0]; touched(`${KINDS[b.t][0]} retiré`); }, close: () => { S.M = null; },
+  play: () => { const M = S.M; M.play = !M.play; if (M.play && (M.pos >= M.out || M.pos < M.in)) M.pos = M.in; video(); return true; },
+  markin: () => { S.M.in = Math.min(S.M.pos, S.M.out - 1); video(); return true; }, markout: () => { S.M.out = Math.max(S.M.pos, S.M.in + 1); video(); return true; },
+  save: () => {
+    const M = S.M, secs = parse(M.dur) ?? 0, hold = M.holdOn ? M.hold : 0;
+    const b = !M.obj ? (M.kind === 'CG' ? { t: 'CG', title: M.title || 'Graphics', hold } : { t: M.kind, title: M.title || KINDS[M.kind][0], dur: secs })
+      : M.kind === 'VIDEO' ? { t: 'VIDEO', obj: M.obj, title: M.title, in: M.in, out: M.out, player: M.player }
+      : M.kind === 'AUDIO' ? { t: 'AUDIO', obj: M.obj, title: M.title, in: M.in, out: M.out }
+      : M.kind === 'CG' ? { t: 'CG', obj: M.obj, title: M.vals.slice(0, 2).join(' — '), vals: M.vals, hold, out: M.out2 } : { t: 'LIVE', obj: M.obj, title: M.title, dur: secs };
+    put(b, M.edit); S.M = null;
+  },
+  sendbox: () => { S.M = { kind: 'SEND', room: show().room }; },
+  dosend: () => { S.sent = { room: S.M.room, at: now().slice(0, 5) }; S.changed.clear(); S.log = []; S.M = null; },
+  resend: () => { S.changed.clear(); S.log.unshift([now(), 'Conducteur renvoyé en entier']); },
+  unsend: () => { S.sent = null; S.changed.clear(); S.log = []; S.M = null; },
+  show: (d) => { S.show = d.id; }, day: (d) => { show().days[d.i] ^= 1; },
+  gfxtog: (d) => { const g = show().gfx, i = g.indexOf(d.id); if (i < 0) g.push(d.id); else g.splice(i, 1); },
+  playtog: (d) => { const g = show().players, i = g.indexOf(d.v); if (i < 0) g.push(d.v); else g.splice(i, 1); },
+  unpres: (d) => { show().presenters = show().presenters.filter((p) => p !== d.v); },
+  newshow: () => { const id = `s${SHOWS.length}`; SHOWS.push({ id, name: 'Nouvelle émission', bg: '#4b5166', txt: 'NEW', start: '12:00', end: '12:30', days: [1, 1, 1, 1, 1, 0, 0], room: 'Régie A', presenters: [], tpl: 'Trame JT 20H', gfx: ['synthe'], players: ['RecPlay A'] }); S.show = id; },
+};
+document.addEventListener('click', (e) => { const a = e.target.closest('[data-a]'); if (!a || !ACT[a.dataset.a]) return; if (ACT[a.dataset.a](a.dataset) !== true) render(); });
+document.addEventListener('input', (e) => {
+  const el = e.target, d = el.dataset, M = S.M;
+  if (el.id === 'pq') { S.q = el.value; render(); const i = document.getElementById('pq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  else if (el.id === 'vol') { M.vol = Number(el.value); }
+  else if (el.id === 'hold') { const v = parse(el.value); if (v !== null) { M.hold = v; const t = document.getElementById('hold-tot'); if (t && M.obj) t.textContent = fmt(TPL[M.obj].anim[0] + v + TPL[M.obj].anim[1]); } }
+  else if (d.val !== undefined) { M.vals[d.val] = el.value; document.getElementById('prev').innerHTML = gfx(M.obj, M.vals); }
+  else if (d.m === 'in' || d.m === 'out') { const v = parse(el.value); if (v !== null) { if (d.m === 'in') M.in = Math.max(0, Math.min(v, M.out - 1)); else M.out = Math.min(total(), Math.max(v, M.in + 1)); video(); } }
+  else if (d.m) M[d.m] = el.value;
+  else if (d.text !== undefined) BLOCKS[d.text].text = el.value;
+  else if (d.cam !== undefined) BLOCKS[d.cam].cam = el.value;
+  else if (d.show && el.tagName === 'INPUT') show()[d.show] = el.value;
+});
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.id === 'hold-on') { S.M.holdOn = el.checked; render(); }
+  else if (el.id === 'addpres' && el.value) { show().presenters.push(el.value); render(); }
+  else if (el.dataset.show) { show()[el.dataset.show] = el.value; render(); }
+  else if (el.dataset.brk) { const v = parse(el.value || '0'); if (v !== null) RD.find((r) => r.id === el.dataset.brk).dur = v; S.brk = null; render(); }
+  else if (el.dataset.text !== undefined) { touched('texte modifié'); render(); }
+  else if (el.id === 'logo-in' && el.files[0]) { const fr = new FileReader(); fr.onload = () => { show().img = fr.result; render(); }; fr.readAsDataURL(el.files[0]); }
+});
+document.addEventListener('focusout', (e) => { if (e.target.dataset?.brk && S.brk) { const v = parse(e.target.value || '0'); if (v !== null) RD.find((r) => r.id === e.target.dataset.brk).dur = v; S.brk = null; render(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset?.brk) e.target.blur(); if (e.key === 'Escape') { if (S.M) { S.M = null; render(); } else if (S.print) { S.print = false; render(); } } });
+// Glisser du panneau : sur le sujet (nouvel élément) ou sur une place à fournir du même type (la remplit).
+let dragging = '';
+document.addEventListener('dragstart', (e) => { const c = e.target.closest?.('[data-drag]'); if (c) { dragging = c.dataset.drag; e.dataTransfer.setData('text/plain', dragging); e.dataTransfer.effectAllowed = 'copy'; } });
+const target = (e) => { const ph = e.target.closest?.('[data-ph]'); const [what, k] = dragging.split(':'); if (ph?.dataset.ph && what === 'obj' && ph.dataset.ph.startsWith(`${k}:`)) return ph; return e.target.closest?.('#drop'); };
+document.addEventListener('dragover', (e) => { const z = target(e); document.querySelectorAll('.over, .drop').forEach((x) => x !== z && x.classList.remove('over', 'drop')); if (z && !S.M) { e.preventDefault(); z.classList.add(z.id === 'drop' ? 'drop' : 'over'); } });
+document.addEventListener('drop', (e) => {
+  const z = target(e); if (!z || S.M) return; e.preventDefault();
+  const [what, k, id] = dragging.split(':');
+  if (z.dataset.ph) { const i = Number(z.dataset.ph.split(':')[1]); return open(k, { obj: id, edit: i, block: BLOCKS[i] }); }
+  if (what === 'text') ACT.addtext(); else if (what === 'ph') return open(k); else if (what === 'obj') return open(k, { obj: id });
+  render();
+});
+document.addEventListener('dragend', () => document.querySelectorAll('.over, .drop').forEach((x) => x.classList.remove('over', 'drop')));
+// Séparateurs et repères du lecteur.
+document.addEventListener('pointerdown', (e) => {
+  const sp = e.target.closest('.nr-split'), hd = e.target.closest('.hd'), tl = e.target.closest('#tl');
+  if (sp) {
+    const which = sp.dataset.split, x0 = e.clientX, w0 = which === 'rd' ? S.wRd : S.wPn, main = document.querySelector('.nr-main').clientWidth, pn = S.tab ? S.wPn + 48 : 48;
+    sp.classList.add('on'); sp.setPointerCapture(e.pointerId);
+    const move = (ev) => { const dx = ev.clientX - x0; if (which === 'rd') { S.wRd = Math.max(260, Math.min(main - pn - 320, w0 + dx)); document.querySelector('.nr-rd').style.width = `${S.wRd}px`; } else { S.wPn = Math.max(220, Math.min(main - S.wRd - 368, w0 - dx)); document.querySelector('.nr-panel').style.width = `${S.wPn + 48}px`; } };
+    const up = () => { sp.classList.remove('on'); sp.removeEventListener('pointermove', move); sp.removeEventListener('pointerup', up); };
+    sp.addEventListener('pointermove', move); sp.addEventListener('pointerup', up); e.preventDefault();
+  } else if (tl && S.M) {
+    const M = S.M, n = total(), r = tl.getBoundingClientRect(), at = (ev) => Math.round(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * n), which = hd?.dataset.hd;
+    const set = (ev) => { const v = at(ev); if (which === 'in') M.in = Math.min(v, M.out - 1); else if (which === 'out') M.out = Math.max(v, M.in + 1); else M.pos = v; video(); };
+    tl.setPointerCapture(e.pointerId); set(e);
+    const up = () => { tl.removeEventListener('pointermove', set); tl.removeEventListener('pointerup', up); };
+    tl.addEventListener('pointermove', set); tl.addEventListener('pointerup', up); e.preventDefault();
+  }
+});
+render();
+</script>
