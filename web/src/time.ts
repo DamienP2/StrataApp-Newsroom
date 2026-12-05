@@ -16,8 +16,14 @@ export const actual = (s: Story, rate: number) => (s.blocks ?? []).reduce((n, b)
 /** La durée comptée : le texte, sinon le prévu. */
 export const est = (s: Story, rate: number) => actual(s, rate) || s.plan;
 
-/** Ce qui compte dans le minutage : ni pauses ni sujets hors antenne. */
-export const onAir = (s: Story) => !s.brk && !s.float;
+/** Ce qui compte dans le minutage : ni pauses, ni sujets hors antenne, ni en préparation. */
+export const onAir = (s: Story) => !s.brk && !s.float && !s.prep;
+
+/** La durée lue d'un sujet (s). */
+export const speakSecs = (s: Story, rate: number) => (s.blocks ?? []).reduce((n, b) => n + (b.kind === 'text' ? readSecs(b.text, rate) : 0), 0);
+
+/** La durée de ses éléments (s). */
+export const clipSecs = (s: Story) => (s.blocks ?? []).reduce((n, b) => n + (b.kind === 'mos' ? mosSecs(b) : 0), 0);
 
 /** m:ss (avec signe si demandé). */
 export function fmt(sec: number, sign = false): string {

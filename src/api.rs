@@ -28,6 +28,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/rundowns", get(list).post(create))
         .route("/api/rundowns/{id}", get(one).delete(remove))
         .route("/api/rundowns/{id}/ops", post(ops))
+        .route("/api/rundowns/{id}/history", get(history))
+        .route("/api/rundowns/{id}/copy", post(copy))
         .route("/api/ws", get(hub::ws))
         .route("/api/mos", get(mos))
         .route("/api/mos/objects", get(mos_objects))
@@ -194,6 +196,48 @@ async fn ops(
         return Err((StatusCode::BAD_REQUEST, "1 to 200 changes at a time".into()));
     }
     Ok(Json(s.hub.apply(&me, &id, b.ops)?))
+}
+
+#[derive(Deserialize)]
+struct HistQ {
+    #[serde(default)]
+    story: Option<String>,
+}
+
+async fn history(
+    State(s): State<Arc<App>>,
+    me: User,
+    Path(id): Path<String>,
+    Query(q): Query<HistQ>,
+) -> ApiResult<Json<Value>> {
+    need(&me, "newsroom.access")?;
+    let story = q.story.filter(|x| !x.is_empty());
+    Ok(Json(
+        json!({ "entries": s.hub.history(&id, story.as_deref())? }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct CopyB {
+    /// Le conducteur d'où viennent les sujets.
+    from: String,
+    stories: Vec<String>,
+}
+
+/// Recopie des sujets de `from` à la fin du conducteur `id`.
+async fn copy(
+    State(s): State<Arc<App>>,
+    me: User,
+    Path(id): Path<String>,
+    Json(b): Json<CopyB>,
+) -> ApiResult<Json<Value>> {
+    need(&me, "newsroom.access")?;
+    if b.stories.is_empty() || b.stories.len() > 500 {
+        return Err((StatusCode::BAD_REQUEST, "1 to 500 stories at a time".into()));
+    }
+    Ok(Json(
+        json!({ "copied": s.hub.copy(&me, &id, &b.from, &b.stories)? }),
+    ))
 }
 
 #[cfg(test)]

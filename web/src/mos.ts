@@ -86,7 +86,24 @@ export function pluginFor(b: Block): Plugin | undefined {
   const list = useMos.getState().info?.plugins ?? [];
   if (!m) return undefined;
   const app = m.objId.split(':')[0];
-  return list.find((p) => p.mosId === m.mosId && p.app && p.app === app) ?? list.find((p) => p.mosId === m.mosId && !p.app);
+  return (
+    list.find((p) => p.mosId === m.mosId && p.app && p.app === app) ??
+    list.find((p) => p.mosId === m.mosId && !p.app) ??
+    list.find((p) => p.app && p.app === app)
+  );
+}
+
+/** Le MOS ID d'un plugin donné à un élément qui n'en a pas (sans lui, l'élément ne part vers aucun appareil). */
+export function withMosId(xml: string, mosId: string): string {
+  const i = xml.search(/<item[\s>]/);
+  if (!mosId || i < 0) return xml;
+  const head = xml.slice(0, i);
+  let item = xml.slice(i);
+  if (/<mosID>\s*[^<\s]/.test(item)) return xml;
+  const tag = `<mosID>${esc(mosId)}</mosID>`;
+  if (/<mosID\s*\/>|<mosID>\s*<\/mosID>/.test(item)) item = item.replace(/<mosID\s*\/>|<mosID>\s*<\/mosID>/, tag);
+  else item = item.replace(/(<\/objID>)/, `$1${tag}`);
+  return head + item;
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

@@ -442,7 +442,7 @@ pub fn ro_body(tag: &str, d: &Doc, mos_id: &str) -> String {
         hms(r.start),
         hms(r.end.saturating_sub(r.start))
     );
-    for s in d.ordered().into_iter().filter(|s| !s.brk && !s.float) {
+    for s in d.ordered().into_iter().filter(|s| s.timed()) {
         out.push_str(&format!(
             "<story><storyID>{}</storyID><storySlug>{}</storySlug>",
             esc(&s.id),
@@ -975,6 +975,7 @@ mod tests {
                     start: None,
                     end: None,
                     mos: Some(true),
+                    presenter: None,
                 }],
             )
             .unwrap();
@@ -1051,6 +1052,7 @@ mod tests {
                     start: None,
                     end: None,
                     mos: Some(false),
+                    presenter: None,
                 }],
             )
             .unwrap();

@@ -33,6 +33,8 @@ pub struct Rundown {
     pub air: Option<Air>,
     /// Un modèle (une trame à reprendre, sans jour) : jamais à l'antenne ni aux appareils MOS.
     pub template: bool,
+    /// Le présentateur donné aux nouveaux sujets.
+    pub presenter: String,
 }
 
 /// Le sujet à l'antenne et depuis quand (ms Unix, heure du serveur).
@@ -61,10 +63,21 @@ pub struct Story {
     pub float: bool,
     /// Une pause : seul `slug` compte.
     pub brk: bool,
+    /// En préparation : sous l'ordre de passage, ni minuté, ni à l'antenne, ni aux appareils MOS.
+    pub prep: bool,
+    /// Le journaliste chargé du sujet (nom montré).
+    pub assignee: String,
     pub blocks: Vec<Block>,
     pub updated: u64,
     /// Le dernier à l'avoir changé (nom montré).
     pub by: String,
+}
+
+impl Story {
+    /// Compté dans le minutage et à l'antenne : ni pause, ni hors minutage, ni en préparation.
+    pub fn timed(&self) -> bool {
+        !self.brk && !self.float && !self.prep
+    }
 }
 
 /// Un morceau d'un sujet : la consigne (caméra, plateau) et le texte lu, ou un élément MOS (ce
@@ -82,7 +95,7 @@ pub struct Block {
 }
 
 /// Les champs d'un sujet qu'on change ; ceux qui manquent restent.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StoryFields {
     pub slug: Option<String>,
@@ -91,6 +104,8 @@ pub struct StoryFields {
     pub plan: Option<u32>,
     pub status: Option<String>,
     pub float: Option<bool>,
+    pub prep: Option<bool>,
+    pub assignee: Option<String>,
 }
 
 /// Un changement demandé par quelqu'un.
@@ -202,6 +217,8 @@ pub enum Op {
         end: Option<u32>,
         #[serde(default)]
         mos: Option<bool>,
+        #[serde(default)]
+        presenter: Option<String>,
     },
     /// L'antenne commence au premier sujet compté.
     AirStart,
@@ -238,6 +255,7 @@ impl Op {
             Op::PatchStory { fields, .. } if fields.status.as_deref() == Some("ok") => {
                 Need::Validate
             }
+            Op::PatchStory { fields, .. } if fields.prep.is_some() => Need::Rundown,
             Op::AirStart | Op::AirNext | Op::AirSet { .. } | Op::AirStop => Need::Air,
             _ => Need::Write,
         }
@@ -275,7 +293,7 @@ const ELEMENTS: [&str; 4] = ["VIDEO", "CG", "LIVE", "AUDIO"];
 const MAX_FIELD: usize = 120;
 const MAX_TEXT: usize = 100_000;
 const MAX_BLOCKS: usize = 400;
-const MAX_STORIES: usize = 1000;
+pub const MAX_STORIES: usize = 1000;
 
 fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
@@ -325,7 +343,7 @@ impl Doc {
     pub fn on_air(&self) -> Vec<String> {
         self.ordered()
             .into_iter()
-            .filter(|s| !s.brk && !s.float)
+            .filter(|s| s.timed())
             .map(|s| s.id.clone())
             .collect()
     }
@@ -381,7 +399,14 @@ impl Doc {
                     rundown: self.rundown.id.clone(),
                     slug: cut(slug.trim(), MAX_SLUG),
                     kind: cut(kind.trim(), MAX_FIELD),
-                    presenter: cut(presenter.trim(), MAX_FIELD),
+                    presenter: cut(
+                        if presenter.trim().is_empty() {
+                            self.rundown.presenter.as_str()
+                        } else {
+                            presenter.trim()
+                        },
+                        MAX_FIELD,
+                    ),
                     plan: plan.min(24 * 3600),
                     status: "draft".into(),
                     brk,
@@ -437,6 +462,12 @@ impl Doc {
                 }
                 if let Some(v) = fields.float {
                     s.float = v;
+                }
+                if let Some(v) = fields.prep {
+                    s.prep = v && !s.brk;
+                }
+                if let Some(v) = fields.assignee {
+                    s.assignee = cut(v.trim(), MAX_FIELD);
                 }
                 touch(s);
                 ch.stories.push(id);
@@ -649,8 +680,12 @@ impl Doc {
                 start,
                 end,
                 mos,
+                presenter,
             } => {
                 let r = &mut self.rundown;
+                if let Some(v) = presenter {
+                    r.presenter = cut(v.trim(), MAX_FIELD);
+                }
                 if let Some(v) = name {
                     let v = cut(v.trim(), MAX_FIELD);
                     if v.is_empty() {
@@ -950,6 +985,7 @@ mod tests {
                 start: None,
                 end: None,
                 mos: Some(true),
+                presenter: None,
             },
             "a",
         )

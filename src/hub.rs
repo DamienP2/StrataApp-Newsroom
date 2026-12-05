@@ -24,7 +24,7 @@ use std::{
 use tokio::sync::{broadcast, watch};
 
 use crate::{
-    model::{new_id, valid_day, Block, Change, Doc, Need, Op, Rundown},
+    model::{new_id, valid_day, Block, Change, Doc, Need, Op, Rundown, Story},
     store::{RundownInfo, Store},
     user::User,
     ApiResult, App,
@@ -219,6 +219,11 @@ impl Hub {
         self.inner.lock().unwrap().store.list(from).map_err(db)
     }
 
+    #[cfg(test)]
+    pub fn doc(&self, id: &str) -> ApiResult<Doc> {
+        Ok(self.inner.lock().unwrap().doc(id)?.clone())
+    }
+
     pub fn get(&self, id: &str) -> ApiResult<Value> {
         let mut g = self.inner.lock().unwrap();
         Ok(doc_json(g.doc(id)?))
@@ -255,34 +260,26 @@ impl Hub {
         // Les sujets d'un autre conducteur, repris comme brouillons.
         if let Some(from) = n.from.filter(|f| !f.is_empty()) {
             let src = g.doc(&from)?.clone();
+            doc.rundown.presenter = src.rundown.presenter.clone();
             for s in src.ordered() {
-                let mut c = s.clone();
-                c.id = new_id("s");
-                c.rundown = doc.rundown.id.clone();
-                c.status = "draft".into();
-                c.updated = now;
-                c.by = me.shown().to_string();
-                c.blocks = c
-                    .blocks
-                    .into_iter()
-                    .map(|mut b| {
-                        if let Some(m) = b.mos.as_mut() {
-                            m.status.clear();
-                        }
-                        Block {
-                            id: new_id("b"),
-                            ..b
-                        }
-                    })
-                    .collect();
+                let c = copy_story(s, &doc.rundown.id, me.shown(), now);
                 doc.rundown.order.push(c.id.clone());
                 doc.stories.push(c);
             }
         }
+        let entry = crate::audit::Entry {
+            at: now,
+            rd: doc.rundown.id.clone(),
+            by: me.shown().to_string(),
+            what: "rundown.create".into(),
+            ..Default::default()
+        };
         g.store
             .batch(|t| {
                 t.save_rundown(&doc.rundown)?;
-                doc.stories.iter().try_for_each(|s| t.save_story(s))
+                doc.stories.iter().try_for_each(|s| t.save_story(s))?;
+                t.add_audit(&entry)?;
+                t.prune_audit(now)
             })
             .map_err(db)?;
         let r = doc.rundown.clone();
@@ -292,6 +289,81 @@ impl Hub {
         self.send(None, json!({ "t": "rundowns" }).to_string());
         self.bump();
         Ok(r)
+    }
+
+    /// Des sujets d'un conducteur recopiés à la fin d'un autre (brouillons, nouveaux identifiants).
+    pub fn copy(&self, me: &User, to: &str, from: &str, ids: &[String]) -> ApiResult<usize> {
+        if !me.can("newsroom.rundown") {
+            return Err(fail(
+                StatusCode::FORBIDDEN,
+                "missing right: newsroom.rundown",
+            ));
+        }
+        if to == from {
+            return Err(fail(StatusCode::BAD_REQUEST, "same rundown"));
+        }
+        let now = crate::now_ms();
+        let mut g = self.inner.lock().unwrap();
+        let src = g.doc(from)?.clone();
+        let picked: Vec<Story> = src
+            .ordered()
+            .into_iter()
+            .filter(|s| ids.contains(&s.id))
+            .cloned()
+            .collect();
+        if picked.is_empty() {
+            return Err(fail(StatusCode::BAD_REQUEST, "nothing to copy"));
+        }
+        let doc = g.doc(to)?;
+        if doc.stories.len() + picked.len() > crate::model::MAX_STORIES {
+            return Err(fail(
+                StatusCode::BAD_REQUEST,
+                "too many stories in this rundown",
+            ));
+        }
+        let mut copies = Vec::new();
+        for s in &picked {
+            let c = copy_story(s, to, me.shown(), now);
+            doc.rundown.order.push(c.id.clone());
+            doc.stories.push(c.clone());
+            copies.push(c);
+        }
+        doc.rundown.rev += 1;
+        doc.rundown.updated = now;
+        let r = doc.rundown.clone();
+        let entries: Vec<crate::audit::Entry> = copies
+            .iter()
+            .map(|c| crate::audit::Entry {
+                at: now,
+                rd: to.to_string(),
+                story: c.id.clone(),
+                slug: c.slug.clone(),
+                by: me.shown().to_string(),
+                what: "story.copy".into(),
+                detail: json!({ "from": src.rundown.name }),
+                ..Default::default()
+            })
+            .collect();
+        g.store
+            .batch(|t| {
+                t.save_rundown(&r)?;
+                copies.iter().try_for_each(|c| t.save_story(c))?;
+                entries.iter().try_for_each(|e| t.add_audit(e))
+            })
+            .map_err(db)?;
+        drop(g);
+        let m = json!({ "t": "change", "rd": to, "rev": r.rev, "by": me.id, "stories": copies, "removed": [], "rundown": r });
+        self.send(Some(to), m.to_string());
+        self.send(None, json!({ "t": "rundowns" }).to_string());
+        self.bump();
+        Ok(copies.len())
+    }
+
+    /// L'historique d'un conducteur, ou d'un de ses sujets.
+    pub fn history(&self, rd: &str, story: Option<&str>) -> ApiResult<Vec<crate::audit::Entry>> {
+        let mut g = self.inner.lock().unwrap();
+        g.doc(rd)?;
+        g.store.history(rd, story, 300).map_err(db)
     }
 
     pub fn delete(&self, me: &User, id: &str) -> ApiResult<()> {
@@ -343,9 +415,29 @@ impl Hub {
         let doc = g.doc(rd)?;
         let mut all = Change::default();
         let mut created = Vec::new();
+        let mut entries = Vec::new();
+        let now = crate::now_ms();
         for op in ops {
+            let entry = crate::audit::describe(&op, doc);
             match doc.apply(op, me.shown()) {
                 Ok(ch) => {
+                    if let Some(mut e) = entry {
+                        if let Some(id) = ch.created.as_ref().filter(|_| e.story.is_empty()) {
+                            if e.what == "story.add" {
+                                e.story = id.clone();
+                            }
+                        }
+                        // Its title after the change (a story just created or just named).
+                        if e.slug.is_empty() && !e.story.is_empty() {
+                            if let Some(st) = doc.story(&e.story) {
+                                e.slug = st.slug.clone();
+                            }
+                        }
+                        e.at = now;
+                        e.rd = rd.to_string();
+                        e.by = me.shown().to_string();
+                        entries.push(e);
+                    }
                     all.rundown |= ch.rundown;
                     for s in ch.stories {
                         if !all.stories.contains(&s) {
@@ -370,7 +462,8 @@ impl Hub {
                     t.save_story(s)?;
                 }
             }
-            all.removed.iter().try_for_each(|id| t.delete_story(id))
+            all.removed.iter().try_for_each(|id| t.delete_story(id))?;
+            entries.iter().try_for_each(|e| t.add_audit(e))
         });
         if let Err(e) = saved {
             g.docs.insert(rd.to_string(), before);
@@ -560,6 +653,30 @@ async fn run(app: Arc<App>, me: User, sock: WebSocket) {
     app.hub.leave(conn);
 }
 
+/// Un sujet recopié dans `rd` : brouillon, nouveaux identifiants, états des éléments oubliés.
+fn copy_story(s: &Story, rd: &str, by: &str, now: u64) -> Story {
+    let mut c = s.clone();
+    c.id = new_id("s");
+    c.rundown = rd.to_string();
+    c.status = "draft".into();
+    c.updated = now;
+    c.by = by.to_string();
+    c.blocks = c
+        .blocks
+        .into_iter()
+        .map(|mut b| {
+            if let Some(m) = b.mos.as_mut() {
+                m.status.clear();
+            }
+            Block {
+                id: new_id("b"),
+                ..b
+            }
+        })
+        .collect();
+    c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -687,5 +804,91 @@ mod tests {
         assert_eq!(hub.list(Some("2026-12-01")).unwrap().len(), 2);
         hub.delete(&boss, &r.id).unwrap();
         assert_eq!(hub.get(&r.id).unwrap_err().0, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn history_and_copy() {
+        let hub = Hub::new(Store::memory());
+        let boss = user(
+            "boss",
+            &["newsroom.access", "newsroom.write", "newsroom.rundown"],
+        );
+        let mk = |name: &str| {
+            hub.create(
+                &boss,
+                NewRundown {
+                    name: name.into(),
+                    day: "2026-12-05".into(),
+                    start: 46800,
+                    end: 48600,
+                    from: None,
+                    template: false,
+                },
+            )
+            .unwrap()
+        };
+        let a = mk("JT 13H");
+        let b = mk("JT 20H");
+        let out = hub
+            .apply(
+                &boss,
+                &a.id,
+                vec![Op::AddStory {
+                    after: None,
+                    brk: false,
+                    slug: "GRÈVE".into(),
+                    kind: String::new(),
+                    presenter: String::new(),
+                    plan: 0,
+                    text: String::new(),
+                }],
+            )
+            .unwrap();
+        let sid = out["created"][0].as_str().unwrap().to_string();
+        let set = |t: &str| Op::SetBlock {
+            story: sid.clone(),
+            block: hub.doc(&a.id).unwrap().story(&sid).unwrap().blocks[0]
+                .id
+                .clone(),
+            text: Some(t.into()),
+            cam: None,
+        };
+        hub.apply(&boss, &a.id, vec![set("Bonjour")]).unwrap();
+        hub.apply(&boss, &a.id, vec![set("Bonjour à tous")])
+            .unwrap();
+        hub.apply(
+            &boss,
+            &a.id,
+            vec![Op::PatchStory {
+                id: sid.clone(),
+                fields: StoryFields {
+                    prep: Some(true),
+                    assignee: Some("Léa".into()),
+                    ..StoryFields::default()
+                },
+            }],
+        )
+        .unwrap();
+        let h = hub.history(&a.id, Some(&sid)).unwrap();
+        let whats: Vec<&str> = h.iter().map(|e| e.what.as_str()).collect();
+        // Les deux retouches de texte n'en font qu'une.
+        assert_eq!(whats, ["story.patch", "text", "story.add"]);
+        assert_eq!(h[0].detail["assignee"], "Léa");
+        assert!(hub.doc(&a.id).unwrap().on_air().is_empty());
+        assert_eq!(
+            hub.history(&a.id, None).unwrap().last().unwrap().what,
+            "rundown.create"
+        );
+        assert_eq!(
+            hub.copy(&boss, &b.id, &a.id, std::slice::from_ref(&sid))
+                .unwrap(),
+            1
+        );
+        let d = hub.doc(&b.id).unwrap();
+        assert_eq!((d.stories.len(), d.stories[0].slug.as_str()), (1, "GRÈVE"));
+        assert_ne!(d.stories[0].id, sid);
+        assert_eq!(hub.history(&b.id, None).unwrap()[0].what, "story.copy");
+        let marc = user("marc", &["newsroom.access", "newsroom.write"]);
+        assert!(hub.copy(&marc, &b.id, &a.id, &[sid]).is_err());
     }
 }

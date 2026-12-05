@@ -64,6 +64,10 @@ export interface Story {
   status: 'draft' | 'review' | 'ok';
   float: boolean;
   brk: boolean;
+  /** En préparation : sous l'ordre de passage, ni minuté ni à l'antenne. */
+  prep?: boolean;
+  /** Le journaliste chargé du sujet. */
+  assignee?: string;
   blocks: Block[];
   updated: number;
   by: string;
@@ -83,6 +87,8 @@ export interface Rundown {
   by: string;
   /** Un modèle (sans jour). */
   template?: boolean;
+  /** Le présentateur donné aux nouveaux sujets. */
+  presenter?: string;
 }
 
 export interface RundownInfo {
@@ -107,7 +113,7 @@ export interface Person {
 /** Un changement (voir src/model.rs). */
 export type Op =
   | { op: 'addStory'; after?: string | null; brk?: boolean; slug?: string; kind?: string; presenter?: string; plan?: number; text?: string }
-  | { op: 'patchStory'; id: string; fields: Partial<Pick<Story, 'slug' | 'kind' | 'presenter' | 'plan' | 'status' | 'float'>> }
+  | { op: 'patchStory'; id: string; fields: Partial<Pick<Story, 'slug' | 'kind' | 'presenter' | 'plan' | 'status' | 'float' | 'prep' | 'assignee'>> }
   | { op: 'deleteStory'; id: string }
   | { op: 'moveStory'; id: string; before?: string | null }
   | { op: 'addBlock'; story: string; after?: string | null; cam?: string; text?: string }
@@ -118,7 +124,7 @@ export type Op =
   | { op: 'replaceMos'; story: string; block: string; xml: string }
   | { op: 'addElement'; story: string; after?: string | null; kind: ElementKind; slug: string; secs: number }
   | { op: 'setElement'; story: string; block: string; slug: string; secs: number }
-  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean }
+  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean; presenter?: string }
   | { op: 'airStart' }
   | { op: 'airNext' }
   | { op: 'airSet'; story: string }

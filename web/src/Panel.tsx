@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Box, Cast, Clapperboard, Database, Film, Image, Layers, Mic, MonitorPlay, Music, Plus, Radio, Scissors, Search, Server, Tv, type LucideIcon } from 'lucide-react';
 import { Empty, t } from '@strata/ui';
 import { can, useLive } from './live';
-import { appInfo, isItem, itemXml, loadMos, objects, putItem, setTab, useMos, type Device, type MosObj, type Plugin } from './mos';
+import { appInfo, isItem, itemXml, loadMos, objects, putItem, setTab, withMosId, useMos, type Device, type MosObj, type Plugin } from './mos';
 import { fmt } from './time';
 
 const ICONS: Record<string, LucideIcon> = { layers: Layers, scissors: Scissors, film: Film, cast: Cast, radio: Radio, 'monitor-play': MonitorPlay, tv: Tv, image: Image, mic: Mic, clapperboard: Clapperboard };
@@ -105,7 +105,7 @@ function Frame({ p }: { p: Plugin }) {
         post(appInfo(p, useMos.getState().editing?.plugin === p.id, { w: Math.round(r.width), h: Math.round(r.height) }));
         sendEdit();
       } else if (ev.data.includes('ncsItem') && isItem(ev.data)) {
-        void putItem(ev.data);
+        void putItem(withMosId(ev.data, p.mosId));
       }
     };
     addEventListener('message', onMessage);

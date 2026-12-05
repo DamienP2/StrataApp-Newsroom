@@ -3,6 +3,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
+use crate::audit::{Entry, KEEP_MS, MERGE_MS};
 use crate::model::{Doc, Rundown, Story};
 
 pub struct Store {
@@ -49,7 +50,11 @@ impl Store {
              CREATE INDEX IF NOT EXISTS rundowns_day ON rundowns(day);
              CREATE TABLE IF NOT EXISTS stories (
                id TEXT PRIMARY KEY, rundown TEXT NOT NULL, json TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS stories_rundown ON stories(rundown);",
+             CREATE INDEX IF NOT EXISTS stories_rundown ON stories(rundown);
+             CREATE TABLE IF NOT EXISTS audit (
+               id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, rd TEXT NOT NULL,
+               story TEXT NOT NULL, by TEXT NOT NULL, what TEXT NOT NULL, json TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS audit_rd ON audit(rd, at);",
         )
         .map_err(err)?;
         Ok(Store { db })
@@ -162,6 +167,79 @@ impl Store {
             .map_err(err)?;
         self.db
             .execute("DELETE FROM rundowns WHERE id = ?1", params![id])
+            .map_err(err)?;
+        Ok(())
+    }
+
+    /// Une ligne d'historique ; une retouche de texte rejoint la précédente de la même personne
+    /// dans le même sujet si elle date de moins de deux minutes.
+    pub fn add_audit(&self, e: &Entry) -> Res<()> {
+        if e.what == "text" {
+            let n = self
+                .db
+                .execute(
+                    "UPDATE audit SET at = ?1 WHERE id = (SELECT id FROM audit WHERE rd = ?2 AND story = ?3
+                       AND by = ?4 AND what = 'text' AND at >= ?5 ORDER BY at DESC LIMIT 1)",
+                    params![e.at as i64, e.rd, e.story, e.by, e.at.saturating_sub(MERGE_MS) as i64],
+                )
+                .map_err(err)?;
+            if n > 0 {
+                return Ok(());
+            }
+        }
+        self.db
+            .execute(
+                "INSERT INTO audit (at, rd, story, by, what, json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    e.at as i64,
+                    e.rd,
+                    e.story,
+                    e.by,
+                    e.what,
+                    serde_json::to_string(e).map_err(err)?
+                ],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+
+    /// L'historique d'un conducteur (ou d'un de ses sujets), le plus récent d'abord.
+    pub fn history(&self, rd: &str, story: Option<&str>, limit: usize) -> Res<Vec<Entry>> {
+        let mut q = self
+            .db
+            .prepare(
+                "SELECT id, at, json FROM audit WHERE rd = ?1 AND (?2 = '' OR story = ?2)
+                 ORDER BY at DESC, id DESC LIMIT ?3",
+            )
+            .map_err(err)?;
+        let rows = q
+            .query_map(params![rd, story.unwrap_or(""), limit as i64], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, at, j) = row.map_err(err)?;
+            if let Ok(mut e) = serde_json::from_str::<Entry>(&j) {
+                e.id = id;
+                e.at = at as u64;
+                out.push(e);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Oublie l'historique de plus de 90 jours.
+    pub fn prune_audit(&self, now: u64) -> Res<()> {
+        self.db
+            .execute(
+                "DELETE FROM audit WHERE at < ?1",
+                params![now.saturating_sub(KEEP_MS) as i64],
+            )
             .map_err(err)?;
         Ok(())
     }

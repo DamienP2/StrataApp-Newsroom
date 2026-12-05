@@ -2,14 +2,15 @@
 // morceau par morceau (consigne à gauche, texte lu à droite). Un morceau où quelqu'un écrit est en
 // lecture seule pour les autres, avec son nom.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Clapperboard, Clock, Eye, EyeOff, Film, FileText, Layers, Mic, Pencil, Plus, Radio, Trash2, UserRound, Video, X, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, Clapperboard, Clock, Eye, EyeOff, Film, FileText, History as HistoryIcon, Layers, Mic, Pencil, Plus, Radio, Trash2, UserCheck, UserRound, Video, X, type LucideIcon } from 'lucide-react';
 import { Badge, Dropdown, Empty, Modal, Segmented, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { caption, useDirectory, watchDirectory } from './directory';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type ElementKind, type Person, type Story, type StoryPatch } from './live';
 import { deviceName, editItem, isItem, pluginFor, setTab, useMos } from './mos';
 import { pluginIcon } from './Panel';
 import { Avatar, STATUS_LABEL, StatusBadge } from './parts';
-import { actual, fmt, mosSecs, parseDur, readSecs } from './time';
+import { HistoryDialog } from './History';
+import { actual, clipSecs, fmt, mosSecs, parseDur, readSecs, speakSecs } from './time';
 
 /** Un texte qui grandit avec son contenu. */
 function Grow({ value, onChange, readOnly, placeholder, onFocus, onBlur }: { value: string; onChange: (v: string) => void; readOnly?: boolean; placeholder?: string; onFocus?: () => void; onBlur?: () => void }) {
@@ -241,9 +242,10 @@ function ElementCard({ s, b, write, onEdit }: { s: Story; b: Block; write: boole
 }
 
 function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
-  useMos((x) => x.info);
+  const info = useMos((x) => x.info);
   const m = b.mos!;
   const plugin = pluginFor(b);
+  const lost = !!info && !info.devices.some((d) => d.mosId === m.mosId);
   const Icon = plugin ? pluginIcon(plugin.icon) : Film;
   const secs = mosSecs(b);
   const canDelete = write && s.blocks.length > 1;
@@ -268,7 +270,7 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
         <span className="sub">{[deviceName(m.mosId), m.abstract].filter(Boolean).join(' · ')}</span>
       </div>
       <div className="end">
-        <ItemStatus status={m.status} />
+        {lost ? <Badge>{t('No device')}</Badge> : <ItemStatus status={m.status} />}
         {edit && (
           <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={edit}>
             <Pencil size={14} />
@@ -304,7 +306,10 @@ export function StoryView() {
   const [drop, setDrop] = useState(false);
   const [el, setEl] = useState<{ kind: ElementKind; edit?: Block } | null>(null);
   const info = useMos((x) => x.info);
-  const presenters = useDirectory((x) => x.people).filter((p) => p.role === 'presenter');
+  const directory = useDirectory((x) => x.people);
+  const presenters = directory.filter((p) => p.role === 'presenter');
+  const journalists = directory.filter((p) => p.role === 'journalist');
+  const [hist, setHist] = useState(false);
   useEffect(watchDirectory, []);
   if (!sel || !story || story.brk)
     return (
@@ -331,20 +336,19 @@ export function StoryView() {
     const r = e.currentTarget.getBoundingClientRect();
     openContextMenu({ clientX: r.left, clientY: r.bottom + 4 }, items);
   };
-  /** Ajouter un élément : à fournir, ou pris dans un appareil MOS ou un plugin (panneau de droite). */
-  const elementMenu = (e: React.MouseEvent) => {
-    const items: MenuEntry[] = ELEMENTS.map((x) => ({ label: t(x.label), icon: <x.Icon size={14} />, onClick: () => setEl({ kind: x.id }) }));
-    const sources: { id: string; name: string; Icon: LucideIcon }[] = [
-      ...(info?.devices ?? []).map((d) => ({ id: `dev:${d.mosId}`, name: d.name, Icon: Film })),
-      ...(info?.plugins ?? []).map((p) => ({ id: `plug:${p.id}`, name: p.name, Icon: pluginIcon(p.icon) })),
-    ];
-    if (sources.length) {
-      items.push('sep');
-      for (const x of sources) items.push({ label: x.name, icon: <x.Icon size={14} />, onClick: () => setTab(x.id) });
-    }
+  /** Les appareils MOS et les plugins (panneau de droite) où prendre un élément. */
+  const sources: { id: string; name: string; Icon: LucideIcon }[] = [
+    ...(info?.devices ?? []).map((d) => ({ id: `dev:${d.mosId}`, name: d.name, Icon: Film })),
+    ...(info?.plugins ?? []).map((p) => ({ id: `plug:${p.id}`, name: p.name, Icon: pluginIcon(p.icon) })),
+  ];
+  const sourceMenu = (e: React.MouseEvent) => {
+    const items: MenuEntry[] = sources.map((x) => ({ label: x.name, icon: <x.Icon size={14} />, onClick: () => setTab(x.id) }));
     const r = e.currentTarget.getBoundingClientRect();
     openContextMenu({ clientX: r.left, clientY: r.bottom + 4 }, items);
   };
+  const speak = speakSecs(s, rate);
+  const clips = clipSecs(s);
+  const total = actual(s, rate);
   const kinds = settings.kinds.includes(s.kind) || !s.kind ? settings.kinds : [s.kind, ...settings.kinds];
   return (
     <section className="nr-story">
@@ -366,6 +370,10 @@ export function StoryView() {
               ))}
             </div>
           )}
+          {s.prep && <Badge>{t('Preparation')}</Badge>}
+          <button type="button" className="st-icon-btn ghost" title={t('History')} onClick={() => setHist(true)}>
+            <HistoryIcon size={15} />
+          </button>
           <button type="button" className="st-btn small nr-status" disabled={!write} onClick={statusMenu}>
             <StatusBadge s={s.status} />
             <ChevronDown size={14} />
@@ -376,6 +384,10 @@ export function StoryView() {
           <span className="nr-chip">
             <UserRound size={12} />
             <Inline value={s.presenter} placeholder={t('Presenter')} readOnly={!write} width={110} list="nr-presenters" onCommit={(v) => patch({ presenter: v })} />
+          </span>
+          <span className="nr-chip" title={t('Assigned')}>
+            <UserCheck size={12} />
+            <Inline value={s.assignee ?? ''} placeholder={t('Assigned')} readOnly={!write} width={110} list="nr-journalists" onCommit={(v) => patch({ assignee: v })} />
           </span>
           <span className="nr-chip">
             <Clock size={12} /> {t('Planned')}
@@ -389,9 +401,6 @@ export function StoryView() {
                 if (d !== null) patch({ plan: d });
               }}
             />
-          </span>
-          <span className="nr-chip">
-            {t('Est.')} <b>{fmt(actual(s, rate))}</b>
           </span>
           <button type="button" className="nr-chip" disabled={!write} onClick={() => patch({ float: !s.float })}>
             {s.float ? <EyeOff size={12} /> : <Eye size={12} />} {s.float ? t('Out of the timing') : t('In the timing')}
@@ -441,13 +450,40 @@ export function StoryView() {
             <button type="button" className="st-btn small ghost" onClick={() => void send([{ op: 'addBlock', story: s.id, cam: 'CAM 1' }])}>
               <Video size={13} /> {t('Instruction')}
             </button>
-            <button type="button" className="st-btn small ghost" onClick={elementMenu}>
-              <Clapperboard size={13} /> {t('Element')}
-            </button>
+            {ELEMENTS.map((x) => (
+              <button key={x.id} type="button" className="st-btn small ghost" onClick={() => setEl({ kind: x.id })}>
+                <x.Icon size={13} /> {t(x.label)}
+              </button>
+            ))}
+            {sources.length > 0 && (
+              <button type="button" className="st-btn small ghost" title={t('Element')} onClick={sourceMenu}>
+                <Clapperboard size={13} /> <ChevronDown size={12} />
+              </button>
+            )}
           </div>
         )}
       </div>
+      <div className="nr-sfoot">
+        <span>
+          {t('Read')} <b>{fmt(speak)}</b>
+        </span>
+        <span>
+          {t('Clips')} <b>{fmt(clips)}</b>
+        </span>
+        <span>
+          {t('Est.')} <b className={s.plan && total > s.plan + 5 ? 'over' : undefined}>{fmt(total)}</b>
+        </span>
+        <span>
+          {t('Planned')} <b>{fmt(s.plan)}</b>
+        </span>
+      </div>
       {el && <ElementDialog s={s} kind={el.kind} edit={el.edit} onClose={() => setEl(null)} />}
+      {hist && <HistoryDialog story={s.id} title={s.slug || t('Untitled')} onClose={() => setHist(false)} />}
+      <datalist id="nr-journalists">
+        {journalists.map((p) => (
+          <option key={p.id} value={p.name} />
+        ))}
+      </datalist>
       <datalist id="nr-presenters">
         {presenters.map((p) => (
           <option key={p.id} value={p.name} />

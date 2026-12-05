@@ -41,7 +41,7 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 
 ## Éléments, modèles et annuaire
 
-- Éléments d'un sujet : « Élément » sous le texte, ou un objet glissé du panneau de droite sur le
+- Éléments d'un sujet : Vidéo, Synthé, Direct ou Son sous le texte, ou un objet glissé du panneau de droite sur le
   sujet ouvert, sur une ligne du conducteur ou en fin de liste (nouveau sujet). Vidéo, Synthé, Direct ou Son crée un élément
   « À fournir » (titre, durée) ; on le remplace en y déposant le vrai objet glissé du panneau de
   droite (appareils MOS, plugins). Le même menu ouvre ces panneaux.
@@ -51,3 +51,18 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 - Annuaire (rail de gauche) : présentateurs, journalistes, invités, technique, avec leur fonction.
   Les présentateurs sont proposés dans les sujets, « Nom — Fonction » dans les titres des synthés.
   Droit « Gérer l'annuaire ». `GET /api/people`, `POST/PUT/DELETE /api/people`.
+
+## Préparation, colonnes, historique
+
+- Deux parties dans un conducteur : les sujets prêts (minutés), puis « Préparation » (hors minutage,
+  repliable) ; on y glisse un sujet, ou menu du sujet › « Mettre en préparation ».
+- Colonnes au choix (bouton en tête du tableau) : page, éléments (icônes, pâles si à fournir),
+  type, présentateur, affecté, prévu, lecture, clips, réel, cumul, heure, heure à tenir.
+- Menu ⋮ du conducteur : présentateur par défaut (repris par les nouveaux sujets), dupliquer,
+  copier les sujets vers un autre conducteur, historique, imprimer, taille du texte.
+- Sujet : affecté à (journalistes de l'annuaire), historique, minutage lecture / clips / réel / prévu.
+- Historique : qui a changé quoi et quand, par conducteur ou par sujet, gardé 90 jours.
+  `GET /api/rundowns/{id}/history?story=`, `POST /api/rundowns/{id}/copy` (`{from, stories}`).
+- MOS : un plugin qui envoie un élément sans `mosID` reçoit le sien ; un élément dont l'appareil
+  n'est plus là est signalé. Les objets des plugins Strata passent par l'appareil MOS du Core :
+  modèles de Graphics, clips de LiveCut partagés avec tout le monde.

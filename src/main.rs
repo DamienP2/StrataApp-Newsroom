@@ -3,6 +3,7 @@
 //! (docs/APPLIS.md du Core) : elle écoute sur `STRATA_APP_BIND`, le Core la relaie et dit qui est
 //! connecté (`X-Strata-*`).
 mod api;
+mod audit;
 mod hub;
 mod model;
 mod mos;
