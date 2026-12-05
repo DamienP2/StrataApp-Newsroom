@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strata Newsroom</title>
+<style>
+/*CSS*/
+
+/* ---------- Maquette Strata Newsroom (préfixe nr-) ---------- */
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); padding-bottom: 44px; box-sizing: border-box; overflow: hidden; }
+#root { height: 100%; }
+.nr-app { height: 100%; display: flex; flex-direction: column; }
+.st-topbar { position: relative; }
+.nr-title { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.nr-title small { font-weight: 400; color: var(--text-3); font-size: 12.5px; }
+.nr-presence { display: flex; align-items: center; }
+.nr-presence .st-avatar { width: 26px; height: 26px; margin-left: -6px; box-shadow: 0 0 0 2px var(--topbar-bg); font-size: 10.5px; }
+.nr-presence .more { margin-left: 6px; font-size: 11.5px; color: var(--text-3); }
+.nr-body { flex: 1; min-height: 0; display: flex; }
+.nr-rail { width: 52px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid var(--line); background: var(--panel); }
+.nr-rail button { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; position: relative; }
+.nr-rail button:hover { background: var(--panel-2); color: var(--text); }
+.nr-rail button.on { background: var(--accent-soft); color: var(--accent-2); }
+.nr-rail button.on::before { content: ''; position: absolute; left: -7px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--accent); }
+.nr-rail .sp { flex: 1; }
+.nr-rail .sep { width: 24px; height: 1px; background: var(--line); margin: 4px 0; }
+.nr-rail .cnt { position: absolute; top: 2px; right: 1px; min-width: 15px; height: 15px; border-radius: 8px; background: var(--live); color: #fff; font-size: 9.5px; font-weight: 700; display: grid; place-items: center; padding: 0 3px; }
+.nr-main { flex: 1; min-width: 0; display: flex; }
+
+/* Conducteur */
+.nr-rd { flex: 1.15; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+.nr-rdhead { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.nr-rdsel { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.nr-rdsel small { font-weight: 400; color: var(--text-3); }
+.nr-timing { display: flex; gap: 16px; margin-left: auto; font-size: 11px; color: var(--text-3); }
+.nr-timing div { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.nr-timing b { font: 600 13px var(--mono); color: var(--text); font-variant-numeric: tabular-nums; }
+.nr-timing b.over { color: var(--t-red); } .nr-timing b.under { color: var(--pvw); }
+.nr-onair { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--live-soft); border-bottom: 1px solid var(--line); }
+.nr-onair .tag { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; color: #fff; background: var(--live); border-radius: 4px; padding: 2px 6px; }
+.nr-onair b { font-size: 13px; }
+.nr-onair .clk { font: 600 18px var(--mono); font-variant-numeric: tabular-nums; }
+.nr-onair .clk.neg { color: var(--t-red); }
+.nr-onair small { color: var(--text-2); font-size: 11.5px; }
+.nr-table { flex: 1; overflow: auto; }
+.nr-row { display: grid; grid-template-columns: 16px 42px minmax(140px, 1fr) 74px 70px 112px 54px 54px 64px 70px; gap: 8px; align-items: center; padding: 0 12px; height: 38px; border-bottom: 1px solid var(--line); font-size: 12.5px; cursor: pointer; position: relative; }
+.nr-row.h { height: 30px; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); cursor: default; position: sticky; top: 0; background: var(--bg); z-index: 2; }
+.nr-row:not(.h):hover { background: var(--panel-2); }
+.nr-row.sel { background: var(--accent-soft); }
+.nr-row.air { background: var(--live-soft); }
+.nr-row.air::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--live); }
+.nr-row.done { opacity: .5; }
+.nr-row.float { opacity: .45; font-style: italic; }
+.nr-row.drop { box-shadow: 0 -2px 0 var(--accent) inset; }
+.nr-row .grip { color: var(--text-3); opacity: 0; cursor: grab; }
+.nr-row:hover .grip { opacity: 1; }
+.nr-row .pg { font: 11.5px var(--mono); color: var(--text-3); }
+.nr-row .slug { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+.nr-row .slug .st-avatar { width: 18px; height: 18px; font-size: 8.5px; }
+.nr-row .ty { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; color: var(--text-2); }
+.nr-row .who { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nr-row .dev { display: flex; gap: 5px; color: var(--text-3); }
+.nr-row .dev svg.ok { color: var(--text-2); } .nr-row .dev svg.wait { color: var(--warn); } .nr-row .dev svg.bad { color: var(--t-red); }
+.nr-row .t { font: 12px var(--mono); text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.nr-row .t.over { color: var(--t-red); }
+.nr-row .bt { color: var(--text-3); }
+.nr-st { justify-self: end; }
+.nr-break { height: 26px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 32px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); background: var(--panel-2); border-bottom: 1px solid var(--line); }
+
+/* Sujet */
+.nr-story { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.nr-shead { padding: 10px 16px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.nr-shead-top { display: flex; align-items: center; gap: 10px; }
+.nr-shead input.slug { flex: 1; min-width: 0; font: 700 16px inherit; font-family: inherit; color: var(--text); background: none; border: 0; padding: 2px 0; }
+.nr-shead input.slug:focus { outline: none; }
+.nr-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+.nr-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text-2); background: var(--panel); }
+.nr-chip b { color: var(--text); font-weight: 600; }
+.nr-editing { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); margin-left: auto; }
+.nr-editing .st-avatar { width: 20px; height: 20px; font-size: 9px; }
+.nr-script { flex: 1; overflow: auto; padding: 8px 16px 40px; }
+.nr-blk { display: grid; grid-template-columns: 150px 1fr; gap: 14px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.nr-blk:last-child { border-bottom: 0; }
+.nr-ins { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); padding-top: 3px; line-height: 1.5; }
+.nr-ins small { display: block; font-weight: 500; text-transform: none; letter-spacing: 0; font-family: var(--mono); }
+.nr-txt { font-size: 15px; line-height: 1.6; color: var(--text); outline: none; min-height: 24px; white-space: pre-wrap; position: relative; }
+.nr-txt:focus { background: var(--panel-2); border-radius: 6px; box-shadow: 0 0 0 6px var(--panel-2); }
+.nr-txt .caret { display: inline-block; width: 2px; height: 1.15em; vertical-align: -3px; margin: 0 1px; position: relative; animation: nr-blink 1s steps(1) infinite; }
+.nr-txt .caret i { position: absolute; bottom: 100%; left: -1px; font: 600 10px Inter, sans-serif; font-style: normal; color: #fff; padding: 1px 5px; border-radius: 4px 4px 4px 0; white-space: nowrap; }
+@keyframes nr-blink { 50% { opacity: .25; } }
+.nr-rt { font: 11px var(--mono); color: var(--text-3); text-align: right; padding-top: 2px; }
+.nr-mos { display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.nr-mos + .nr-mos { margin-top: 6px; }
+.nr-thumb { width: 64px; height: 36px; border-radius: 6px; display: grid; place-items: center; color: rgba(255,255,255,.85); position: relative; overflow: hidden; }
+.nr-thumb small { position: absolute; right: 3px; bottom: 2px; font: 600 9.5px var(--mono); background: rgba(0,0,0,.6); padding: 0 3px; border-radius: 3px; }
+.nr-mos b { font-size: 13px; display: block; }
+.nr-mos .sub { font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.nr-mos .sub .st-mono { font-size: 11px; }
+.nr-mos .end { display: flex; align-items: center; gap: 6px; }
+.nr-prog { width: 70px; height: 4px; border-radius: 2px; background: var(--panel-3); overflow: hidden; } .nr-prog i { display: block; height: 100%; background: var(--accent); }
+.nr-add { display: flex; gap: 6px; margin: 10px 0 0 164px; }
+
+/* Panneau des plugins (MOS) */
+.nr-panel { width: 340px; flex: none; border-left: 1px solid var(--line); display: flex; flex-direction: column; background: var(--panel); }
+.nr-ptabs { display: flex; gap: 2px; padding: 6px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.nr-ptabs button { display: grid; place-items: center; width: 36px; height: 32px; border: 0; border-radius: 7px; background: none; color: var(--text-3); cursor: pointer; position: relative; }
+.nr-ptabs button:hover { background: var(--panel-2); color: var(--text); }
+.nr-ptabs button.on { background: var(--panel-3); color: var(--text); }
+.nr-ptabs button .st-dot { position: absolute; right: 4px; bottom: 4px; width: 6px; height: 6px; }
+.nr-phead { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; }
+.nr-phead b { font-size: 13px; }
+.nr-phead small { margin-left: auto; font-size: 11px; color: var(--text-3); display: flex; align-items: center; gap: 5px; }
+.nr-pbody { flex: 1; overflow: auto; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.nr-search { display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); }
+.nr-search input { flex: 1; border: 0; background: none; padding: 7px 0; color: var(--text); font: inherit; font-size: 12.5px; outline: none; }
+.nr-clip { display: grid; grid-template-columns: 80px 1fr 28px; gap: 10px; align-items: center; padding: 6px; border-radius: 8px; cursor: grab; }
+.nr-clip:hover { background: var(--panel-2); }
+.nr-clip .nr-thumb { width: 80px; height: 45px; }
+.nr-clip b { font-size: 12.5px; display: block; line-height: 1.3; }
+.nr-clip small { font-size: 11px; color: var(--text-3); }
+.nr-tpl { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; cursor: pointer; }
+.nr-tpl:hover, .nr-tpl.on { background: var(--panel-2); }
+.nr-tpl .nr-thumb { width: 56px; height: 32px; }
+.nr-form { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.nr-form label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
+.nr-form input, .nr-form select { min-width: 0; }
+.nr-player { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.nr-player-top { display: flex; align-items: center; gap: 8px; }
+.nr-player-top b { font-size: 13px; }
+.nr-pl { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 4px 0; border-top: 1px solid var(--line); }
+.nr-pl .n { font: 11px var(--mono); color: var(--text-3); width: 18px; }
+.nr-pl .d { margin-left: auto; font: 11.5px var(--mono); color: var(--text-3); }
+.nr-src { display: grid; grid-template-columns: 96px 1fr 28px; gap: 10px; align-items: center; padding: 6px; border-radius: 8px; }
+.nr-src:hover { background: var(--panel-2); }
+.nr-src .nr-thumb { width: 96px; height: 54px; }
+.nr-src b { font-size: 12.5px; display: block; }
+.nr-src small { font-size: 11px; color: var(--text-3); display: flex; align-items: center; gap: 5px; }
+.nr-dest { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; }
+.nr-dest b { display: block; } .nr-dest small { color: var(--text-3); font-size: 11px; }
+.nr-dest .st-btn { margin-left: auto; }
+
+/* Prompteur */
+.nr-prompt { flex: 1; display: flex; flex-direction: column; background: #000; color: #fff; }
+.nr-pbar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); color: var(--text); }
+.nr-pbar .sp { flex: 1; }
+.nr-pscroll { flex: 1; overflow: hidden; position: relative; }
+.nr-ptext { position: absolute; left: 12%; right: 12%; top: 0; font-size: 46px; line-height: 1.35; font-weight: 600; will-change: transform; }
+.nr-ptext.mirror { transform-origin: center; }
+.nr-ptext .ps { margin-bottom: 1.2em; }
+.nr-ptext .ps h3 { font-size: 20px; color: #ffd84d; letter-spacing: .06em; margin: 0 0 .4em; font-weight: 700; }
+.nr-ptext .ps i { color: #8fa3ff; font-style: normal; font-size: 26px; display: block; }
+.nr-ptext .ps.cur h3 { color: #ff6b6b; }
+.nr-pline { position: absolute; left: 0; right: 0; top: 30%; height: 0; border-top: 2px solid rgba(255,255,255,.25); pointer-events: none; }
+.nr-pline::before { content: ''; position: absolute; left: 14px; top: -9px; border: 8px solid transparent; border-left: 12px solid #ffd84d; }
+
+/* Planning, dépêches */
+.nr-page { flex: 1; overflow: auto; padding: 18px 22px; }
+.nr-page-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.nr-page-head h1 { font-size: 18px; margin: 0; }
+.nr-kanban { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 14px; }
+.nr-col { display: flex; flex-direction: column; gap: 8px; }
+.nr-col > header { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); padding: 0 2px 4px; }
+.nr-card { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; cursor: grab; }
+.nr-card b { font-size: 13px; }
+.nr-card small { color: var(--text-3); font-size: 11.5px; display: flex; align-items: center; gap: 6px; }
+.nr-card .people { display: flex; gap: 4px; align-items: center; }
+.nr-card .people .st-avatar { width: 20px; height: 20px; font-size: 9px; }
+.nr-wires { display: grid; grid-template-columns: 420px 1fr; gap: 0; height: 100%; }
+.nr-wlist { border-right: 1px solid var(--line); overflow: auto; }
+.nr-w { padding: 10px 14px; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+.nr-w:hover { background: var(--panel-2); } .nr-w.on { background: var(--accent-soft); }
+.nr-w .top { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-3); }
+.nr-w b { font-size: 13px; line-height: 1.35; }
+.nr-wprev { padding: 20px 26px; overflow: auto; }
+.nr-wprev h2 { font-size: 20px; margin: 6px 0 12px; line-height: 1.3; }
+.nr-wprev p { font-size: 14.5px; line-height: 1.65; color: var(--text-2); max-width: 760px; }
+
+.nr-menu { position: absolute; z-index: 50; min-width: 240px; }
+.nr-toast { position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); z-index: 60; padding: 9px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line-2); box-shadow: var(--shadow-float); font-size: 13px; display: none; align-items: center; gap: 8px; }
+.nr-toast.on { display: flex; }
+
+/* Barre de la maquette (hors produit) */
+.mq-ctl { position: fixed; left: 0; right: 0; bottom: 0; height: 44px; display: flex; align-items: center; gap: 14px; padding: 0 14px; background: #050608; border-top: 1px solid #23262f; color: #c9ccd6; font: 12px Inter, system-ui, sans-serif; z-index: 70; }
+.mq-ctl b { color: #fff; font-weight: 600; }
+.mq-ctl .seg { display: inline-flex; border: 1px solid #2b2f3a; border-radius: 7px; overflow: hidden; }
+.mq-ctl .seg button { border: 0; background: #12141a; color: #aab; padding: 5px 11px; cursor: pointer; font: inherit; border-right: 1px solid #2b2f3a; }
+.mq-ctl .seg button:last-child { border-right: 0; }
+.mq-ctl .seg button.on { background: #2b3350; color: #fff; }
+.mq-ctl .sp { flex: 1; }
+.mq-ctl .hint { color: #8a8fa3; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div class="mq-ctl" id="ctl"></div>
+<div class="nr-toast" id="toast"></div>
+<div id="st-tip" class="st-tip" role="tooltip"></div>
+<script>
+const ICONS = /*ICONS*/{};
+const F_PATH = '/*F*/';
+const ic = (n, s = 16, cls = '') => `<svg class="${cls}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+const F = (s = 22) => `<svg viewBox="93.8 -0.2 52.3 52.95" width="${s}" height="${s}" aria-hidden="true"><path fill="currentColor" d="${F_PATH}"/></svg>`;
+// Icônes utilisées (le build les embarque) :
+const _ic = ['list-ordered','calendar-days','rss','scroll-text','settings','arrow-up-right','clock','circle-question-mark','chevron-down','grip-vertical','film','layers','scissors','radio-tower','cast','activity','play','pause','square','skip-forward','plus','x','search','check','lock','users','message-square','archive','hard-drive-download','monitor-play','video','type','mic','flip-horizontal','gauge','sparkles','file-text','zap','eye','eye-off','copy','send','circle-dot','radio','arrow-right','clapperboard','tv','satellite-dish','folder-open','trash-2','pen-line','user-round','map-pin','camera','newspaper','chevrons-right','repeat'];
+
+// ---------- Données ----------
+const USERS = {
+  dp: { n: 'Damien P.', i: 'DP', c: '#8fa3ff' },
+  cl: { n: 'Claire Martin', i: 'CM', c: '#3ecf8e' },
+  mx: { n: 'Marc Lefèvre', i: 'ML', c: '#f5a623' },
+  sa: { n: 'Sarah Benali', i: 'SB', c: '#e86a92' },
+  tl: { n: 'Thomas Leroy', i: 'TL', c: '#22c3a6' },
+};
+const av = (u, s = '') => `<span class="st-avatar" style="background:${USERS[u].c}" data-tip="${USERS[u].n}">${USERS[u].i}</span>`;
+const grad = (h) => `linear-gradient(135deg, hsl(${h} 45% 32%), hsl(${(h + 40) % 360} 50% 18%))`;
+
+const DEV = {
+  mimir: { n: 'Mimir', icon: 'archive', kind: 'MAM', ok: true },
+  recplay: { n: 'RecPlay', icon: 'monitor-play', kind: 'Lecteurs', ok: true },
+  livecut: { n: 'LiveCut', icon: 'scissors', kind: 'Extraits', ok: true },
+  graphics: { n: 'Graphics', icon: 'layers', kind: 'Habillage', ok: true },
+  sources: { n: 'Sources', icon: 'satellite-dish', kind: 'Duplex · Core', ok: true },
+  restream: { n: 'Restream', icon: 'radio-tower', kind: 'Lives', ok: true },
+  prompter: { n: 'Prompteur', icon: 'scroll-text', kind: 'Texte', ok: true },
+};
+
+let uid = 100;
+const vid = (dev, title, dur, h, extra = {}) => ({ id: 'm' + uid++, k: 'mos', dev, title, dur, h, player: 'A', st: 'ready', ...extra });
+const gfx = (tpl, fields, h = 230) => ({ id: 'm' + uid++, k: 'mos', dev: 'graphics', title: tpl, fields, h, st: 'ready' });
+const txt = (t, ins = '', u = '') => ({ id: 'b' + uid++, k: 'txt', t, ins, u });
+
+const RD = {
+  jt13: {
+    name: 'JT 13H', date: 'Ven. 5 déc.', start: 13 * 3600, end: 13 * 3600 + 30 * 60,
+    stories: [
+      { id: 's1', slug: 'OUVERTURE', ty: 'CAM', pres: 'Claire', status: 'ok', plan: 40, ed: [], blocks: [txt('Bonjour à tous et bienvenue dans ce journal. À la une : la grève à la SNCF s’étend à toute la France, la tempête Élise arrive sur la Bretagne, et le PSG en quarts de finale.', 'CAM 1 · Claire'), gfx('Titre JT', { Titre: 'JT 13H' }, 220)] },
+      { id: 's2', slug: 'GRÈVE SNCF', ty: 'SUJET', pres: 'Claire', status: 'ok', plan: 115, ed: ['mx'], blocks: [txt('Le mouvement s’étend ce vendredi : un TGV sur trois seulement circule, et le trafic des TER est très perturbé dans six régions.', 'CAM 2 · Claire'), vid('recplay', 'SNCF_GREVE_V2', 92, 200, { player: 'A', from: 'mimir', st: 'ready' }), gfx('Lower third', { Nom: 'Laurent Brun', Titre: 'Secrétaire général CGT-Cheminots' }), txt('Les syndicats appellent à une nouvelle journée de mobilisation mardi prochain.', 'CAM 2 · Claire')] },
+      { id: 's3', slug: 'GRÈVE · DUPLEX GARE DE LYON', ty: 'DUPLEX', pres: 'Claire', status: 'review', plan: 90, ed: ['sa', 'dp'], blocks: [txt('Notre envoyée spéciale Sarah Benali est en direct de la gare de Lyon. Sarah, quelle est la situation ce midi ?', 'CAM 2 · Claire'), { id: 'm' + uid++, k: 'mos', dev: 'sources', title: 'SRT · Sac à dos 2', dur: 75, h: 160, st: 'ready', probe: 'ok' }, gfx('Lower third', { Nom: 'Sarah Benali', Titre: 'En direct · Gare de Lyon' }), txt('Merci Sarah. On revient vers vous en fin de journal.', 'CAM 1 · Claire')] },
+      { id: 's4', slug: 'TEMPÊTE ÉLISE', ty: 'SUJET', pres: 'Claire', status: 'draft', plan: 100, ed: ['cl'], blocks: [txt('La tempête Élise touchera la Bretagne dès ce soir. Météo-France place quatre départements en vigilance orange.', 'CAM 2 · Claire'), vid('livecut', 'Brest · port, ce matin', 38, 190, { player: 'B', st: 'transfer', p: 64 }), gfx('Carte', { Zone: 'Bretagne', Légende: 'Vigilance orange' }, 160)] },
+      { id: 'br1', brk: 'Pause' },
+      { id: 's5', slug: 'PSG · QUARTS DE FINALE', ty: 'SUJET', pres: 'Thomas', status: 'ok', plan: 85, ed: [], blocks: [txt('Le PSG s’est qualifié hier soir pour les quarts de finale de la Ligue des champions.', 'CAM 3 · Thomas'), vid('recplay', 'PSG_BAYERN_RESUME', 71, 10, { player: 'B', from: 'mimir' }), gfx('Score', { Équipe1: 'PSG', Score: '2 - 1', Équipe2: 'Bayern' }, 280)] },
+      { id: 's6', slug: 'LIVE RÉSEAUX', ty: 'CAM', pres: 'Thomas', status: 'review', plan: 20, ed: [], blocks: [txt('Retrouvez la suite du journal en direct sur nos réseaux.', 'CAM 3 · Thomas'), { id: 'm' + uid++, k: 'mos', dev: 'restream', title: 'Live YouTube + Facebook', h: 0, st: 'ready', act: 'Départ' }] },
+      { id: 's7', slug: 'MÉTÉO', ty: 'MÉTÉO', pres: 'Claire', status: 'ok', plan: 60, ed: [], blocks: [txt('Pour le week-end : pluie et vent fort sur la moitié nord, éclaircies au sud.', 'CAM 1 · Claire'), gfx('Météo 3 jours', { Jours: 'Sam. Dim. Lun.' }, 200)] },
+      { id: 's8', slug: 'FIN', ty: 'CAM', pres: 'Claire', status: 'ok', plan: 15, ed: [], float: false, blocks: [txt('C’est la fin de ce journal. Très bonne journée à tous.', 'CAM 1 · Claire')] },
+      { id: 's9', slug: 'BRÈVE · LOTO', ty: 'BRÈVE', pres: 'Claire', status: 'draft', plan: 15, ed: [], float: true, blocks: [txt('Aucun gagnant au Loto hier soir : la cagnotte atteint 9 millions d’euros.', 'CAM 1 · Claire')] },
+    ],
+  },
+  jt20: { name: 'JT 20H', date: 'Ven. 5 déc.', start: 20 * 3600, end: 20 * 3600 + 40 * 60, stories: [{ id: 't1', slug: 'TITRES', ty: 'CAM', pres: 'Paul', status: 'draft', plan: 60, ed: [], blocks: [txt('Bonsoir. À la une de ce journal…', 'CAM 1 · Paul')] }] },
+  mag: { name: 'Magazine éco', date: 'Sam. 6 déc.', start: 12 * 3600, end: 12 * 3600 + 26 * 60, stories: [{ id: 'u1', slug: 'PLATEAU', ty: 'PLATEAU', pres: 'Inès', status: 'draft', plan: 300, ed: [], blocks: [txt('Bienvenue dans le magazine…', 'CAM 1 · Inès')] }] },
+};
+const MIMIR = [
+  { title: 'Gare Saint-Lazare · quais vides', dur: 48, h: 205, date: 'Aujourd’hui 07:12', who: 'JRI · Paul A.' },
+  { title: 'Manifestation cheminots · Paris', dur: 124, h: 15, date: 'Hier 15:40', who: 'JRI · Inès D.' },
+  { title: 'Archive · grève 2019', dur: 63, h: 260, date: 'Déc. 2019', who: 'Archives' },
+  { title: 'Interview usagers · Lille', dur: 37, h: 120, date: 'Aujourd’hui 08:55', who: 'Lille' },
+  { title: 'Drone · côte bretonne', dur: 29, h: 190, date: 'Aujourd’hui 09:30', who: 'Rennes' },
+];
+const CUTS = [
+  { title: 'Brest · port, ce matin', dur: 38, h: 190, src: 'SRT · Rennes', at: '09:42' },
+  { title: 'Conférence ministre', dur: 55, h: 330, src: 'SDI 3', at: '11:05' },
+  { title: 'Arrivée PSG aéroport', dur: 22, h: 10, src: 'NDI · CAM-EXT', at: '12:20' },
+];
+const SOURCES = [
+  { title: 'SRT · Sac à dos 2', where: 'Gare de Lyon · Sarah B.', h: 200, probe: 'ok' },
+  { title: 'SRT · Sac à dos 4', where: 'Lille · Inès D.', h: 140, probe: 'warn' },
+  { title: 'NDI · CAM-EXT', where: 'Parvis', h: 30, probe: 'ok' },
+];
+const TPLS = [
+  { n: 'Lower third', h: 230, f: ['Nom', 'Titre'] },
+  { n: 'Titre JT', h: 220, f: ['Titre'] },
+  { n: 'Carte', h: 160, f: ['Zone', 'Légende'] },
+  { n: 'Score', h: 280, f: ['Équipe1', 'Score', 'Équipe2'] },
+  { n: 'Météo 3 jours', h: 200, f: ['Jours'] },
+  { n: 'Citation', h: 300, f: ['Texte', 'Auteur'] },
+];
+const WIRES = [
+  { id: 'w1', src: 'AFP', at: '13:02', pri: 'URGENT', title: 'Grève SNCF : la direction annonce un TGV sur quatre lundi', body: 'La SNCF a annoncé vendredi qu’un TGV sur quatre circulerait lundi, ainsi que deux TER sur cinq en moyenne, en raison de la poursuite du mouvement de grève. Les Intercités seront quasiment à l’arrêt.' },
+  { id: 'w2', src: 'Reuters', at: '12:48', pri: '', title: 'Tempête Élise : vigilance orange étendue au Finistère', body: 'Météo-France a étendu vendredi la vigilance orange vents violents au Finistère, portant à quatre le nombre de départements concernés. Des rafales jusqu’à 130 km/h sont attendues sur les côtes.' },
+  { id: 'w3', src: 'AFP', at: '12:31', pri: '', title: 'Ligue des champions : le tirage des quarts lundi à Nyon', body: 'Le tirage au sort des quarts de finale aura lieu lundi à Nyon, en Suisse.' },
+  { id: 'w4', src: 'AFP', at: '12:10', pri: 'FLASH', title: 'Incendie dans un entrepôt près de Lyon, pas de victime', body: 'Un important incendie s’est déclaré dans un entrepôt de Corbas, au sud de Lyon. Aucune victime n’est à déplorer selon les pompiers.' },
+];
+const PLAN = {
+  'Idées': [{ slug: 'Prix de l’énergie · témoignages', who: [], where: 'Nantes' }, { slug: 'Rentrée universitaire', who: [], where: '—' }],
+  'Affecté': [{ slug: 'Tempête Élise · Brest', who: ['tl'], where: 'Brest', cam: 'Équipe Rennes' }, { slug: 'Interview ministre transports', who: ['mx'], where: 'Paris 7e' }],
+  'En tournage': [{ slug: 'Grève · gare de Lyon', who: ['sa'], where: 'Paris 12e', live: true }],
+  'Prêt': [{ slug: 'PSG · résumé', who: ['tl'], where: 'Montage 2' }, { slug: 'Grève · sujet V2', who: ['mx'], where: 'Montage 1' }],
+};
+
+// ---------- État ----------
+const S = { view: 'rundown', theme: 'dark', rd: 'jt13', sel: 's2', panel: 'mimir', tpl: 0, live: false, air: 's2', airT: 0, rdMenu: false, wire: 'w1', mirror: false, speed: 2, playing: false, scroll: 0, collab: true, drag: null };
+const rd = () => RD[S.rd];
+const st = (id) => rd().stories.find((s) => s.id === id);
+const words = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
+const readSecs = (t) => Math.round(words(t) / 2.8);
+const actual = (s) => s.blocks.reduce((n, b) => n + (b.k === 'txt' ? readSecs(b.t) : b.dur || 0), 0);
+const fmt = (sec, sign = false) => { const n = Math.abs(Math.round(sec)); const m = Math.floor(n / 60), x = n % 60; return `${sign ? (sec < 0 ? '−' : '+') : ''}${m}:${String(x).padStart(2, '0')}`; };
+const hms = (sec) => { sec = ((sec % 86400) + 86400) % 86400; const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = Math.floor(sec % 60); return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`; };
+const live = () => rd().stories.filter((s) => !s.brk && !s.float);
+const total = () => live().reduce((n, s) => n + actual(s), 0);
+const planned = () => live().reduce((n, s) => n + s.plan, 0);
+const now = () => { const d = new Date(); return 13 * 3600 + 4 * 60 + ((d.getSeconds() + d.getMinutes() * 60) % 600); };
+function toast(m, i = 'check') { const t = document.getElementById('toast'); t.innerHTML = `${ic(i, 15)} ${m}`; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 1800); }
+
+// ---------- Barre du haut, rail ----------
+function topbar() {
+  const title = S.view === 'rundown' || S.view === 'prompter' ? `${rd().name} <small>${rd().date}</small>` : S.view === 'planning' ? 'Planning' : 'Dépêches';
+  return `<nav class="st-topbar"><div class="st-brand"><span class="st-brand-lockup">${F(24)}<span class="st-brand-name">Strata</span><span class="st-brand-module">Newsroom</span></span></div>
+    <div class="nr-title">${title}</div><div class="st-spacer"></div>
+    <div class="nr-presence" data-tip="En ligne">${['cl', 'mx', 'sa', 'tl'].map((u) => av(u)).join('')}<span class="more">+6</span></div>
+    <span class="st-clock">${ic('clock', 13)} strata01 <b id="clk">${hms(now())}</b></span>
+    <button type="button" class="st-help" title="Aide">${ic('circle-question-mark')}</button>
+    <div class="st-user"><button type="button" class="st-user-btn named"><span class="st-avatar" style="background:${USERS.dp.c}">DP</span><span class="st-user-name">damien</span>${ic('chevron-down')}</button></div></nav>`;
+}
+function rail() {
+  const b = (v, i, l, cnt = 0) => `<button class="${S.view === v ? 'on' : ''}" data-view="${v}" data-tip="${l}">${ic(i, 19)}${cnt ? `<span class="cnt">${cnt}</span>` : ''}</button>`;
+  return `<aside class="nr-rail">${b('rundown', 'list-ordered', 'Conducteurs')}${b('planning', 'calendar-days', 'Planning')}${b('wires', 'rss', 'Dépêches', 2)}<span class="sep"></span>${b('prompter', 'scroll-text', 'Prompteur')}<span class="sp"></span><span class="sep"></span><button data-tip="Réglages (dans Strata Core)">${ic('settings', 18)}</button></aside>`;
+}
+
+// ---------- Conducteur ----------
+function devIcons(s) {
+  const seen = {};
+  for (const b of s.blocks) if (b.k === 'mos') { const d = b.dev === 'livecut' || (b.dev === 'recplay') ? 'recplay' : b.dev; seen[d] = seen[d] === 'transfer' ? 'transfer' : b.st; }
+  return Object.entries(seen).map(([d, v]) => ic(DEV[d].icon, 13, v === 'transfer' ? 'wait' : v === 'bad' ? 'bad' : 'ok')).join('');
+}
+const STATUS = { draft: '<span class="st-badge nr-st">Brouillon</span>', review: '<span class="st-badge warn nr-st">À relire</span>', ok: '<span class="st-badge ok nr-st">Validé</span>' };
+function rundown() {
+  const R = rd();
+  let t = R.start, rows = '', i = 0;
+  const airIdx = live().findIndex((s) => s.id === S.air);
+  for (const s of R.stories) {
+    if (s.brk) { rows += `<div class="nr-break">${ic('repeat', 12)} ${s.brk}</div>`; continue; }
+    const a = actual(s), start = t;
+    if (!s.float) { t += a; i++; }
+    const li = live().indexOf(s);
+    const cls = [S.sel === s.id ? 'sel' : '', S.live && s.id === S.air ? 'air' : '', S.live && li > -1 && li < airIdx ? 'done' : '', s.float ? 'float' : ''].join(' ');
+    rows += `<div class="nr-row ${cls}" data-story="${s.id}" draggable="true">
+      <span class="grip">${ic('grip-vertical', 13)}</span><span class="pg">${s.float ? '—' : 'A' + String(i).padStart(2, '0')}</span>
+      <span class="slug">${s.slug}${s.ed.map((u) => av(u)).join('')}</span>
+      <span class="ty">${s.ty}</span><span class="who">${s.pres}</span><span class="dev">${devIcons(s)}</span>
+      <span class="t">${fmt(s.plan)}</span><span class="t ${a > s.plan + 5 ? 'over' : ''}" id="act-${s.id}">${fmt(a)}</span><span class="t bt">${s.float ? '' : hms(start).slice(0, 8)}</span>${STATUS[s.status]}</div>`;
+  }
+  const tot = total(), diff = tot - planned();
+  const air = st(S.air);
+  const onair = S.live && air ? `<div class="nr-onair"><span class="tag">À L’ANTENNE</span><b>${air.slug}</b><span class="clk ${S.airT > actual(air) ? 'neg' : ''}" id="airclk">${fmt(actual(air) - S.airT)}</span><small>reste du sujet</small><span class="st-spacer" style="flex:1"></span><small>Suivant : ${(live()[live().indexOf(air) + 1] || {}).slug || '—'}</small><button class="st-btn small" data-act="next">${ic('skip-forward', 14)} Suivant</button></div>` : '';
+  return `<section class="nr-rd"><div class="nr-rdhead">
+      <div style="position:relative"><button class="nr-rdsel" data-act="rdmenu">${ic('list-ordered', 15)} ${R.name} <small>${hms(R.start).slice(0, 5)} – ${hms(R.end).slice(0, 5)}</small>${ic('chevron-down', 14)}</button>
+      ${S.rdMenu ? `<div class="st-menu nr-menu" style="top:36px;left:0">${Object.entries(RD).map(([k, r]) => `<button class="st-menu-item" data-rd="${k}">${r.name} <small style="margin-left:auto;color:var(--text-3)">${r.date}</small></button>`).join('')}<div class="st-menu-sep"></div><button class="st-menu-item">${ic('plus', 14)} Nouveau conducteur</button></div>` : ''}</div>
+      <button class="st-btn small ${S.live ? 'danger-solid' : ''}" data-act="live">${ic(S.live ? 'square' : 'circle-dot', 13)} ${S.live ? 'Fin d’antenne' : 'Antenne'}</button>
+      <div class="nr-timing"><div>Prévu<b>${fmt(planned())}</b></div><div>Réel<b id="tot">${fmt(tot)}</b></div><div>Écart<b id="diff" class="${diff > 0 ? 'over' : 'under'}">${fmt(diff, true)}</b></div><div>Fin<b>${hms(R.start + tot).slice(0, 8)}</b></div></div>
+    </div>${onair}
+    <div class="nr-table"><div class="nr-row h"><span></span><span>Page</span><span>Sujet</span><span>Type</span><span>Présent.</span><span>Liens</span><span class="t">Prévu</span><span class="t">Réel</span><span class="t">Heure</span><span style="text-align:right">État</span></div>${rows}
+    <div style="padding:10px 14px"><button class="st-btn small ghost" data-act="addstory">${ic('plus', 14)} Sujet</button></div></div></section>`;
+}
+
+// ---------- Sujet ----------
+function mosCard(b, s) {
+  const d = DEV[b.dev];
+  let thumb = `<span class="nr-thumb" style="background:${b.h ? grad(b.h) : 'var(--panel-3)'}">${ic(d.icon, 16)}${b.dur ? `<small>${fmt(b.dur)}</small>` : ''}</span>`;
+  let sub = '', end = '';
+  if (b.dev === 'recplay' || b.dev === 'livecut') {
+    sub = `${ic('monitor-play', 12)} RecPlay · Lecteur ${b.player}${b.from ? ` · ${ic(DEV[b.from].icon, 12)} ${DEV[b.from].n}` : b.dev === 'livecut' ? ` · ${ic('scissors', 12)} LiveCut` : ''}`;
+    end = b.st === 'transfer' ? `<span class="nr-prog" data-tip="Transfert vers RecPlay"><i style="width:${b.p}%"></i></span><span class="st-mono" style="font-size:11px">${b.p} %</span>` : `<span class="st-badge ok">Prêt</span>`;
+  } else if (b.dev === 'graphics') {
+    sub = `${ic('layers', 12)} Graphics · ${Object.values(b.fields).filter(Boolean).join(' · ')}`;
+    end = `<span class="st-badge ok">Prêt</span>`;
+  } else if (b.dev === 'sources') {
+    sub = `${ic('satellite-dish', 12)} Duplex · ${ic('activity', 12)} Probe : ${b.probe === 'ok' ? 'signal OK' : 'pertes'}`;
+    end = `<span class="st-badge ${b.probe === 'ok' ? 'ok' : 'warn'}">${b.probe === 'ok' ? 'En ligne' : 'Instable'}</span>`;
+  } else if (b.dev === 'restream') {
+    thumb = `<span class="nr-thumb" style="background:var(--panel-3)">${ic('radio-tower', 16)}</span>`;
+    sub = `${ic('radio-tower', 12)} Restream · ${b.act} à ce sujet`;
+    end = `<span class="st-badge">Programmé</span>`;
+  }
+  return `<div class="nr-mos" draggable="true">${thumb}<div><b>${b.title}</b><span class="sub">${sub}</span></div><div class="end">${end}<button class="st-icon-btn ghost" data-del="${b.id}" data-tip="Retirer">${ic('x', 14)}</button></div></div>`;
+}
+function story() {
+  const s = st(S.sel);
+  if (!s) return `<section class="nr-story"><div class="st-empty" style="margin:auto"><div class="st-empty-text">—</div></div></section>`;
+  const eds = s.ed.filter((u) => u !== 'dp');
+  let html = '', run = [];
+  const flush = () => { if (run.length) { html += `<div class="nr-blk"><div class="nr-ins"></div><div>${run.join('')}</div></div>`; run = []; } };
+  for (const b of s.blocks) {
+    if (b.k === 'mos') { run.push(mosCard(b, s)); continue; }
+    flush();
+    const caret = S.collab && s.id === 's3' && b === s.blocks[0] ? '' : '';
+    html += `<div class="nr-blk"><div class="nr-ins">${b.ins}<small>${fmt(readSecs(b.t))}</small></div><div class="nr-txt" contenteditable="true" spellcheck="false" data-blk="${b.id}">${esc(b.t)}${b.u ? `<span class="caret" style="background:${USERS[b.u].c}"><i style="background:${USERS[b.u].c}">${USERS[b.u].n.split(' ')[0]}</i></span>` : ''}</div></div>`;
+  }
+  flush();
+  return `<section class="nr-story"><div class="nr-shead"><div class="nr-shead-top"><input class="slug" value="${s.slug}" data-slug>
+      <div class="nr-editing">${eds.length ? `${eds.map((u) => av(u)).join('')} aussi dans ce sujet` : ''}</div>
+      <button class="st-btn small" data-act="status">${s.status === 'ok' ? ic('check', 14) + ' Validé' : s.status === 'review' ? 'Valider' : 'Prêt à relire'}</button></div>
+    <div class="nr-meta"><span class="nr-chip">${s.ty}</span><span class="nr-chip">${ic('user-round', 12)} <b>${s.pres}</b></span><span class="nr-chip">${ic('clock', 12)} Prévu <b>${fmt(s.plan)}</b></span><span class="nr-chip">Réel <b id="sact">${fmt(actual(s))}</b></span><span class="nr-chip">${ic('message-square', 12)} 2</span><span class="nr-chip" data-act="float" style="cursor:pointer">${ic(s.float ? 'eye-off' : 'eye', 12)} ${s.float ? 'Hors antenne' : 'À l’antenne'}</span></div></div>
+    <div class="nr-script">${html}<div class="nr-add"><button class="st-btn small ghost" data-act="addtxt">${ic('plus', 13)} Texte</button><button class="st-btn small ghost" data-act="addins">${ic('video', 13)} Consigne</button></div></div></section>`;
+}
+const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+// ---------- Panneau des plugins (MOS) ----------
+function panel() {
+  const tabs = Object.entries(DEV).map(([k, d]) => `<button class="${S.panel === k ? 'on' : ''}" data-panel="${k}" data-tip="${d.n} · ${d.kind}">${ic(d.icon, 17)}<span class="st-dot ok"></span></button>`).join('');
+  const d = DEV[S.panel];
+  let body = '';
+  const add = (i) => `<button class="st-icon-btn ghost" data-add="${S.panel}:${i}" data-tip="Ajouter au sujet">${ic('plus', 15)}</button>`;
+  if (S.panel === 'mimir') body = `<div class="nr-search">${ic('search', 14)}<input placeholder="Rechercher dans Mimir" value="grève"></div>${MIMIR.map((c, i) => `<div class="nr-clip" draggable="true"><span class="nr-thumb" style="background:${grad(c.h)}">${ic('film', 14)}<small>${fmt(c.dur)}</small></span><div><b>${c.title}</b><small>${c.date} · ${c.who}</small></div>${add(i)}</div>`).join('')}`;
+  if (S.panel === 'livecut') body = `<div class="nr-search">${ic('search', 14)}<input placeholder="Extraits LiveCut"></div>${CUTS.map((c, i) => `<div class="nr-clip" draggable="true"><span class="nr-thumb" style="background:${grad(c.h)}">${ic('scissors', 14)}<small>${fmt(c.dur)}</small></span><div><b>${c.title}</b><small>${c.src} · ${c.at}</small></div>${add(i)}</div>`).join('')}`;
+  if (S.panel === 'recplay') {
+    const pl = (p) => rd().stories.flatMap((s) => (s.blocks || []).filter((b) => (b.dev === 'recplay' || b.dev === 'livecut') && b.player === p).map((b) => ({ b, s })));
+    body = ['A', 'B'].map((p) => `<div class="nr-player"><div class="nr-player-top">${ic('monitor-play', 15)}<b>Lecteur ${p}</b><span class="st-badge ${p === 'A' && S.live ? 'bad' : ''}" style="margin-left:auto">${p === 'A' && S.live ? 'PLAY' : 'Cue'}</span></div>
+      ${pl(p).map(({ b, s }, i) => `<div class="nr-pl"><span class="n">${i + 1}</span><span>${b.title}</span><span class="st-muted" style="font-size:11px">${s.slug}</span><span class="d">${b.st === 'transfer' ? b.p + ' %' : fmt(b.dur)}</span></div>`).join('')}</div>`).join('');
+  }
+  if (S.panel === 'graphics') {
+    const t = TPLS[S.tpl];
+    body = `${TPLS.map((x, i) => `<div class="nr-tpl ${S.tpl === i ? 'on' : ''}" data-tpl="${i}"><span class="nr-thumb" style="background:${grad(x.h)}">${ic('layers', 13)}</span><b style="font-size:12.5px">${x.n}</b></div>`).join('')}
+      <div class="nr-form">${t.f.map((f) => `<label>${f}<input type="text" data-f="${f}" placeholder="${f}"></label>`).join('')}<button class="st-btn primary small" data-add="graphics:${S.tpl}">${ic('plus', 13)} Ajouter au sujet</button></div>`;
+  }
+  if (S.panel === 'sources') body = SOURCES.map((c, i) => `<div class="nr-src"><span class="nr-thumb" style="background:${grad(c.h)}">${ic('satellite-dish', 15)}</span><div><b>${c.title}</b><small>${c.where}</small><small>${ic('activity', 11)} Probe · <span class="st-dot ${c.probe}"></span> ${c.probe === 'ok' ? 'signal OK' : 'pertes 0,4 %'}</small></div>${add(i)}</div>`).join('');
+  if (S.panel === 'restream') body = [['Live YouTube + Facebook', 'Programme · 1080p'], ['Twitch', 'Programme · 720p'], ['Site web', 'HLS']].map(([n, x], i) => `<div class="nr-dest">${ic('radio-tower', 16)}<div><b>${n}</b><small>${x}</small></div><button class="st-btn small" data-add="restream:${i}">${ic('plus', 13)} Départ</button></div>`).join('');
+  if (S.panel === 'prompter') body = `<div class="nr-player"><div class="nr-player-top">${ic('scroll-text', 15)}<b>Prompteur plateau</b><span class="st-badge ok" style="margin-left:auto">Connecté</span></div><div class="nr-pl"><span>Conducteur</span><span class="d">${rd().name}</span></div><div class="nr-pl"><span>Sujet en cours</span><span class="d">${(st(S.air) || {}).slug || '—'}</span></div><div class="nr-pl"><span>Vitesse de lecture</span><span class="d">168 mots/min</span></div></div><button class="st-btn small" data-view="prompter">${ic('eye', 13)} Ouvrir le prompteur</button>`;
+  return `<aside class="nr-panel"><div class="nr-ptabs">${tabs}</div><div class="nr-phead">${ic(d.icon, 15)}<b>${d.n}</b><small><span class="st-dot ok"></span> MOS · ${d.kind}</small></div><div class="nr-pbody">${body}</div></aside>`;
+}
+
+// ---------- Prompteur ----------
+function prompter() {
+  const txts = live().map((s) => `<div class="ps ${S.live && s.id === S.air ? 'cur' : ''}"><h3>${s.slug}</h3>${s.blocks.map((b) => (b.k === 'txt' ? `${b.ins ? `<i>[${b.ins}]</i>` : ''}${esc(b.t)}` : b.dev === 'recplay' || b.dev === 'livecut' ? `<i>[VIDÉO ${fmt(b.dur)} · ${b.title}]</i>` : b.dev === 'sources' ? `<i>[DUPLEX · ${b.title}]</i>` : '')).join(' ')}</div>`).join('');
+  return `<section class="nr-prompt"><div class="nr-pbar"><button class="st-btn small" data-act="play">${ic(S.playing ? 'pause' : 'play', 14)} ${S.playing ? 'Pause' : 'Défiler'}</button>
+    <div class="st-segmented">${[1, 2, 3, 4].map((v) => `<button class="${S.speed === v ? 'on' : ''}" data-speed="${v}">×${v}</button>`).join('')}</div>
+    <button class="st-btn small ${S.mirror ? 'on' : ''}" data-act="mirror">${ic('flip-horizontal', 14)} Miroir</button><span class="sp"></span><span class="st-muted" style="font-size:12px">${ic('scroll-text', 12)} Prompteur plateau · MOS</span></div>
+    <div class="nr-pscroll"><div class="nr-ptext" id="ptext" style="transform:translateY(${-S.scroll}px) ${S.mirror ? 'scaleX(-1)' : ''}">${txts}</div><div class="nr-pline"></div></div></section>`;
+}
+
+// ---------- Planning, dépêches ----------
+function planning() {
+  return `<div class="nr-page"><div class="nr-page-head"><h1>Ven. 5 déc.</h1><div class="st-segmented"><button>Jour</button><button class="on">Semaine</button></div><span class="st-spacer" style="flex:1"></span><button class="st-btn small">${ic('plus', 14)} Sujet</button></div>
+    <div class="nr-kanban">${Object.entries(PLAN).map(([col, cards]) => `<div class="nr-col"><header>${col}<span class="st-count">${cards.length}</span></header>${cards.map((c) => `<div class="nr-card"><b>${c.slug}</b><small>${ic('map-pin', 11)} ${c.where}${c.cam ? ` · ${ic('camera', 11)} ${c.cam}` : ''}</small><div class="people">${c.who.map((u) => av(u)).join('')}${c.live ? `<span class="st-badge bad" style="margin-left:auto">${ic('satellite-dish', 10)} Duplex 13H</span>` : ''}</div></div>`).join('')}</div>`).join('')}</div></div>`;
+}
+function wires() {
+  const w = WIRES.find((x) => x.id === S.wire);
+  return `<div class="nr-wires"><div class="nr-wlist"><div style="padding:10px 14px;border-bottom:1px solid var(--line)"><div class="nr-search">${ic('search', 14)}<input placeholder="Rechercher"></div></div>${WIRES.map((x) => `<div class="nr-w ${x.id === S.wire ? 'on' : ''}" data-wire="${x.id}"><div class="top"><b style="font-size:11px;color:var(--text-2)">${x.src}</b> ${x.at}${x.pri ? `<span class="st-badge ${x.pri === 'FLASH' ? 'bad' : 'warn'}">${x.pri}</span>` : ''}</div><b>${x.title}</b></div>`).join('')}</div>
+    <div class="nr-wprev"><div class="nr-w top" style="padding:0;border:0"><div class="top">${w.src} · ${w.at}${w.pri ? `<span class="st-badge ${w.pri === 'FLASH' ? 'bad' : 'warn'}">${w.pri}</span>` : ''}</div></div><h2>${w.title}</h2><p>${w.body}</p>
+    <div style="display:flex;gap:8px;margin-top:16px"><button class="st-btn primary" data-act="wire2story">${ic('plus', 14)} Créer un sujet dans ${rd().name}</button><button class="st-btn">${ic('copy', 14)} Copier</button></div></div></div>`;
+}
+
+// ---------- Rendu ----------
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  const main = S.view === 'rundown' ? `${rundown()}${story()}${S.panel ? panel() : ''}` : S.view === 'prompter' ? prompter() : S.view === 'planning' ? planning() : wires();
+  document.getElementById('root').innerHTML = `<div class="nr-app">${topbar()}<div class="nr-body">${rail()}<div class="nr-main">${main}</div></div></div>`;
+  ctl();
+}
+function ctl() {
+  const seg = (k, opts) => `<span class="seg">${opts.map(([v, l]) => `<button class="${String(S[k]) === String(v) ? 'on' : ''}" data-ctl="${k}:${v}">${l}</button>`).join('')}</span>`;
+  document.getElementById('ctl').innerHTML = `<b>Maquette · Strata Newsroom</b>${seg('collab', [[true, 'À plusieurs'], [false, 'Seul']])}${seg('theme', [['dark', 'Sombre'], ['light', 'Clair']])}`;
+}
+// Mise à jour des durées sans tout redessiner (garde le curseur).
+function retime() {
+  const s = st(S.sel);
+  rd().stories.forEach((x) => { if (x.brk) return; const e = document.getElementById('act-' + x.id); if (e) { e.textContent = fmt(actual(x)); e.classList.toggle('over', actual(x) > x.plan + 5); } });
+  const tot = total(), diff = tot - planned();
+  const T = document.getElementById('tot'); if (T) T.textContent = fmt(tot);
+  const D = document.getElementById('diff'); if (D) { D.textContent = fmt(diff, true); D.className = diff > 0 ? 'over' : 'under'; }
+  const A = document.getElementById('sact'); if (A && s) A.textContent = fmt(actual(s));
+}
+
+// ---------- Interactions ----------
+document.addEventListener('click', (e) => {
+  const q = (sel) => e.target.closest(sel);
+  let x;
+  if ((x = q('[data-ctl]'))) { const [k, v] = x.dataset.ctl.split(':'); S[k] = v === 'true' ? true : v === 'false' ? false : v; render(); return; }
+  if ((x = q('[data-view]'))) { S.view = x.dataset.view; S.rdMenu = false; render(); return; }
+  if ((x = q('[data-rd]'))) { S.rd = x.dataset.rd; S.sel = rd().stories[0].id; S.air = rd().stories[0].id; S.rdMenu = false; render(); return; }
+  if ((x = q('[data-act="rdmenu"]'))) { S.rdMenu = !S.rdMenu; render(); return; }
+  if (S.rdMenu) { S.rdMenu = false; render(); }
+  if ((x = q('[data-story]'))) { if (S.sel !== x.dataset.story) { S.sel = x.dataset.story; render(); } return; }
+  if ((x = q('[data-panel]'))) { S.panel = S.panel === x.dataset.panel ? null : x.dataset.panel; render(); return; }
+  if ((x = q('[data-tpl]'))) { S.tpl = +x.dataset.tpl; render(); return; }
+  if ((x = q('[data-wire]'))) { S.wire = x.dataset.wire; render(); return; }
+  if ((x = q('[data-speed]'))) { S.speed = +x.dataset.speed; render(); return; }
+  if ((x = q('[data-del]'))) { const s = st(S.sel); s.blocks = s.blocks.filter((b) => b.id !== x.dataset.del); render(); return; }
+  if ((x = q('[data-add]'))) {
+    const [dev, i] = x.dataset.add.split(':'); const s = st(S.sel); if (!s) return;
+    let b;
+    if (dev === 'mimir') { const c = MIMIR[i]; b = vid('recplay', c.title, c.dur, c.h, { from: 'mimir', st: 'transfer', p: 5, player: 'A' }); toast(`${c.title} : transfert Mimir → RecPlay`, 'hard-drive-download'); }
+    if (dev === 'livecut') { const c = CUTS[i]; b = vid('livecut', c.title, c.dur, c.h, { st: 'transfer', p: 10, player: 'B' }); toast(`${c.title} : envoyé à RecPlay`, 'scissors'); }
+    if (dev === 'graphics') { const t = TPLS[i]; const f = {}; document.querySelectorAll('[data-f]').forEach((el) => (f[el.dataset.f] = el.value || el.placeholder)); b = gfx(t.n, f, t.h); toast(`${t.n} ajouté`, 'layers'); }
+    if (dev === 'sources') { const c = SOURCES[i]; b = { id: 'm' + uid++, k: 'mos', dev: 'sources', title: c.title, dur: 60, h: c.h, st: 'ready', probe: c.probe }; toast(`Duplex ${c.title} ajouté`, 'satellite-dish'); }
+    if (dev === 'restream') { b = { id: 'm' + uid++, k: 'mos', dev: 'restream', title: ['Live YouTube + Facebook', 'Twitch', 'Site web'][i], h: 0, st: 'ready', act: 'Départ' }; toast('Départ du live programmé', 'radio-tower'); }
+    s.blocks.push(b); render(); return;
+  }
+  const act = q('[data-act]')?.dataset.act;
+  if (act === 'live') { S.live = !S.live; S.airT = 0; S.air = live()[0].id; render(); return; }
+  if (act === 'next') { const l = live(); const i = l.findIndex((s) => s.id === S.air); if (i < l.length - 1) { S.air = l[i + 1].id; S.airT = 0; render(); } return; }
+  if (act === 'status') { const s = st(S.sel); s.status = s.status === 'draft' ? 'review' : 'ok'; render(); toast(s.status === 'ok' ? 'Sujet validé' : 'Envoyé en relecture'); return; }
+  if (act === 'float') { const s = st(S.sel); s.float = !s.float; render(); return; }
+  if (act === 'addtxt') { st(S.sel).blocks.push(txt('', 'CAM 1 · ' + st(S.sel).pres)); render(); const el = [...document.querySelectorAll('.nr-txt')].pop(); el?.focus(); return; }
+  if (act === 'addins') { st(S.sel).blocks.push(txt('', 'SON · ITW')); render(); return; }
+  if (act === 'addstory') { const s = { id: 's' + uid++, slug: 'NOUVEAU SUJET', ty: 'CAM', pres: 'Claire', status: 'draft', plan: 30, ed: [], blocks: [txt('', 'CAM 1 · Claire')] }; rd().stories.push(s); S.sel = s.id; render(); return; }
+  if (act === 'wire2story') { const w = WIRES.find((x) => x.id === S.wire); const s = { id: 's' + uid++, slug: w.title.split(':')[0].toUpperCase().slice(0, 40), ty: 'BRÈVE', pres: 'Claire', status: 'draft', plan: 20, ed: [], blocks: [txt(w.body.split('. ')[0] + '.', 'CAM 1 · Claire')] }; const R = rd().stories; R.splice(R.findIndex((x) => x.id === 's8'), 0, s); S.sel = s.id; S.view = 'rundown'; render(); toast('Sujet créé depuis la dépêche'); return; }
+  if (act === 'play') { S.playing = !S.playing; render(); return; }
+  if (act === 'mirror') { S.mirror = !S.mirror; render(); return; }
+});
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (el.dataset.blk) { const b = st(S.sel).blocks.find((x) => x.id === el.dataset.blk); b.t = el.innerText.replace(/\n$/, ''); b.u = ''; retime(); const ins = el.parentElement.querySelector('.nr-ins small'); if (ins) ins.textContent = fmt(readSecs(b.t)); }
+  if (el.dataset.slug !== undefined) { st(S.sel).slug = el.value.toUpperCase(); const r = document.querySelector(`[data-story="${S.sel}"] .slug`); if (r) r.firstChild.textContent = st(S.sel).slug; }
+});
+// Glisser les lignes du conducteur
+document.addEventListener('dragstart', (e) => { const r = e.target.closest?.('[data-story]'); if (r) { S.drag = r.dataset.story; e.dataTransfer.effectAllowed = 'move'; } });
+document.addEventListener('dragover', (e) => { const r = e.target.closest?.('[data-story]'); if (r && S.drag) { e.preventDefault(); document.querySelectorAll('.nr-row.drop').forEach((x) => x.classList.remove('drop')); r.classList.add('drop'); } });
+document.addEventListener('drop', (e) => {
+  const r = e.target.closest?.('[data-story]'); if (!r || !S.drag) return; e.preventDefault();
+  const L = rd().stories, from = L.findIndex((s) => s.id === S.drag); const [m] = L.splice(from, 1); L.splice(L.findIndex((s) => s.id === r.dataset.story), 0, m); S.drag = null; render();
+});
+document.addEventListener('dragend', () => { S.drag = null; document.querySelectorAll('.nr-row.drop').forEach((x) => x.classList.remove('drop')); });
+
+// Le temps qui passe : horloge, antenne, transferts, collègue qui écrit, prompteur.
+const MARC = ' Selon la direction, le trafic devrait rester perturbé jusqu’à mardi au moins.'.split(' ');
+let mi = 0;
+setInterval(() => {
+  const c = document.getElementById('clk'); if (c) c.textContent = hms(now());
+  if (S.live) { S.airT++; const a = document.getElementById('airclk'), s = st(S.air); if (a && s) { a.textContent = fmt(actual(s) - S.airT); a.classList.toggle('neg', S.airT > actual(s)); } }
+  let moved = false;
+  for (const R of Object.values(RD)) for (const s of R.stories) for (const b of s.blocks || []) if (b.st === 'transfer') { b.p = Math.min(100, b.p + 7); if (b.p >= 100) b.st = 'ready'; moved = true; }
+  if (moved && S.view === 'rundown' && !document.activeElement?.isContentEditable) render();
+}, 1000);
+setInterval(() => {
+  if (!S.collab) return;
+  const s = RD.jt13.stories.find((x) => x.id === 's2'); const b = s.blocks[3];
+  if (mi < MARC.length) { b.t += (mi ? ' ' : '') + MARC[mi++]; b.u = 'mx'; }
+  else { b.t = b.t.slice(0, b.t.indexOf(' Selon')); mi = 0; }
+  if (S.view === 'rundown' && !document.activeElement?.isContentEditable) {
+    if (S.sel === 's2') { const el = document.querySelector(`[data-blk="${b.id}"]`); if (el) { el.innerHTML = `${esc(b.t)}<span class="caret" style="background:${USERS.mx.c}"><i style="background:${USERS.mx.c}">Marc</i></span>`; el.parentElement.querySelector('.nr-ins small').textContent = fmt(readSecs(b.t)); } }
+    retime();
+  }
+}, 700);
+(function scroll() { if (S.view === 'prompter' && S.playing) { S.scroll += S.speed * 0.6; const p = document.getElementById('ptext'); if (p) p.style.transform = `translateY(${-S.scroll}px) ${S.mirror ? 'scaleX(-1)' : ''}`; } requestAnimationFrame(scroll); })();
+
+const tip = document.getElementById('st-tip');
+document.addEventListener('mouseover', (e) => {
+  const t = e.target.closest('[data-tip]');
+  if (!t) { tip.classList.remove('on'); return; }
+  tip.textContent = t.dataset.tip; const r = t.getBoundingClientRect();
+  tip.style.transform = `translate(${Math.min(innerWidth - 310, r.left)}px, ${r.bottom + 6}px)`; tip.classList.add('on');
+});
+render();
+</script>
+</body>
+</html>
