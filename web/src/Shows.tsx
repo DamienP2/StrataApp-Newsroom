@@ -6,7 +6,7 @@ import { Dropdown, Empty, confirmDialog, t, toast } from '@strata/ui';
 import { api } from './api';
 import { watchDirectory } from './directory';
 import { can, roomNames, useLive } from './live';
-import { allObjects, loadMos, objKind, playerChannels, useMos, type MosObj } from './mos';
+import { allObjects, loadMos, projectOf, objKind, playerChannels, useMos, type MosObj } from './mos';
 import { initials, useShows, watchShows, type Show } from './shows';
 import { PeoplePick } from './pick';
 import { hm, parseHm } from './time';
@@ -39,6 +39,16 @@ function shrink(file: File): Promise<string> {
     img.onerror = ko;
     img.src = URL.createObjectURL(file);
   });
+}
+
+/** Les projets Graphics des modèles (`graphics:<projet>/<modèle>`, « Projet — Modèle ») : `graphics:<projet>`. */
+function gfxProjects(templates: MosObj[]): { id: string; name: string }[] {
+  const seen = new Map<string, string>();
+  for (const o of templates) {
+    const id = projectOf(o.objId);
+    if (!seen.has(id)) seen.set(id, o.slug.includes(' — ') ? o.slug.split(' — ')[0] : id.split(':').pop() || id);
+  }
+  return [...seen].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function ShowForm({ show, write }: { show: Show; write: boolean }) {
@@ -137,11 +147,11 @@ function ShowForm({ show, write }: { show: Show; write: boolean }) {
         )}
         {templates.length > 0 &&
           row(
-            'Graphics templates',
+            'Graphics projects',
             <div className="nr-togs">
-              {templates.map((o) => (
-                <button key={o.objId} type="button" className={`nr-tog${s.graphics.includes(o.objId) ? ' on' : ''}`} onClick={() => toggle('graphics', o.objId)}>
-                  {o.slug.split(' — ').pop() || o.objId}
+              {gfxProjects(templates).map((p) => (
+                <button key={p.id} type="button" className={`nr-tog${s.graphics.includes(p.id) ? ' on' : ''}`} onClick={() => toggle('graphics', p.id)}>
+                  {p.name}
                 </button>
               ))}
             </div>,

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CircleDashed, Film, Layers, Mic, MonitorPlay, PanelRightClose, Radio, Search, type LucideIcon } from 'lucide-react';
 import { Segmented, t } from '@strata/ui';
 import { can, useLive, type ElementKind } from './live';
-import { allObjects, appInfo, graphic, graphicPreview, isItem, itemXml, loadMos, objKind, openEl, putItem, setTab, srcOf, SRC_LABEL, useMos, withMosId, type MosObj, type Plugin } from './mos';
+import { allObjects, appInfo, gfxAllowed, graphic, graphicPreview, isItem, itemXml, loadMos, objKind, openEl, putItem, setTab, srcOf, SRC_LABEL, useMos, withMosId, type MosObj, type Plugin } from './mos';
 import { loadSources, mediaUrl, SourceThumb, useSources, type Source } from './Media';
 import { useShow } from './shows';
 import { fmt } from './time';
@@ -234,7 +234,7 @@ export function Panel({ width }: { width: number }) {
   let body: React.ReactNode = null;
   let rows = false;
   if (kind?.id === 'VIDEO') body = list.filter((o) => objKind(o) === 'VIDEO' && (!src || srcOf(o.objId) === src)).map((o) => <ClipCard key={o.objId} o={o} write={write} />);
-  else if (kind?.id === 'CG') body = list.filter((o) => objKind(o) === 'CG' && (!show?.graphics.length || show.graphics.includes(o.objId))).map((o) => <TemplateCard key={o.objId} o={o} write={write} />);
+  else if (kind?.id === 'CG') body = list.filter((o) => objKind(o) === 'CG' && gfxAllowed(show?.graphics ?? [], o.objId)).map((o) => <TemplateCard key={o.objId} o={o} write={write} />);
   else if (kind?.id === 'AUDIO') {
     rows = true;
     body = list.filter((o) => objKind(o) === 'AUDIO' && (!src || srcOf(o.objId) === src)).map((o) => <SoundRow key={o.objId} o={o} write={write} />);

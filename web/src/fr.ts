@@ -249,6 +249,7 @@ export const fr: Record<string, string> = {
   'Su': 'D',
   'Video players': 'Lecteurs vidéo',
   'Graphics templates': 'Modèles Graphics',
+  'Graphics projects': 'Projets Graphics',
   'Rundown template': 'Modèle de conducteur',
   'Logo': 'Logo',
   'Change': 'Changer',

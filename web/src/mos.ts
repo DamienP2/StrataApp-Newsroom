@@ -407,3 +407,8 @@ export interface ElOpen {
 
 export const useEl = create<{ open: ElOpen | null }>(() => ({ open: null }));
 export const openEl = (o: ElOpen | null) => useEl.setState({ open: o });
+
+/** Le projet d'un modèle Graphics : `graphics:<projet>/<modèle>` → `graphics:<projet>`. */
+export const projectOf = (objId: string) => (objId.includes('/') ? objId.slice(0, objId.indexOf('/')) : objId);
+/** Un modèle permis par une émission : son projet coché (ou, d'avant, le modèle lui-même). */
+export const gfxAllowed = (allowed: string[], objId: string) => !allowed.length || allowed.includes(objId) || allowed.includes(projectOf(objId));
