@@ -577,6 +577,8 @@ pub fn ro_view(
         hms(r.start),
         hms(r.end.saturating_sub(r.start))
     );
+    // Le Core (lui seul reçoit la régie) : une vidéo y va toujours à un lecteur, régie ou non.
+    let to_core = room.is_some();
     let room = room.filter(|_| !r.room.is_empty());
     if let Some(channels) = room {
         let list: String = channels
@@ -644,7 +646,7 @@ pub fn ro_view(
                 // Une vidéo va à un lecteur (sans choix : le premier de la régie), jamais au canal
                 // du plugin d'où elle vient (LiveCut, MAM) ; le reste, au canal de son plugin.
                 let to = if is_video(m) {
-                    player.filter(|_| room.is_some()).map(str::to_string)
+                    player.filter(|_| to_core).map(str::to_string)
                 } else {
                     channel_of(&m.obj_id)
                 };
@@ -1824,6 +1826,25 @@ mod tests {
             .channel = "B".into();
         let v = ro_view(&d, "strata.mos", Some(&ch), Some("A"));
         assert!(v.stories[0].1.contains("<itemChannel>B</itemChannel>"));
+        // Un conducteur sans régie : la vidéo va quand même au lecteur par défaut.
+        d.rundown.room.clear();
+        d.stories[0]
+            .blocks
+            .last_mut()
+            .unwrap()
+            .mos
+            .as_mut()
+            .unwrap()
+            .channel
+            .clear();
+        let v = ro_view(&d, "strata.mos", Some(&[]), Some("A"));
+        assert!(!v.head.contains("room"));
+        assert!(
+            v.stories[0].1.contains("<itemChannel>A</itemChannel>"),
+            "{}",
+            v.stories[0].1
+        );
+        d.rundown.room = "Régie A".into();
         d.stories[0].blocks.pop();
         // Un autre appareil : ni régie, ni canal.
         let v = ro_view(&d, "strata.mos", None, None);
