@@ -3,7 +3,7 @@
 // lecture seule pour les autres, avec son nom.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Clock, Eye, EyeOff, Film, FileText, GripVertical, History as HistoryIcon, Layers, Lock, LockOpen, Pencil, Play, Plus, Scissors, Trash2, UserCheck, UserRound, X } from 'lucide-react';
-import { Badge, Dropdown, Empty, openContextMenu, t, type MenuEntry } from '@strata/ui';
+import { Badge, Dropdown, Empty, openContextMenu, Segmented, t, type MenuEntry } from '@strata/ui';
 import { useDirectory, watchDirectory } from './directory';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type Person, type Story, type StoryPatch } from './live';
 import { loadSources, mediaUrl, SourceThumb, useSources } from './Media';
@@ -166,7 +166,7 @@ function VideoPick({ m, set }: { m: NonNullable<Block['mos']>; set: (c: { channe
   return (
     <div className="nr-vpick" onDoubleClick={(e) => e.stopPropagation()}>
       {chans.length > 0 && <Dropdown className="nr-vch" value={m.channel} placeholder={t('Player')} title={t('Player')} options={chans.map((c) => ({ value: c.value, label: c.label }))} onChange={(v) => set({ channel: v, end })} />}
-      <Dropdown className="nr-vend" value={end} title={t('End')} options={AIR_ENDS.map((x) => ({ value: x, label: x }))} onChange={(v) => set({ channel: m.channel, end: v })} />
+      <Segmented className="nr-ends" value={end} onChange={(v) => set({ channel: m.channel, end: v })} options={AIR_ENDS.map((x) => ({ value: x, label: x }))} />
     </div>
   );
 }
@@ -194,7 +194,7 @@ function ElementCard({ s, b, write, onEdit }: { s: Story; b: Block; write: boole
     ]);
   };
   return (
-    <div className={`nr-mos${live ? '' : ' todo'}`} data-blk={b.id} data-todo={live ? undefined : '1'} onContextMenu={menu} onDoubleClick={() => write && onEdit()}>
+    <div className={`nr-mos${live ? '' : ' todo'}${write && m.kind === 'VIDEO' ? ' vid' : ''}`} data-blk={b.id} data-todo={live ? undefined : '1'} onContextMenu={menu} onDoubleClick={() => write && onEdit()}>
       <span className={`nr-thumb k-${E.id}`}>
         {live ? <SourceThumb source={m.source!} onSignal={setSignal} /> : <E.Icon size={16} />}
         {secs > 0 && <small>{fmt(secs)}</small>}
@@ -308,7 +308,7 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   const g = graphic(m);
   if (g) return <GraphicCard s={s} b={b} g={g} write={write} lost={lost} edit={edit} menu={menu} canDelete={canDelete} />;
   return (
-    <div className="nr-mos" data-blk={b.id} onContextMenu={menu} onDoubleClick={edit}>
+    <div className={`nr-mos${pick ? ' vid' : ''}`} data-blk={b.id} onContextMenu={menu} onDoubleClick={edit}>
       <span className={`nr-thumb${kind ? ` k-${kind}` : ''}`}>
         {thumb && !noThumb ? <img src={thumb} alt="" draggable={false} onError={() => setNoThumb(true)} /> : <Icon size={16} />}
         {secs > 0 && <small>{fmt(secs)}</small>}
