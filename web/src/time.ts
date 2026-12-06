@@ -15,7 +15,7 @@ export const mosSecs = (b: Block) => (b.mos && b.mos.tb ? Math.round((b.mos.edDu
 export function elKind(objId: string, kind = ''): string {
   if (kind === 'VIDEO' || kind === 'CG' || kind === 'LIVE' || kind === 'AUDIO') return kind;
   if (objId.startsWith('graphics:')) return 'CG';
-  if (objId.startsWith('livecut:')) return 'VIDEO';
+  if (objId.startsWith('livecut:') || objId.startsWith('air:')) return 'VIDEO';
   return '';
 }
 

@@ -7,8 +7,8 @@ import { Badge, Dropdown, Empty, openContextMenu, t, type MenuEntry } from '@str
 import { useDirectory, watchDirectory } from './directory';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type Person, type Story, type StoryPatch } from './live';
 import { loadSources, mediaUrl, SourceThumb, useSources } from './Media';
-import { EL, editElement, GraphicTest } from './Elements';
-import { airEnd, channelName, deviceName, editItem, elKind, extractUrl, gfxTiming, graphic, graphicPreview, isItem, itemXml, openEl, pluginFor, srcOf, SRC_LABEL, useMos, withField, type Gfx } from './mos';
+import { EL, editElement, GraphicTest, players } from './Elements';
+import { AIR_ENDS, airEnd, channelName, editItemXml, deviceName, editItem, elKind, extractUrl, gfxTiming, graphic, graphicPreview, isItem, itemXml, openEl, pluginFor, srcOf, SRC_LABEL, useMos, withField, type Gfx } from './mos';
 import { DRAG, pluginIcon, type Drag } from './Panel';
 import { Avatar, STATUS_LABEL, StatusBadge, itemState } from './parts';
 import { HistoryDialog } from './History';
@@ -136,10 +136,13 @@ function MosCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   return <DeviceCard s={s} b={b} write={write} />;
 }
 
+/** Le genre d'un élément ; un ancien élément sans genre avec une copie vidéo est une vidéo. */
+const kindOf = (m: NonNullable<Block['mos']>) => elKind(m.objId, m.kind) || (m.proxy ? 'VIDEO' : '');
+
 /** Ce qu'on lit sous le titre d'un élément : d'où il vient, ses points, son lecteur ou sa tenue. */
-function itemSub(b: Block): string {
+function itemSub(b: Block, pick = false): string {
   const m = b.mos!;
-  const k = elKind(m.objId, m.kind);
+  const k = kindOf(m);
   if (k === 'CG') {
     const tm = gfxTiming(m);
     const tpl = (m.objId.split('/').pop() ?? '').replace(/^graphics:/, '');
@@ -149,9 +152,23 @@ function itemSub(b: Block): string {
     const tb = m.tb || 25;
     const a = (m.edStart ?? 0) / tb;
     const z = m.edDur ? a + m.edDur / tb : m.dur / tb;
-    return [t(SRC_LABEL[srcOf(m.objId)]), z > 0 ? `${fmt(a)} → ${fmt(z)}` : '', k === 'VIDEO' ? channelName(m.channel) : '', k === 'VIDEO' ? airEnd(m.metadata) : ''].filter(Boolean).join(' · ');
+    return [t(SRC_LABEL[srcOf(m.objId)]), z > 0 ? `${fmt(a)} → ${fmt(z)}` : '', k === 'VIDEO' && !pick ? channelName(m.channel) : '', k === 'VIDEO' && !pick ? airEnd(m.metadata) : ''].filter(Boolean).join(' · ');
   }
   return [deviceName(m.mosId), m.abstract].filter(Boolean).join(' · ');
+}
+
+/** Le lecteur et la fin d'une vidéo, choisis sur sa carte. */
+function VideoPick({ m, set }: { m: NonNullable<Block['mos']>; set: (c: { channel: string; end: string }) => void }) {
+  useMos((x) => x.info);
+  useLive((x) => x.rd?.room);
+  const chans = players();
+  const end = airEnd(m.metadata) || 'CUE';
+  return (
+    <div className="nr-vpick" onDoubleClick={(e) => e.stopPropagation()}>
+      {chans.length > 0 && <Dropdown className="nr-vch" value={m.channel} placeholder={t('Player')} title={t('Player')} options={chans.map((c) => ({ value: c.value, label: c.label }))} onChange={(v) => set({ channel: v, end })} />}
+      <Dropdown className="nr-vend" value={end} title={t('End')} options={AIR_ENDS.map((x) => ({ value: x, label: x }))} onChange={(v) => set({ channel: m.channel, end: v })} />
+    </div>
+  );
 }
 
 /** Un élément à fournir : on y glisse le vrai (d'un appareil ou d'un plugin). */
@@ -184,7 +201,10 @@ function ElementCard({ s, b, write, onEdit }: { s: Story; b: Block; write: boole
       </span>
       <div>
         <b>{m.slug || t(E.label)}</b>
-        <span className="sub">{[live ? (sources.find((x) => x.key === m.source)?.label ?? m.source) : t(E.label), m.kind === 'VIDEO' ? channelName(m.channel) : '', m.kind === 'VIDEO' ? airEnd(m.metadata) : ''].filter(Boolean).join(' · ')}</span>
+        <span className="sub">{[live ? (sources.find((x) => x.key === m.source)?.label ?? m.source) : t(E.label), m.kind === 'VIDEO' && !write ? channelName(m.channel) : '', m.kind === 'VIDEO' && !write ? airEnd(m.metadata) : ''].filter(Boolean).join(' · ')}</span>
+        {write && m.kind === 'VIDEO' && (
+          <VideoPick m={m} set={(c) => void send([{ op: 'setElement', story: s.id, block: b.id, slug: m.slug, secs: Math.round(m.dur / (m.tb || 1)), source: m.source ?? '', channel: c.channel, end: c.end }])} />
+        )}
       </div>
       <div className="end">
         {live ? <Badge tone={signal ? undefined : 'warn'}>{signal ? t('Signal') : t('No signal')}</Badge> : <Badge tone="warn">{t('To supply')}</Badge>}
@@ -263,8 +283,8 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   const m = b.mos!;
   const plugin = pluginFor(b);
   const lost = !!info && !info.devices.some((d) => d.mosId === m.mosId);
-  const kind = elKind(m.objId, m.kind);
-  const k0 = elKind(m.objId, m.kind) as keyof typeof EL;
+  const kind = kindOf(m);
+  const k0 = kind as keyof typeof EL;
   const Icon = EL[k0]?.Icon ?? (plugin ? pluginIcon(plugin.icon) : Film);
   const secs = mosSecs(b);
   const canDelete = write && s.blocks.length > 1;
@@ -274,6 +294,7 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
   const edit = write ? (own ? () => editElement(s.id, b) : plugin ? () => editItem(s.id, b) : undefined) : undefined;
   const thumb = mediaUrl(m, m.thumb);
   const [noThumb, setNoThumb] = useState(false);
+  const pick = write && kind === 'VIDEO';
   const cut = m.objId.startsWith('livecut:') && m.status.toUpperCase() !== 'READY' ? extractUrl() : null;
   const menu = (e: React.MouseEvent) => {
     if (!write) return;
@@ -294,7 +315,8 @@ function DeviceCard({ s, b, write }: { s: Story; b: Block; write: boolean }) {
       </span>
       <div>
         <b>{m.slug || m.objId}</b>
-        <span className="sub">{itemSub(b)}</span>
+        <span className="sub">{itemSub(b, pick)}</span>
+        {pick && <VideoPick m={m} set={(c) => void send([{ op: 'replaceMos', story: s.id, block: b.id, xml: editItemXml(itemXml(b), c), kind: 'VIDEO' }])} />}
       </div>
       <div className="end">
         {lost ? <Badge>{t('No device')}</Badge> : <ItemStatus status={m.status} />}

@@ -1423,11 +1423,13 @@ mod tests {
                         story: story.clone(),
                         after: None,
                         xml: xml.clone(),
+                        kind: String::new(),
                     },
                     Op::AddMos {
                         story: story.clone(),
                         after: None,
                         xml: other,
+                        kind: String::new(),
                     },
                 ],
             )

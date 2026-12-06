@@ -29,7 +29,7 @@ function parseClock(v: string): number | null {
 }
 
 /** Les lecteurs proposés : ceux de la régie du conducteur (sinon ceux de l'émission, sinon tous). */
-function players(): ChannelOpt[] {
+export function players(): ChannelOpt[] {
   const all = playerChannels();
   const { rd, settings } = useLive.getState();
   const room = (settings.rooms ?? []).filter((r) => rd?.room && r.room === rd.room).map((r) => r.channel);
@@ -431,8 +431,10 @@ function ElementModal({ o }: { o: ElOpen }) {
   const len = tg.dur / tb;
   const [inAt, setIn] = useState(tg.edStart / tb);
   const [outAt, setOut] = useState(tg.edDur ? (tg.edStart + tg.edDur) / tb : len);
+  useMos((x) => x.info);
   const chans = k === 'VIDEO' ? players() : k === 'CG' && isObj ? outputs() : [];
-  const [channel, setChannel] = useState(tg.channel || chans[0]?.value || '');
+  const [picked, setChannel] = useState(tg.channel);
+  const channel = picked || chans[0]?.value || '';
   // La fin d'une vidéo dans Air (CUE par défaut).
   const [end, setEnd] = useState(() => airEnd(tg.metadata) || airEnd(o.block?.mos?.metadata) || 'CUE');
   const [place, setPlace] = useState('');
@@ -465,8 +467,8 @@ function ElementModal({ o }: { o: ElOpen }) {
           ...(k === 'VIDEO' || k === 'AUDIO' ? { edStart: trimmed ? inAt * tb : 0, edDur: trimmed ? Math.max(1, (outAt - inAt) * tb) : 0 } : {}),
           ...(k === 'CG' ? { fields, hold: holdOn ? (holdSecs ?? 0) : 0 } : {}),
         });
-        if (o.block) await send([{ op: 'replaceMos', story, block: o.block.id, xml }]);
-        else await send([{ op: 'addMos', story, after: o.after ?? null, xml }]);
+        if (o.block) await send([{ op: 'replaceMos', story, block: o.block.id, xml, kind: k }]);
+        else await send([{ op: 'addMos', story, after: o.after ?? null, xml, kind: k }]);
       } else {
         const s = k === 'CG' ? (holdOn ? (holdSecs ?? 0) : 0) : (secs ?? 0);
         const title = slug.trim() || (k === 'LIVE' && tg.source ? (sources.find((x) => x.key === tg.source)?.label ?? '') : '');

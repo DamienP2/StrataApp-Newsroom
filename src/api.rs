@@ -167,11 +167,13 @@ async fn reserve(
             story: b.story,
             block,
             xml,
+            kind: "VIDEO".into(),
         },
         None => crate::model::Op::AddMos {
             story: b.story,
             after: b.after,
             xml,
+            kind: "VIDEO".into(),
         },
     };
     Ok(Json(s.hub.apply(&me, &id, vec![op])?))

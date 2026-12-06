@@ -148,8 +148,8 @@ export type Op =
   | { op: 'setBlock'; story: string; block: string; text?: string; cam?: string }
   | { op: 'deleteBlock'; story: string; block: string }
   | { op: 'moveBlock'; story: string; block: string; before?: string | null }
-  | { op: 'addMos'; story: string; after?: string | null; xml: string }
-  | { op: 'replaceMos'; story: string; block: string; xml: string }
+  | { op: 'addMos'; story: string; after?: string | null; xml: string; kind?: string }
+  | { op: 'replaceMos'; story: string; block: string; xml: string; kind?: string }
   | { op: 'addElement'; story: string; after?: string | null; kind: ElementKind; slug: string; secs: number; source?: string; channel?: string; end?: string }
   | { op: 'setElement'; story: string; block: string; slug: string; secs: number; source?: string; channel?: string; end?: string }
   | { op: 'trimMos'; story: string; block: string; edStart: number; edDur: number }

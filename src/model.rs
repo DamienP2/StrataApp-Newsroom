@@ -193,6 +193,9 @@ pub enum Op {
         #[serde(default)]
         after: Option<String>,
         xml: String,
+        /// Son genre quand on le connaît (`VIDEO`…) : l'`<item>` ne le dit pas.
+        #[serde(default)]
+        kind: String,
     },
     /// Un élément à fournir (vidéo, synthé, direct, son), sans appareil : à remplacer ensuite par le
     /// vrai (`replaceMos`).
@@ -244,6 +247,8 @@ pub enum Op {
         story: String,
         block: String,
         xml: String,
+        #[serde(default)]
+        kind: String,
     },
     PatchRundown {
         #[serde(default)]
@@ -636,8 +641,14 @@ impl Doc {
                 touch(s);
                 ch.stories.push(story);
             }
-            Op::AddMos { story, after, xml } => {
-                let item = parse_item(&cut(&xml, MAX_TEXT))?;
+            Op::AddMos {
+                story,
+                after,
+                xml,
+                kind,
+            } => {
+                let mut item = parse_item(&cut(&xml, MAX_TEXT))?;
+                set_kind(&mut item, &kind);
                 let s = self.story_mut(&story)?;
                 if s.brk {
                     return Err("a break has no items".into());
@@ -769,8 +780,14 @@ impl Doc {
                 touch(s);
                 ch.stories.push(story);
             }
-            Op::ReplaceMos { story, block, xml } => {
+            Op::ReplaceMos {
+                story,
+                block,
+                xml,
+                kind,
+            } => {
                 let mut item = parse_item(&cut(&xml, MAX_TEXT))?;
+                set_kind(&mut item, &kind);
                 let s = self.story_mut(&story)?;
                 let b = s
                     .blocks
@@ -784,6 +801,10 @@ impl Doc {
                         .as_ref()
                         .map(|m| m.channel.clone())
                         .unwrap_or_default();
+                }
+                // Son genre aussi (une vidéo à fournir reste une vidéo).
+                if item.kind.is_empty() {
+                    item.kind = b.mos.as_ref().map(|m| m.kind.clone()).unwrap_or_default();
                 }
                 // De même pour sa fin dans Air.
                 if !item.metadata.iter().any(|m| m.schema == AIR_SCHEMA) {
@@ -927,6 +948,16 @@ impl Doc {
 }
 
 /// Les métadonnées MOS d'Air (la fin d'une vidéo : `<end>CUE</end>`).
+/// Le genre d'un élément venu d'un appareil, s'il est connu (sinon : d'après son objet).
+fn set_kind(m: &mut MosItem, kind: &str) {
+    let k = kind.trim();
+    if ELEMENTS.contains(&k) {
+        m.kind = k.to_string();
+    } else if m.obj_id.starts_with("air:") || m.obj_id.starts_with("livecut:") {
+        m.kind = "VIDEO".into();
+    }
+}
+
 pub const AIR_SCHEMA: &str = "urn:strata:air";
 
 /// La fin d'une vidéo dans Air (vide : aucune ; autre chose qu'un mode connu : ignoré).
@@ -1177,6 +1208,48 @@ mod tests {
             .metadata;
         assert_eq!(md.len(), 1);
         assert_eq!(md[0].payload, "<end>LOOP</end>");
+        // Le vrai clip remplace la vidéo à fournir : elle reste une vidéo, avec sa fin.
+        let bid = d.story(&s).unwrap().blocks[1].id.clone();
+        d.apply(
+            Op::ReplaceMos {
+                story: s.clone(),
+                block: bid,
+                xml: "<item><itemID>1</itemID><objID>mam-1</objID><mosID>strata.mos</mosID></item>"
+                    .into(),
+                kind: String::new(),
+            },
+            "a",
+        )
+        .unwrap();
+        let m = d.story(&s).unwrap().blocks[1].mos.clone().unwrap();
+        assert_eq!((m.kind.as_str(), m.metadata.len()), ("VIDEO", 1));
+        let c = d
+            .apply(
+                Op::AddMos {
+                    story: s.clone(),
+                    after: None,
+                    xml: "<item><itemID>2</itemID><objID>mam-2</objID><mosID>strata.mos</mosID></item>".into(),
+                    kind: "VIDEO".into(),
+                },
+                "a",
+            )
+            .unwrap()
+            .created
+            .unwrap();
+        let k = |d: &Doc, id: &str| {
+            d.story(&s)
+                .unwrap()
+                .blocks
+                .iter()
+                .find(|b| b.id == id)
+                .unwrap()
+                .mos
+                .as_ref()
+                .unwrap()
+                .kind
+                .clone()
+        };
+        assert_eq!(k(&d, &c), "VIDEO");
         d.rundown.template = true;
         assert!(d.apply(Op::AirStart, "a").is_err());
         d.apply(
