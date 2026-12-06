@@ -51,7 +51,7 @@ export interface Connector {
   kind: string;
   icon: string;
   running: boolean;
-  channels: { id: string; name: string }[];
+  channels: { id: string; name: string; kind?: string }[];
 }
 
 interface MosInfo {
@@ -332,11 +332,13 @@ export interface ChannelOpt {
   key: string;
 }
 
-const channelsOf = (pred: (c: Connector) => boolean): ChannelOpt[] =>
-  (useMos.getState().info?.connectors ?? []).filter(pred).flatMap((c) => c.channels.map((ch) => ({ value: ch.id, label: ch.name || ch.id, key: `${c.id}/${ch.id}` })));
+const channelsOf = (pred: (c: Connector) => boolean, kinds?: string[]): ChannelOpt[] =>
+  (useMos.getState().info?.connectors ?? [])
+    .filter(pred)
+    .flatMap((c) => c.channels.filter((ch) => !kinds || !ch.kind || kinds.includes(ch.kind)).map((ch) => ({ value: ch.id, label: ch.name || ch.id, key: `${c.id}/${ch.id}` })));
 
 /** Les lecteurs vidéo (RecPlay et autres serveurs de lecture). */
-export const playerChannels = () => channelsOf((c) => c.id === 'recplay' || ['playout', 'player', 'playback'].includes(c.kind));
+export const playerChannels = () => channelsOf((c) => c.id === 'recplay' || ['playout', 'player', 'playback'].includes(c.kind), ['player']);
 /** Les sorties de Graphics. */
 export const graphicsChannels = () => channelsOf((c) => c.id === 'graphics');
 

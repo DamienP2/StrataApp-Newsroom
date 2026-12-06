@@ -77,6 +77,9 @@ pub struct Connector {
 pub struct Channel {
     pub id: String,
     pub name: String,
+    /// `player`, `recorder`… (vide : selon le type du plugin).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
