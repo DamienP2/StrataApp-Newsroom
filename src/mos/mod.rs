@@ -536,7 +536,12 @@ pub struct RoView {
 
 /// `room` : les canaux (connecteur, canal) de la régie du conducteur, pour le Core seulement —
 /// il les dit à ses plugins, et un élément sans canal prend celui de son connecteur.
-pub fn ro_view(d: &Doc, mos_id: &str, room: Option<&[(String, String)]>) -> RoView {
+pub fn ro_view(
+    d: &Doc,
+    mos_id: &str,
+    room: Option<&[(String, String)]>,
+    player: Option<&str>,
+) -> RoView {
     let r = &d.rundown;
     let mut head = format!(
         "<roID>{}</roID><roSlug>{}</roSlug><roEdStart>{}T{}</roEdStart><roEdDur>{}</roEdDur>",
@@ -610,7 +615,14 @@ pub fn ro_view(d: &Doc, mos_id: &str, room: Option<&[(String, String)]>) -> RoVi
         for b in &s.blocks {
             if let Some(m) = b.mos.as_ref().filter(|m| m.mos_id == mos_id) {
                 let m = &with_page(m, page);
-                match channel_of(&m.obj_id).filter(|_| m.channel.is_empty()) {
+                // Une vidéo sans lecteur choisi : le premier de la régie.
+                let default = player
+                    .filter(|_| room.is_some() && is_video(m))
+                    .map(str::to_string);
+                match channel_of(&m.obj_id)
+                    .or(default)
+                    .filter(|_| m.channel.is_empty())
+                {
                     Some(channel) => out.push_str(&proto::item_xml(
                         &b.id,
                         &proto::MosItem {
@@ -654,9 +666,63 @@ impl RoView {
 
 /// Un conducteur tel qu'un appareil le reçoit : avec sa régie et ses canaux pour le Core.
 fn view_for(app: &App, d: &Doc, mos_id: &str) -> RoView {
-    let core = app.mos.core().is_some_and(|c| c.mos_id == mos_id);
+    let core = app.mos.core().filter(|c| c.mos_id == mos_id);
     let channels = app.settings().room_channels(&d.rundown.room);
-    ro_view(d, mos_id, core.then_some(channels.as_slice()))
+    let show = app
+        .shows
+        .get(&d.rundown.show)
+        .ok()
+        .flatten()
+        .map(|s| s.players)
+        .unwrap_or_default();
+    let player = core
+        .as_ref()
+        .and_then(|c| first_player(&c.connectors, &channels, &show));
+    ro_view(
+        d,
+        mos_id,
+        core.is_some().then_some(channels.as_slice()),
+        player.as_deref(),
+    )
+}
+
+/// Une vidéo (dite, ou d'un plugin vidéo, ou avec une copie vidéo).
+fn is_video(m: &proto::MosItem) -> bool {
+    m.kind == "VIDEO"
+        || (m.kind.is_empty()
+            && (m.obj_id.starts_with("air:")
+                || m.obj_id.starts_with("livecut:")
+                || !m.proxy.is_empty()))
+}
+
+/// Le lecteur par défaut : le premier de la régie, sinon de l'émission, sinon le premier.
+pub fn first_player(
+    connectors: &[Connector],
+    room: &[(String, String)],
+    show: &[String],
+) -> Option<String> {
+    let all: Vec<(&str, &str)> = connectors
+        .iter()
+        .filter(|c| {
+            c.id == "recplay" || ["playout", "player", "playback"].contains(&c.kind.as_str())
+        })
+        .flat_map(|c| {
+            c.channels
+                .iter()
+                .filter(|ch| ch.kind.is_empty() || ch.kind == "player")
+                .map(move |ch| (c.id.as_str(), ch.id.as_str()))
+        })
+        .collect();
+    let in_room = all
+        .iter()
+        .find(|(c, id)| room.iter().any(|(rc, rid)| rc == c && rid == id));
+    let in_show = all
+        .iter()
+        .find(|(c, id)| show.iter().any(|k| *k == format!("{c}/{id}")));
+    in_room
+        .or(in_show)
+        .or(all.first())
+        .map(|(_, id)| id.to_string())
 }
 
 /// Les changements au plus envoyés un à un ; au-delà, le conducteur entier (`roReplace`).
@@ -1628,6 +1694,40 @@ mod tests {
     }
 
     #[test]
+    fn the_first_player_of_the_room() {
+        let ch = |id: &str, kind: &str| Channel {
+            id: id.into(),
+            name: String::new(),
+            kind: kind.into(),
+        };
+        let c = vec![
+            Connector {
+                id: "graphics".into(),
+                kind: "cg".into(),
+                channels: vec![ch("pgm", "")],
+                ..Default::default()
+            },
+            Connector {
+                id: "air".into(),
+                kind: "playout".into(),
+                channels: vec![ch("A", "player"), ch("B", "player"), ch("E", "recorder")],
+                ..Default::default()
+            },
+        ];
+        let room = [
+            ("air".to_string(), "E".to_string()),
+            ("air".to_string(), "B".to_string()),
+        ];
+        assert_eq!(first_player(&c, &room, &[]).as_deref(), Some("B"));
+        assert_eq!(
+            first_player(&c, &[], &["air/B".into()]).as_deref(),
+            Some("B")
+        );
+        assert_eq!(first_player(&c, &[], &[]).as_deref(), Some("A"));
+        assert_eq!(first_player(&c[..1], &[], &[]), None);
+    }
+
+    #[test]
     fn the_core_gets_the_room_and_its_channels() {
         let mut d = Doc::default();
         d.rundown.id = "R".into();
@@ -1651,12 +1751,27 @@ mod tests {
             ("graphics".to_string(), "pgm-a".to_string()),
             ("restream".to_string(), "p1".to_string()),
         ];
-        let v = ro_view(&d, "strata.mos", Some(&ch));
+        let v = ro_view(&d, "strata.mos", Some(&ch), Some("A"));
         assert!(v.head.contains(r#"<mosSchema>urn:strata:room</mosSchema><mosPayload><room name="Régie A"><channel connector="graphics" id="pgm-a"/><channel connector="restream" id="p1"/></room>"#), "{}", v.head);
         assert!(v.stories[0].1.contains("<itemChannel>pgm-a</itemChannel>"));
         assert!(roxmltree::Document::parse(&v.body("roCreate")).is_ok());
+        // Une vidéo sans lecteur : le lecteur par défaut.
+        d.stories[0].blocks.push(crate::model::Block {
+            id: "v".into(),
+            kind: "mos".into(),
+            mos: Some(proto::MosItem {
+                mos_id: "strata.mos".into(),
+                obj_id: "mam:clip-1".into(),
+                kind: "VIDEO".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let v = ro_view(&d, "strata.mos", Some(&ch), Some("A"));
+        assert!(v.stories[0].1.contains("<itemChannel>A</itemChannel>"));
+        d.stories[0].blocks.pop();
         // Un autre appareil : ni régie, ni canal.
-        let v = ro_view(&d, "strata.mos", None);
+        let v = ro_view(&d, "strata.mos", None, None);
         assert!(!v.head.contains("room") && !v.stories[0].1.contains("itemChannel"));
         // Un appareil d'une régie ne reçoit que les conducteurs de celle-ci, ou sans régie.
         let dev = Device {

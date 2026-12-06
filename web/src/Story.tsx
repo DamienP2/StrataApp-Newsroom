@@ -162,11 +162,13 @@ function VideoPick({ m, set }: { m: NonNullable<Block['mos']>; set: (c: { channe
   useMos((x) => x.info);
   useLive((x) => x.rd?.room);
   const chans = players();
+  // Sans lecteur choisi : celui que la régie prendra (le premier).
+  const channel = m.channel || chans[0]?.value || '';
   const end = airEnd(m.metadata) || 'CUE';
   return (
     <div className="nr-vpick" onDoubleClick={(e) => e.stopPropagation()}>
-      {chans.length > 0 && <Dropdown className="nr-vch" value={m.channel} placeholder={t('Player')} title={t('Player')} options={chans.map((c) => ({ value: c.value, label: c.label }))} onChange={(v) => set({ channel: v, end })} />}
-      <Segmented className="nr-ends" value={end} onChange={(v) => set({ channel: m.channel, end: v })} options={AIR_ENDS.map((x) => ({ value: x, label: x }))} />
+      {chans.length > 0 && <Dropdown className="nr-vch" value={channel} placeholder={t('Player')} title={t('Player')} options={chans.map((c) => ({ value: c.value, label: c.label }))} onChange={(v) => set({ channel: v, end })} />}
+      <Segmented className="nr-ends" value={end} onChange={(v) => set({ channel, end: v })} options={AIR_ENDS.map((x) => ({ value: x, label: x }))} />
     </div>
   );
 }
