@@ -8,7 +8,7 @@ import { useDirectory, watchDirectory } from './directory';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type Person, type Story, type StoryPatch } from './live';
 import { loadSources, mediaUrl, SourceThumb, useSources } from './Media';
 import { EL, editElement, GraphicTest } from './Elements';
-import { channelName, deviceName, editItem, elKind, extractUrl, gfxTiming, graphic, graphicPreview, isItem, itemXml, openEl, pluginFor, srcOf, SRC_LABEL, useMos, withField, type Gfx } from './mos';
+import { airEnd, channelName, deviceName, editItem, elKind, extractUrl, gfxTiming, graphic, graphicPreview, isItem, itemXml, openEl, pluginFor, srcOf, SRC_LABEL, useMos, withField, type Gfx } from './mos';
 import { DRAG, pluginIcon, type Drag } from './Panel';
 import { Avatar, STATUS_LABEL, StatusBadge, itemState } from './parts';
 import { HistoryDialog } from './History';
@@ -149,7 +149,7 @@ function itemSub(b: Block): string {
     const tb = m.tb || 25;
     const a = (m.edStart ?? 0) / tb;
     const z = m.edDur ? a + m.edDur / tb : m.dur / tb;
-    return [t(SRC_LABEL[srcOf(m.objId)]), z > 0 ? `${fmt(a)} → ${fmt(z)}` : '', k === 'VIDEO' ? channelName(m.channel) : ''].filter(Boolean).join(' · ');
+    return [t(SRC_LABEL[srcOf(m.objId)]), z > 0 ? `${fmt(a)} → ${fmt(z)}` : '', k === 'VIDEO' ? channelName(m.channel) : '', k === 'VIDEO' ? airEnd(m.metadata) : ''].filter(Boolean).join(' · ');
   }
   return [deviceName(m.mosId), m.abstract].filter(Boolean).join(' · ');
 }
@@ -184,7 +184,7 @@ function ElementCard({ s, b, write, onEdit }: { s: Story; b: Block; write: boole
       </span>
       <div>
         <b>{m.slug || t(E.label)}</b>
-        <span className="sub">{[live ? (sources.find((x) => x.key === m.source)?.label ?? m.source) : t(E.label), m.kind === 'VIDEO' ? channelName(m.channel) : ''].filter(Boolean).join(' · ')}</span>
+        <span className="sub">{[live ? (sources.find((x) => x.key === m.source)?.label ?? m.source) : t(E.label), m.kind === 'VIDEO' ? channelName(m.channel) : '', m.kind === 'VIDEO' ? airEnd(m.metadata) : ''].filter(Boolean).join(' · ')}</span>
       </div>
       <div className="end">
         {live ? <Badge tone={signal ? undefined : 'warn'}>{signal ? t('Signal') : t('No signal')}</Badge> : <Badge tone="warn">{t('To supply')}</Badge>}
@@ -521,8 +521,7 @@ export function StoryView() {
       >
         {groups(s.blocks).map((g) =>
           g[0].kind === 'mos' ? (
-            <div key={g[0].id} className="nr-blk">
-              <div className="nr-ins" />
+            <div key={g[0].id} className="nr-blk full">
               <div className="nr-items">
                 {g.map((b) => (
                   <Reorder key={b.id} id={b.id} write={write} at={moveAt === b.id}>

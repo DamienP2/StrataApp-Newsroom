@@ -115,6 +115,7 @@ button.nr-chip { cursor: pointer; } button.nr-chip:hover:not(:disabled) { color:
 .nr-editing .st-avatar { width: 22px; height: 22px; font-size: 9.5px; margin-left: -4px; box-shadow: 0 0 0 2px var(--bg); }
 .nr-script { flex: 1; overflow: auto; padding: 8px 16px 40px; }
 .nr-blk { display: grid; grid-template-columns: 150px 1fr; gap: 14px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.nr-blk.full { grid-template-columns: 1fr; }
 .nr-ins { display: flex; flex-direction: column; gap: 2px; padding-top: 3px; }
 .nr-ins input.cam { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--t-violet); background: none; border: 0; padding: 2px 0; min-height: 0; height: auto; }
 .nr-ins input.cam:focus { outline: none; box-shadow: none; color: var(--text); }

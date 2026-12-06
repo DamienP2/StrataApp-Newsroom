@@ -3,7 +3,7 @@
 //! le [`crate::hub`] l'enregistre et le diffuse.
 use serde::{Deserialize, Serialize};
 
-use crate::mos::proto::{parse_item, MosItem};
+use crate::mos::proto::{parse_item, Metadata, MosItem};
 
 /// Les états d'un sujet, dans l'ordre de la relecture.
 pub const STATUSES: [&str; 3] = ["draft", "review", "ok"];
@@ -211,6 +211,9 @@ pub enum Op {
         /// Le canal qui le jouera (un lecteur vidéo), gardé quand le vrai le remplace.
         #[serde(default)]
         channel: String,
+        /// La fin d'une vidéo dans Air (`NEXT`, `LOOP`, `CUE`, `STOP`, `HOLD`), gardée aussi.
+        #[serde(default)]
+        end: String,
     },
     /// Le titre et la durée d'un élément à fournir.
     SetElement {
@@ -224,6 +227,8 @@ pub enum Op {
         source: String,
         #[serde(default)]
         channel: String,
+        #[serde(default)]
+        end: String,
     },
     /// Les points d'entrée et de durée d'un élément (à sa base de temps ; 0 : l'objet entier).
     TrimMos {
@@ -663,6 +668,7 @@ impl Doc {
                 secs,
                 source,
                 channel,
+                end,
             } => {
                 if !ELEMENTS.contains(&kind.as_str()) {
                     return Err("unknown element".into());
@@ -674,7 +680,7 @@ impl Doc {
                 if s.blocks.len() >= MAX_BLOCKS {
                     return Err("too many blocks in this story".into());
                 }
-                let b = Block {
+                let mut b = Block {
                     id: new_id("b"),
                     kind: "mos".into(),
                     mos: Some(MosItem {
@@ -693,6 +699,9 @@ impl Doc {
                     }),
                     ..Block::default()
                 };
+                if let Some(m) = b.mos.as_mut() {
+                    set_end(m, &end);
+                }
                 let at = after
                     .and_then(|a| s.blocks.iter().position(|x| x.id == a))
                     .map(|i| i + 1)
@@ -709,6 +718,7 @@ impl Doc {
                 secs,
                 source,
                 channel,
+                end,
             } => {
                 let s = self.story_mut(&story)?;
                 let m = s
@@ -727,6 +737,7 @@ impl Doc {
                     String::new()
                 };
                 m.channel = cut(channel.trim(), 120);
+                set_end(m, &end);
                 touch(s);
                 ch.stories.push(story);
             }
@@ -773,6 +784,16 @@ impl Doc {
                         .as_ref()
                         .map(|m| m.channel.clone())
                         .unwrap_or_default();
+                }
+                // De même pour sa fin dans Air.
+                if !item.metadata.iter().any(|m| m.schema == AIR_SCHEMA) {
+                    if let Some(old) = b
+                        .mos
+                        .as_ref()
+                        .and_then(|m| m.metadata.iter().find(|x| x.schema == AIR_SCHEMA))
+                    {
+                        item.metadata.push(old.clone());
+                    }
                 }
                 b.mos = Some(item);
                 touch(s);
@@ -903,6 +924,26 @@ impl Doc {
         self.rundown.rev += 1;
         Ok(ch)
     }
+}
+
+/// Les métadonnées MOS d'Air (la fin d'une vidéo : `<end>CUE</end>`).
+pub const AIR_SCHEMA: &str = "urn:strata:air";
+
+/// La fin d'une vidéo dans Air (vide : aucune ; autre chose qu'un mode connu : ignoré).
+fn set_end(m: &mut MosItem, end: &str) {
+    let end = end.trim().to_ascii_uppercase();
+    if end.is_empty()
+        || m.kind != "VIDEO"
+        || !["NEXT", "LOOP", "CUE", "STOP", "HOLD"].contains(&end.as_str())
+    {
+        return;
+    }
+    m.metadata.retain(|x| x.schema != AIR_SCHEMA);
+    m.metadata.push(Metadata {
+        scope: "PLAYLIST".into(),
+        schema: AIR_SCHEMA.into(),
+        payload: format!("<end>{end}</end>"),
+    });
 }
 
 #[cfg(test)]
@@ -1098,6 +1139,7 @@ mod tests {
             secs: 80,
             source: String::new(),
             channel: String::new(),
+            end: "cue".into(),
         };
         assert!(d.apply(op("NOPE"), "a").is_err());
         let b = d.apply(op("VIDEO"), "a").unwrap().created.unwrap();
@@ -1119,6 +1161,7 @@ mod tests {
                 secs: 95,
                 source: String::new(),
                 channel: String::new(),
+                end: "LOOP".into(),
             },
             "a",
         )
@@ -1127,6 +1170,13 @@ mod tests {
             d.story(&s).unwrap().blocks[1].mos.as_ref().unwrap().secs(),
             95
         );
+        let md = &d.story(&s).unwrap().blocks[1]
+            .mos
+            .as_ref()
+            .unwrap()
+            .metadata;
+        assert_eq!(md.len(), 1);
+        assert_eq!(md[0].payload, "<end>LOOP</end>");
         d.rundown.template = true;
         assert!(d.apply(Op::AirStart, "a").is_err());
         d.apply(

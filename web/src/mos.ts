@@ -354,7 +354,7 @@ export function gfxTiming(m: { metadata?: { payload: string }[] }): { in: number
 
 /** Un `<item>` changé : son titre, son canal, ses points d'entrée et de durée, et pour Graphics
  *  ses champs et sa tenue. */
-export function editItemXml(xml: string, c: { slug?: string; channel?: string; edStart?: number; edDur?: number; fields?: Record<string, string>; hold?: number }): string {
+export function editItemXml(xml: string, c: { slug?: string; channel?: string; edStart?: number; edDur?: number; fields?: Record<string, string>; hold?: number; end?: string }): string {
   const i = xml.search(/<item[\s>]/);
   const j = xml.lastIndexOf('</item>');
   if (i < 0 || j < 0) return xml;
@@ -377,6 +377,22 @@ export function editItemXml(xml: string, c: { slug?: string; channel?: string; e
     tag('itemEdStart', c.edDur ? String(Math.round(c.edStart ?? 0)) : null);
     tag('itemEdDur', c.edDur ? String(Math.round(c.edDur)) : null);
   }
+  // La fin dans Air : ses métadonnées à elle, remplacées.
+  if (c.end) {
+    for (const m of [...item.children].filter((x) => x.tagName === 'mosExternalMetadata')) if (m.getElementsByTagName('mosSchema')[0]?.textContent?.trim() === AIR_SCHEMA) m.remove();
+    const m = doc.createElement('mosExternalMetadata');
+    for (const [n, v] of [['mosScope', 'PLAYLIST'], ['mosSchema', AIR_SCHEMA]]) {
+      const e = doc.createElement(n);
+      e.textContent = v;
+      m.appendChild(e);
+    }
+    const p = doc.createElement('mosPayload');
+    const e = doc.createElement('end');
+    e.textContent = c.end;
+    p.appendChild(e);
+    m.appendChild(p);
+    item.appendChild(m);
+  }
   const strata = item.getElementsByTagName('strata')[0];
   if (strata) {
     for (const [k, v] of Object.entries(c.fields ?? {})) {
@@ -391,6 +407,16 @@ export function editItemXml(xml: string, c: { slug?: string; channel?: string; e
     if (c.hold !== undefined) strata.setAttribute('hold', String(Math.max(0, Math.round(c.hold * 10) / 10)));
   }
   return xml.slice(0, i) + new XMLSerializer().serializeToString(item).replace(/ xmlns="[^"]*"/, '') + xml.slice(j + 7);
+}
+
+/** Les métadonnées MOS d'Air. */
+export const AIR_SCHEMA = 'urn:strata:air';
+export const AIR_ENDS = ['NEXT', 'LOOP', 'CUE', 'STOP', 'HOLD'];
+/** La fin d'une vidéo dans Air, lue dans ses métadonnées (vide : aucune). */
+export function airEnd(metadata?: { schema: string; payload: string }[]): string {
+  const p = metadata?.find((m) => m.schema === AIR_SCHEMA)?.payload ?? '';
+  const v = /<end>\s*([A-Za-z]+)\s*<\/end>/.exec(p)?.[1]?.toUpperCase() ?? '';
+  return AIR_ENDS.includes(v) ? v : '';
 }
 
 /** La fenêtre d'un élément : un objet choisi (aperçu, champs), ou une place à fournir. */

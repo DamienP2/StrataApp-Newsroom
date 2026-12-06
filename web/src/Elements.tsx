@@ -4,10 +4,10 @@
 // fournir : son titre et sa durée.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronFirst, ChevronLast, CircleDashed, Film, Layers, Mic, Pause, Play, Radio, StepBack, StepForward, Volume1, Volume2, VolumeX, type LucideIcon } from 'lucide-react';
-import { Badge, Dropdown, Modal, Switch, t, toast } from '@strata/ui';
+import { Badge, Dropdown, Modal, Segmented, Switch, t, toast } from '@strata/ui';
 import { api } from './api';
 import { send, useLive, type Block, type ElementKind } from './live';
-import { editItemXml, elKind, gfxTiming, graphic, graphicPreview, graphicsChannels, graphicsOrigin, itemXml, openEl, playerChannels, useEl, useMos, type ChannelOpt, type ElOpen, type Gfx, type MosObj } from './mos';
+import { AIR_ENDS, airEnd, editItemXml, elKind, gfxTiming, graphic, graphicPreview, graphicsChannels, graphicsOrigin, itemXml, openEl, playerChannels, useEl, useMos, type ChannelOpt, type ElOpen, type Gfx, type MosObj } from './mos';
 import { loadSources, mediaUrl, SourceThumb, useSources } from './Media';
 import { showOf } from './shows';
 import { fmt, parseDur } from './time';
@@ -433,6 +433,8 @@ function ElementModal({ o }: { o: ElOpen }) {
   const [outAt, setOut] = useState(tg.edDur ? (tg.edStart + tg.edDur) / tb : len);
   const chans = k === 'VIDEO' ? players() : k === 'CG' && isObj ? outputs() : [];
   const [channel, setChannel] = useState(tg.channel || chans[0]?.value || '');
+  // La fin d'une vidéo dans Air (CUE par défaut).
+  const [end, setEnd] = useState(() => airEnd(tg.metadata) || airEnd(o.block?.mos?.metadata) || 'CUE');
   const [place, setPlace] = useState('');
   const [testing, setTesting] = useState(false);
   // L'aperçu de Graphics suit les champs (un instant après la frappe).
@@ -459,6 +461,7 @@ function ElementModal({ o }: { o: ElOpen }) {
         const xml = editItemXml(tg.xml!, {
           slug: title,
           channel: ch,
+          ...(k === 'VIDEO' ? { end } : {}),
           ...(k === 'VIDEO' || k === 'AUDIO' ? { edStart: trimmed ? inAt * tb : 0, edDur: trimmed ? Math.max(1, (outAt - inAt) * tb) : 0 } : {}),
           ...(k === 'CG' ? { fields, hold: holdOn ? (holdSecs ?? 0) : 0 } : {}),
         });
@@ -467,9 +470,9 @@ function ElementModal({ o }: { o: ElOpen }) {
       } else {
         const s = k === 'CG' ? (holdOn ? (holdSecs ?? 0) : 0) : (secs ?? 0);
         const title = slug.trim() || (k === 'LIVE' && tg.source ? (sources.find((x) => x.key === tg.source)?.label ?? '') : '');
-        if (o.block) await send([{ op: 'setElement', story, block: o.block.id, slug: title, secs: s, source: tg.source, channel: ch }]);
+        if (o.block) await send([{ op: 'setElement', story, block: o.block.id, slug: title, secs: s, source: tg.source, channel: ch, end: k === 'VIDEO' ? end : undefined }]);
         else {
-          const r = await send([{ op: 'addElement', story, after: o.after ?? null, kind: k, slug: title, secs: s, source: tg.source, channel: ch }]);
+          const r = await send([{ op: 'addElement', story, after: o.after ?? null, kind: k, slug: title, secs: s, source: tg.source, channel: ch, end: k === 'VIDEO' ? end : undefined }]);
           const rd = useLive.getState().rd?.id;
           if (k === 'VIDEO' && place && rd && r?.created[0]) await api('POST', `/api/rundowns/${rd}/places`, { story, block: r.created[0], connector: place, slug: title, secs: s });
         }
@@ -489,6 +492,12 @@ function ElementModal({ o }: { o: ElOpen }) {
     <label>
       {k === 'VIDEO' ? t('Player') : t('Output')}
       <Dropdown value={channel} options={chans.map((c) => ({ value: c.value, label: c.label }))} onChange={setChannel} />
+    </label>
+  );
+  const endField = k === 'VIDEO' && (
+    <label>
+      {t('End')}
+      <Segmented className="nr-ends" value={end} onChange={setEnd} options={AIR_ENDS.map((m) => ({ value: m, label: m }))} />
     </label>
   );
   let side: React.ReactNode;
@@ -512,6 +521,7 @@ function ElementModal({ o }: { o: ElOpen }) {
           </label>
         )}
         {chanField}
+        {endField}
       </>
     );
     if (k === 'LIVE' && tg.source)
@@ -583,6 +593,7 @@ function ElementModal({ o }: { o: ElOpen }) {
           <input className="mono" value={clock(Math.max(0, outAt - inAt))} readOnly />
         </label>
         {chanField}
+        {endField}
       </>
     );
   }
