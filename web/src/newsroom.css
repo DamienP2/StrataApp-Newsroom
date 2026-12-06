@@ -362,6 +362,7 @@ button.nr-chip { cursor: pointer; } button.nr-chip:hover:not(:disabled) { color:
 .mk-sec > span { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
 .mk-dev { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; }
 .mk-dev span:nth-child(2) { flex: 1; } .mk-dev small { color: var(--text-3); }
+.mk-alert { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; font-size: 12.5px; color: var(--warn); }
 .mk-todo { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px dashed var(--line-2); border-radius: 8px; font-size: 12.5px; }
 .mk-todo span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mk-todo small { color: var(--text-3); font-family: var(--mono); }
 .mk-log { display: flex; gap: 10px; font-size: 12px; padding: 5px 2px; border-bottom: 1px solid var(--line); } .mk-log small { font-family: var(--mono); color: var(--text-3); width: 62px; flex: none; }

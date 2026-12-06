@@ -72,6 +72,8 @@ async fn mos(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> ApiResu
         "ncsId": set.ncs_id,
         "devices": s.mos.devices(),
         "listenError": s.mos.listen_error(),
+        // Le MOS du Core activé : sans lui, rien ne part vers les plugins Strata.
+        "coreMos": !core_id.is_empty(),
         "plugins": plugins,
         // Les plugins Strata chez qui réserver une place (une vidéo à fournir).
         "places": core_at.connectors.iter().filter(|c| !core_id.is_empty() && c.running && c.create).map(|c| json!({ "id": c.id, "name": c.name })).collect::<Vec<_>>(),

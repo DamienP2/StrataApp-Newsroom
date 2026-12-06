@@ -58,6 +58,8 @@ interface MosInfo {
   ncsId: string;
   devices: Device[];
   listenError: string | null;
+  /** Le MOS du Core activé. */
+  coreMos?: boolean;
   plugins: Plugin[];
   /** Les plugins Strata chez qui réserver une place (une vidéo à fournir). */
   places?: { id: string; name: string }[];

@@ -268,6 +268,7 @@ export const fr: Record<string, string> = {
   'Graphics playlists': 'Playlists Graphics',
   'Extract': 'Extraire',
   'Not validated': 'Non validés',
+  'Core MOS off': 'MOS du Core désactivé ou injoignable',
   'Frame {n} of {total}': 'Image {n} sur {total}',
   'First frame': 'Première image',
   'Previous frame': 'Image précédente',

@@ -42,6 +42,8 @@ function SendModal({ rd, stories, onClose }: { rd: Rundown; stories: Story[]; on
   const waiting = ready.filter((s) => s.status !== 'ok');
   const gfx = useMos((s) => (s.info?.connectors ?? []).some((c) => c.id === 'graphics'));
   const [byPage, setByPage] = useState(!!rd.gfxPages);
+  // Le MOS du Core éteint ou injoignable : rien n'arrivera aux plugins de la régie.
+  const coreOff = useMos((s) => !!s.info && (!s.info.coreMos || s.info.devices.some((d) => d.core && !d.connected)));
   const submit = async () => {
     if (waiting.length) return;
     setBusy(true);
@@ -68,6 +70,11 @@ function SendModal({ rd, stories, onClose }: { rd: Rundown; stories: Story[]; on
       }
     >
       <div className="mk-modal-body">
+        {coreOff && (devs.length > 0 || items.length > 0) && (
+          <div className="mk-alert">
+            <CircleAlert size={14} /> {t('Core MOS off')}
+          </div>
+        )}
         <div className="mk-sum">
           <div>
             {t('Stories')}
