@@ -220,7 +220,7 @@ function CopyDialog({ ids, onClose }: { ids: string[]; onClose: () => void }) {
 const NO_ITEM = { onDragOver: () => {}, onDragLeave: () => {}, onDrop: () => {} };
 
 /** Créer un conducteur, ou changer son nom et ses horaires. */
-function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { edit?: Rundown; template?: boolean; from?: string; onClose: () => void }) {
+export function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { edit?: Rundown; template?: boolean; from?: string; onClose: () => void }) {
   const list = useLive((s) => s.list);
   const template = edit ? !!edit.template : !!asTemplate;
   const src = list.find((r) => r.id === from0);

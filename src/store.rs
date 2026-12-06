@@ -24,6 +24,10 @@ pub struct RundownInfo {
     pub template: bool,
     pub room: String,
     pub show: String,
+    /// À l'antenne.
+    pub air: bool,
+    /// Envoyé en régie.
+    pub sent: bool,
 }
 
 type Res<T> = Result<T, String>;
@@ -85,6 +89,8 @@ impl Store {
                     template: r.template,
                     room: r.room,
                     show: r.show,
+                    air: r.air.is_some(),
+                    sent: r.mos,
                 });
             }
         }

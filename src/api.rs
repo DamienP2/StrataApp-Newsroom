@@ -87,6 +87,9 @@ struct ObjQ {
     #[serde(default)]
     q: String,
     device: Option<String>,
+    /// La bibliothèque s'ouvre : relire les objets des appareils.
+    #[serde(default)]
+    fresh: bool,
 }
 
 async fn mos_objects(
@@ -95,6 +98,9 @@ async fn mos_objects(
     Query(q): Query<ObjQ>,
 ) -> ApiResult<Json<Value>> {
     need(&me, "newsroom.access")?;
+    if q.fresh {
+        s.mos.refresh_objects();
+    }
     Ok(Json(
         json!({ "devices": s.mos.objects(q.device.as_deref(), &q.q, 300) }),
     ))

@@ -1,5 +1,10 @@
 // Les textes français de Newsroom (ceux de @strata/ui sont dans le paquet).
 export const fr: Record<string, string> = {
+  'Open': 'Ouverts',
+  'Past': 'Passés',
+  'In preparation': 'En préparation',
+  'New': 'Nouveau',
+  '{n} stories': '{n} sujets',
   'Go on air': 'Antenne',
   'Screen': 'Écran',
   'Mirror': 'Miroir',

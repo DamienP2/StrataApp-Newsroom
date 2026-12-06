@@ -77,7 +77,7 @@ function ClipCard({ o, write }: { o: MosObj; write: boolean }) {
   return (
     <button type="button" className="nr-card" title={o.description || o.slug} {...dragProps(d, write)} onClick={() => pick(d)}>
       <span className="nr-cthumb">
-        {thumb && !broken ? <img src={thumb} alt="" draggable={false} onError={() => setBroken(true)} /> : <Film size={18} />}
+        {thumb && !broken ? <img src={thumb} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(true)} /> : <Film size={18} />}
         <small className="tag">{t(SRC_LABEL[srcOf(o.objId)])}</small>
         {o.dur > 0 && o.tb > 0 && <small>{fmt(o.dur / o.tb)}</small>}
       </span>
@@ -95,7 +95,7 @@ function TemplateCard({ o, write }: { o: MosObj; write: boolean }) {
   const d: Drag = { what: 'obj', kind: 'CG', obj: o };
   return (
     <button type="button" className="nr-card" title={o.description || o.slug} {...dragProps(d, write)} onClick={() => pick(d)}>
-      <span className="nr-cthumb gfx">{src && !broken ? <img src={src} alt="" draggable={false} onError={() => setBroken(true)} /> : <Layers size={18} />}</span>
+      <span className="nr-cthumb gfx">{src && !broken ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(true)} /> : <Layers size={18} />}</span>
       <span className="cap">
         <span>{o.slug.split(' — ').pop() || o.objId}</span>
       </span>
@@ -182,22 +182,32 @@ function Frame({ p }: { p: Plugin }) {
   return <iframe ref={ref} className="nr-frame" src={p.url} title={p.name} allow="clipboard-write" />;
 }
 
-/** Les objets de tous les appareils, relus toutes les 30 s et quand on cherche. */
+/** La dernière liste sans recherche : montrée tout de suite à la réouverture. */
+let lastObjects: MosObj[] = [];
+
+/** Les objets de tous les appareils : la dernière liste tout de suite, puis ceux des appareils
+ *  relus à l'ouverture (le serveur les redemande), puis toutes les 15 s et quand on cherche. */
 function useObjects(q: string, on: boolean) {
-  const [list, setList] = useState<MosObj[]>([]);
+  const [list, setList] = useState<MosObj[]>(() => (q ? [] : lastObjects));
   const n = useMos((s) => s.info?.devices.reduce((a, d) => a + d.objects, 0) ?? 0);
   useEffect(() => {
     if (!on) return;
     let live = true;
-    const load = () =>
-      void allObjects(q)
-        .then((l) => live && setList(l))
+    const load = (fresh = false) =>
+      void allObjects(q, fresh)
+        .then((l) => {
+          if (!live) return;
+          if (!q) lastObjects = l;
+          setList(l);
+        })
         .catch(() => {});
-    const first = setTimeout(load, 200);
-    const every = setInterval(load, 30_000);
+    const first = setTimeout(() => load(true), q ? 200 : 0);
+    const again = setTimeout(load, 2500);
+    const every = setInterval(load, 15_000);
     return () => {
       live = false;
       clearTimeout(first);
+      clearTimeout(again);
       clearInterval(every);
     };
   }, [q, on, n]);

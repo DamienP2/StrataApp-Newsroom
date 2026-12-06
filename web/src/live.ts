@@ -127,6 +127,8 @@ export interface RundownInfo {
   template?: boolean;
   room?: string;
   show?: string;
+  air?: boolean;
+  sent?: boolean;
 }
 
 export interface Person {

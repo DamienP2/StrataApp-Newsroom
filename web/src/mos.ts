@@ -317,8 +317,8 @@ export function objKind(o: { objId: string; kind: string; metadata?: { payload: 
 }
 
 /** Les objets de tous les appareils (le Core d'abord), sans doublon. */
-export async function allObjects(q: string): Promise<MosObj[]> {
-  const r = await api<{ devices: { mosId: string; objects: MosObj[] }[] }>('GET', `/api/mos/objects?q=${encodeURIComponent(q)}`);
+export async function allObjects(q: string, fresh = false): Promise<MosObj[]> {
+  const r = await api<{ devices: { mosId: string; objects: MosObj[] }[] }>('GET', `/api/mos/objects?q=${encodeURIComponent(q)}${fresh ? '&fresh=1' : ''}`);
   const seen = new Set<string>();
   const out: MosObj[] = [];
   for (const d of r.devices) for (const o of d.objects) if (!seen.has(`${d.mosId}|${o.objId}`)) (seen.add(`${d.mosId}|${o.objId}`), out.push(o));

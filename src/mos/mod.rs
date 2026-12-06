@@ -36,7 +36,9 @@ const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 /// La réponse d'un appareil.
 const ANSWER: Duration = Duration::from_secs(5);
 /// Les objets d'un appareil sont redemandés.
-const OBJECTS_EVERY: Duration = Duration::from_secs(300);
+const OBJECTS_EVERY: Duration = Duration::from_secs(60);
+/// La bibliothèque ouverte : les objets relus, pas plus souvent que ça.
+const OBJECTS_FRESH: Duration = Duration::from_secs(15);
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(30);
 
 /// L'appareil MOS du Core et les plugins HTML5 des plugins Strata (`GET /api/mos/device`).
@@ -143,11 +145,15 @@ struct State {
     refresh: Vec<String>,
     /// Le Core vu depuis une adresse (`at`), gardé un instant.
     plugins: HashMap<String, (Instant, CoreDevice)>,
+    /// La dernière relecture demandée par la bibliothèque.
+    fresh_at: Option<Instant>,
 }
 
 pub struct Mos {
     state: Mutex<State>,
     settings: watch::Sender<u64>,
+    /// Réveille les appareils (des objets à relire).
+    wake: tokio::sync::Notify,
 }
 
 impl Default for Mos {
@@ -155,11 +161,31 @@ impl Default for Mos {
         Mos {
             state: Mutex::default(),
             settings: watch::Sender::new(0),
+            wake: tokio::sync::Notify::new(),
         }
     }
 }
 
 impl Mos {
+    /// La bibliothèque s'ouvre : les objets de tous les appareils relus maintenant (au plus toutes
+    /// les `OBJECTS_FRESH`).
+    pub fn refresh_objects(&self) {
+        {
+            let mut st = self.state.lock().unwrap();
+            if st.fresh_at.is_some_and(|t| t.elapsed() < OBJECTS_FRESH) {
+                return;
+            }
+            st.fresh_at = Some(Instant::now());
+            let ids: Vec<String> = st.devices.iter().map(|d| d.mos_id.clone()).collect();
+            for id in ids {
+                if !st.refresh.contains(&id) {
+                    st.refresh.push(id);
+                }
+            }
+        }
+        self.wake.notify_waiters();
+    }
+
     pub fn settings_changed(&self) {
         self.settings.send_modify(|n| *n += 1);
     }
@@ -902,6 +928,7 @@ async fn device_loop(app: Arc<App>, t: Target, ncs_id: String) {
                 changed.borrow_and_update();
             }
             _ = tick.tick() => {}
+            _ = app.mos.wake.notified() => {}
         }
     }
 }

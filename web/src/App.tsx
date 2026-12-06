@@ -15,6 +15,7 @@ import { Panel } from './Panel';
 import { PeopleView } from './People';
 import { Planning } from './Planning';
 import { Prompter } from './Prompter';
+import { RundownList } from './Rundowns';
 import { RundownView } from './Rundown';
 import { StoryView } from './Story';
 import { Wires, type Wire } from './Wires';
@@ -53,10 +54,9 @@ export function App() {
       setLang((m.user.lang || 'fr') as 'fr' | 'en');
       if (m.user.theme) setTheme(m.user.theme as ThemePref);
       await loadList();
-      const last = getPref('rundown');
-      const list = useLive.getState().list;
+      // L'arrivée : la liste des conducteurs ouverts, pas le dernier conducteur.
       restored = true;
-      await open(last && list.some((r) => r.id === last) ? last : null);
+      await open(null);
       connect();
     })();
   }, []);
@@ -222,7 +222,7 @@ function Main({ me }: { me: Me }) {
       {!online && <div className="nr-offline">{t('Reconnecting…')}</div>}
       <div className="nr-body">
         <aside className="nr-rail" aria-label={t('Views')}>
-          <button type="button" className={view === 'rundown' ? 'on' : ''} title={t('Rundowns')} aria-label={t('Rundowns')} onClick={() => go('rundown')}>
+          <button type="button" className={view === 'rundown' ? 'on' : ''} title={t('Rundowns')} aria-label={t('Rundowns')} onClick={() => (view === 'rundown' && rd ? void open(null) : go('rundown'))}>
             <ListOrdered size={19} />
           </button>
           <button type="button" className={view === 'planning' ? 'on' : ''} title={t('Planning')} aria-label={t('Planning')} onClick={() => go('planning')}>
@@ -262,8 +262,10 @@ function Main({ me }: { me: Me }) {
             <Wires toRundown={() => go('rundown')} onSeen={seenWires} />
           ) : view === 'prompter' && rd ? (
             <Prompter />
-          ) : (
+          ) : rd || view === 'prompter' ? (
             <Desk />
+          ) : (
+            <RundownList />
           )}
         </main>
       </div>

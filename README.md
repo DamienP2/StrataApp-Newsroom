@@ -9,6 +9,13 @@ Un plugin derrière le Core (voir `docs/APPLIS.md` du Core).
 
 Développement : `STRATA_NEWSROOM_DEV=1 cargo run` puis `cd web && npm run dev`.
 
+## Conducteurs
+
+L'arrivée est la liste des conducteurs ouverts (à venir, ou d'aujourd'hui avant leur fin, ou à
+l'antenne), par jour, avec leur régie, leurs sujets et leur état (en préparation, en régie, à
+l'antenne) ; « Passés » montre ceux des sept derniers jours, puis les modèles. Un clic ouvre le
+conducteur ; l'icône Conducteurs du rail revient à la liste.
+
 ## MOS
 
 Newsroom est le système de rédaction (NCS) des appareils MOS : le Core d'abord, puis ceux de
@@ -99,6 +106,9 @@ de Restream… : ce que chaque plugin déclare au Core, `[mos] kind` et `channel
 - « Direct » : lié à une source reçue par le Core (SDI, 2110, NDI, flux réseau), avec son image
   et « Signal » ou « Pas de signal ».
 - Menu ⋮ du conducteur › Médias : les vidéos (livrées ou manquantes) et les directs, dans l'ordre.
+- Le panneau des vidéos montre tout de suite la dernière liste ; à son ouverture les objets des
+  appareils sont redemandés (au plus toutes les 15 s), sinon toutes les minutes ; les vignettes se
+  chargent quand elles se voient.
 
 ## Synthés, export, antenne
 
