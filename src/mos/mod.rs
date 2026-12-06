@@ -641,14 +641,14 @@ pub fn ro_view(
         for b in &s.blocks {
             if let Some(m) = b.mos.as_ref().filter(|m| m.mos_id == mos_id) {
                 let m = &with_page(m, page);
-                // Une vidéo sans lecteur choisi : le premier de la régie.
-                let default = player
-                    .filter(|_| room.is_some() && is_video(m))
-                    .map(str::to_string);
-                match channel_of(&m.obj_id)
-                    .or(default)
-                    .filter(|_| m.channel.is_empty())
-                {
+                // Une vidéo va à un lecteur (sans choix : le premier de la régie), jamais au canal
+                // du plugin d'où elle vient (LiveCut, MAM) ; le reste, au canal de son plugin.
+                let to = if is_video(m) {
+                    player.filter(|_| room.is_some()).map(str::to_string)
+                } else {
+                    channel_of(&m.obj_id)
+                };
+                match to.filter(|_| m.channel.is_empty()) {
                     Some(channel) => out.push_str(&proto::item_xml(
                         &b.id,
                         &proto::MosItem {
@@ -1777,9 +1777,10 @@ mod tests {
         let ch = [
             ("graphics".to_string(), "pgm-a".to_string()),
             ("restream".to_string(), "p1".to_string()),
+            ("livecut".to_string(), "lc1".to_string()),
         ];
         let v = ro_view(&d, "strata.mos", Some(&ch), Some("A"));
-        assert!(v.head.contains(r#"<mosSchema>urn:strata:room</mosSchema><mosPayload><room name="Régie A"><channel connector="graphics" id="pgm-a"/><channel connector="restream" id="p1"/></room>"#), "{}", v.head);
+        assert!(v.head.contains(r#"<mosSchema>urn:strata:room</mosSchema><mosPayload><room name="Régie A"><channel connector="graphics" id="pgm-a"/><channel connector="restream" id="p1"/><channel connector="livecut" id="lc1"/></room>"#), "{}", v.head);
         assert!(v.stories[0].1.contains("<itemChannel>pgm-a</itemChannel>"));
         assert!(roxmltree::Document::parse(&v.body("roCreate")).is_ok());
         // Une vidéo sans lecteur : le lecteur par défaut.
@@ -1796,6 +1797,33 @@ mod tests {
         });
         let v = ro_view(&d, "strata.mos", Some(&ch), Some("A"));
         assert!(v.stories[0].1.contains("<itemChannel>A</itemChannel>"));
+        // Une vidéo de LiveCut va au lecteur, pas au canal de LiveCut.
+        d.stories[0]
+            .blocks
+            .last_mut()
+            .unwrap()
+            .mos
+            .as_mut()
+            .unwrap()
+            .obj_id = "livecut:x".into();
+        let v = ro_view(&d, "strata.mos", Some(&ch), Some("A"));
+        assert!(
+            v.stories[0].1.contains("<itemChannel>A</itemChannel>"),
+            "{}",
+            v.stories[0].1
+        );
+        assert!(!v.stories[0].1.contains("lc1"));
+        // Un lecteur choisi est gardé.
+        d.stories[0]
+            .blocks
+            .last_mut()
+            .unwrap()
+            .mos
+            .as_mut()
+            .unwrap()
+            .channel = "B".into();
+        let v = ro_view(&d, "strata.mos", Some(&ch), Some("A"));
+        assert!(v.stories[0].1.contains("<itemChannel>B</itemChannel>"));
         d.stories[0].blocks.pop();
         // Un autre appareil : ni régie, ni canal.
         let v = ro_view(&d, "strata.mos", None, None);
