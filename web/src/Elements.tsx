@@ -28,10 +28,14 @@ function parseClock(v: string): number | null {
   return (m[1] ? Number(m[1]) * 60 : 0) + Number(m[2].replace(',', '.'));
 }
 
-/** Les lecteurs proposés : ceux de l'émission (sinon tous). */
+/** Les lecteurs proposés : ceux de la régie du conducteur (sinon ceux de l'émission, sinon tous). */
 function players(): ChannelOpt[] {
   const all = playerChannels();
-  const show = showOf(useLive.getState().rd?.show);
+  const { rd, settings } = useLive.getState();
+  const room = (settings.rooms ?? []).filter((r) => rd?.room && r.room === rd.room).map((r) => r.channel);
+  const inRoom = all.filter((p) => room.includes(p.key));
+  if (inRoom.length) return inRoom;
+  const show = showOf(rd?.show);
   const mine = show?.players.length ? all.filter((p) => show.players.includes(p.key)) : all;
   return mine.length ? mine : all;
 }
