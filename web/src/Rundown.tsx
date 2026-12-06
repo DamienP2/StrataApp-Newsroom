@@ -316,12 +316,10 @@ function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { e
           {t('End')}
           <input type="time" value={end} onChange={(x) => setEnd(x.target.value)} />
         </label>
-        {(rooms.length > 0 || room) && (
-          <label>
-            {t('Control room')}
-            <Dropdown value={room} options={[{ value: '', label: '—' }, ...[...new Set([...rooms, room].filter(Boolean))].map((r) => ({ value: r, label: r }))]} onChange={setRoom} />
-          </label>
-        )}
+        <label>
+          {t('Control room')}
+          <Dropdown value={room} options={[{ value: '', label: '—' }, ...[...new Set([...rooms, room].filter(Boolean))].map((r) => ({ value: r, label: r }))]} onChange={setRoom} />
+        </label>
         {!edit && list.length > 0 && (
           <label>
             {t('Stories from')}
@@ -505,6 +503,17 @@ export function RundownView({ width: fixed }: { width?: number }) {
   }, [follow, airStory]);
   const write = can('newsroom.write');
   const build = can('newsroom.rundown');
+  const roomList = roomNames(useLive((x) => x.settings));
+  // La régie du conducteur, choisie d'un clic sur sa pastille.
+  const roomMenu = (e: React.MouseEvent) => {
+    const items: MenuEntry[] = ['', ...new Set([...roomList, rd?.room ?? ''].filter(Boolean))].map((r) => ({
+      label: r || '—',
+      icon: (rd?.room ?? '') === r ? <Check size={14} /> : <span style={{ width: 14 }} />,
+      onClick: () => void send([{ op: 'patchRundown', room: r }]),
+    }));
+    const r = e.currentTarget.getBoundingClientRect();
+    openContextMenu({ clientX: r.left, clientY: r.bottom + 4 }, items);
+  };
   // Flèches haut / bas : sujet précédent / suivant (hors champs de texte).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -815,11 +824,18 @@ export function RundownView({ width: fixed }: { width?: number }) {
         <button type="button" className="nr-chip" title={t('Print')} onClick={() => setPaper(true)}>
           <Printer size={13} /> PDF
         </button>
-        {rd.room && !(rd.mos && rd.sentAt) && (
-          <span className="nr-chip who" title={t('Control room')}>
-            <SlidersHorizontal size={12} /> {rd.room}
-          </span>
-        )}
+        {!(rd.mos && rd.sentAt) &&
+          (build ? (
+            <button type="button" className="nr-chip who" title={t('Control room')} onClick={roomMenu}>
+              <SlidersHorizontal size={12} /> {rd.room || t('Control room')}
+            </button>
+          ) : (
+            rd.room && (
+              <span className="nr-chip who" title={t('Control room')}>
+                <SlidersHorizontal size={12} /> {rd.room}
+              </span>
+            )
+          ))}
         {rd.presenter && (
           <span className="nr-chip who" title={t('Default presenter')}>
             <UserRound size={12} /> <span>{rd.presenter}</span>
