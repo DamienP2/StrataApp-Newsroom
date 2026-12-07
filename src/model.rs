@@ -45,7 +45,8 @@ pub struct Rundown {
     /// à l'heure, et les appareils reçoivent alors le conducteur entier.
     pub sent_at: u64,
     pub sent_by: String,
-    /// Les habillages vont aux appareils dans une playlist par page (sinon une seule).
+    /// Les habillages vont aux appareils dans une playlist par page (sinon une seule). Le réglage
+    /// de l'émission l'emporte ; gardé pour les conducteurs d'avant et ceux sans émission.
     pub gfx_pages: bool,
 }
 
@@ -449,6 +450,15 @@ impl Doc {
     }
 
     /// Les sujets comptés à l'antenne (ni pauses ni hors antenne), dans l'ordre.
+    /// Les sujets pas encore validés (ni pauses, ni en préparation) : tant qu'il y en a, le
+    /// conducteur ne part pas en régie.
+    pub fn unvalidated(&self) -> usize {
+        self.ordered()
+            .into_iter()
+            .filter(|s| !s.brk && !s.prep && s.status != "ok")
+            .count()
+    }
+
     pub fn on_air(&self) -> Vec<String> {
         self.ordered()
             .into_iter()
@@ -937,11 +947,7 @@ impl Doc {
                 if self.rundown.template {
                     return Err("a template does not go to a control room".into());
                 }
-                let waiting = self
-                    .ordered()
-                    .into_iter()
-                    .filter(|s| !s.brk && !s.prep && s.status != "ok")
-                    .count();
+                let waiting = self.unvalidated();
                 if waiting > 0 {
                     return Err(format!(
                         "{waiting} stories are not validated: every story must be validated before sending"

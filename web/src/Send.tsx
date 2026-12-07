@@ -1,172 +1,158 @@
-// L'envoi en régie : un récapitulatif avant d'envoyer, puis le journal des changements partis
-// depuis (chaque changement suit tout seul).
+// L'envoi en régie : un récapitulatif en lecture seule avant d'envoyer (calculé par le serveur,
+// comme l'envoi), puis le journal des changements partis depuis (chaque changement suit tout seul).
 import { useEffect, useState } from 'react';
-import { CircleAlert, RefreshCw, Send as SendIcon } from 'lucide-react';
-import { Dropdown, Modal, Segmented, locale, t, toast } from '@strata/ui';
+import { createPortal } from 'react-dom';
+import { Ban, Box, RefreshCw, Send as SendIcon, Server, X } from 'lucide-react';
+import { Modal, locale, t, toast } from '@strata/ui';
 import { api } from './api';
-import { can, roomNames, send, useLive, type Block, type Rundown, type Story } from './live';
-import { elKind, loadMos, useMos } from './mos';
+import { can, roomNames, send, useLive, type Rundown, type Story } from './live';
+import { elKind } from './mos';
 import { says, type Entry } from './History';
 import { EL } from './Elements';
 import { pluginIcon } from './Plugins';
-import { hm, pages } from './time';
+import { fmt } from './time';
 
 /** Les sujets changés depuis l'envoi. */
 export const changedSince = (rd: Rundown, stories: Story[]) => (rd.sentAt ? stories.filter((s) => !s.prep && s.updated > rd.sentAt!) : []);
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', hour12: false });
 
-/** Les appareils d'une régie : ses canaux réservés, chez leur connecteur. */
-function useDevices(room: string) {
-  const rows = useLive((s) => s.settings.rooms ?? []);
-  const conns = useMos((s) => s.info?.connectors ?? []);
-  return rows
-    .filter((r) => r.room === room && r.channel)
-    .map((r) => {
-      const [cid, ch] = r.channel.split('/');
-      const c = conns.find((x) => x.id === cid);
-      return { key: r.channel, name: c?.channels.find((x) => x.id === ch)?.name ?? ch ?? r.channel, app: c?.name ?? cid, icon: c?.icon ?? '', ok: !!c?.running };
-    });
+interface PItem {
+  story: string;
+  page: string;
+  block: string;
+  slug: string;
+  objId: string;
+  kind: string;
+  secs: number;
+  todo: boolean;
 }
 
-function SendModal({ rd, stories, onClose }: { rd: Rundown; stories: Story[]; onClose: () => void }) {
-  const rooms = roomNames(useLive((s) => s.settings));
-  const [room, setRoom] = useState(rd.room || rooms[0] || '');
+interface PTarget {
+  key: string;
+  name: string;
+  mosId: string;
+  plugin: boolean;
+  icon: string;
+  ok: boolean;
+  items: PItem[];
+}
+
+/** Ce que l'envoi ferait partir, calculé par le serveur comme l'envoi lui-même. */
+interface Preview {
+  room: string;
+  stories: number;
+  items: number;
+  waiting: number;
+  targets: PTarget[];
+  left: PItem[];
+}
+
+const Row = ({ i, end }: { i: PItem; end: React.ReactNode }) => (
+  <div className="rw">
+    <span className="p">{i.page}</span>
+    <span className="s">{i.slug || i.objId || t('Untitled')}</span>
+    {end}
+  </div>
+);
+
+/** Le récapitulatif avant l'envoi, en lecture seule : par appareil, ce qui part ; puis ce qui ne part pas. */
+function SendModal({ rd, room, onClose }: { rd: Rundown; room: string; onClose: () => void }) {
+  const [p, setP] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
-  const devs = useDevices(room);
-  useEffect(() => void loadMos(), []);
-  const ready = stories.filter((s) => !s.prep && !s.brk);
-  const pg = pages(stories.filter((s) => !s.prep));
-  const items: [Story, Block][] = ready.flatMap((s) => s.blocks.filter((b) => b.mos).map((b) => [s, b] as [Story, Block]));
-  const todo = items.filter(([, b]) => !b.mos!.mosId);
-  const waiting = ready.filter((s) => s.status !== 'ok');
-  const gfx = useMos((s) => (s.info?.connectors ?? []).some((c) => c.id === 'graphics'));
-  const [byPage, setByPage] = useState(!!rd.gfxPages);
-  // Le MOS du Core éteint ou injoignable : rien n'arrivera aux plugins de la régie.
-  const coreOff = useMos((s) => !!s.info && (!s.info.coreMos || s.info.devices.some((d) => d.core && !d.connected)));
+  useEffect(() => {
+    api<Preview>('GET', `/api/rundowns/${rd.id}/send/preview${room ? `?room=${encodeURIComponent(room)}` : ''}`)
+      .then(setP)
+      .catch((e) => toast((e as Error).message, 'error'));
+  }, [rd.id, rd.rev, room]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    addEventListener('keydown', key);
+    return () => removeEventListener('keydown', key);
+  }, [onClose]);
   const submit = async () => {
-    if (waiting.length) return;
     setBusy(true);
-    const r = await send([{ op: 'sendRoom', room: room || undefined, gfxPages: gfx ? byPage : undefined }]);
+    const r = await send([{ op: 'sendRoom', room: room || undefined }]);
     setBusy(false);
     if (r) onClose();
   };
-  return (
-    <Modal
-      title={t('Send to the control room')}
-      icon={<SendIcon size={16} />}
-      wide
-      onClose={onClose}
-      onSubmit={submit}
-      footer={
-        <>
+  // Les plugins un peu plus larges que les appareils et que ce qui ne part pas.
+  const widths = [...(p?.targets ?? []).map((g) => (g.plugin ? 1.2 : 0.9)), ...(p?.left.length ? [0.9] : [])];
+  const grid = widths.length > 4 ? 'repeat(4, minmax(0, 1fr))' : widths.length ? widths.map((w) => `minmax(0, ${w}fr)`).join(' ') : '1fr';
+  return createPortal(
+    <div className="nr-ovl" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="nr-mdl" role="dialog" aria-label={t('Send to {room}', { room })}>
+        <div className="nr-mdl-h">
+          <SendIcon size={16} />
+          <b>{room ? t('Send to {room}', { room }) : t('Send')}</b>
+          <div className="sum">
+            <span>
+              {t('Stories')}
+              <b>{p?.stories ?? '–'}</b>
+            </span>
+            <span>
+              {t('Items')}
+              <b>{p?.items ?? '–'}</b>
+            </span>
+          </div>
+          <button type="button" className="nr-ib" title={t('Close')} onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+        <div className="nr-mdl-b" style={{ gridTemplateColumns: grid }}>
+          {p?.targets.map((g) => {
+            const Icon = g.plugin ? pluginIcon(g.icon) : Server;
+            return (
+              <div key={g.key} className="nr-tg2">
+                <div className="th2">
+                  <Icon size={14} />
+                  <span className="nm">{g.name}</span>
+                  <small>{g.plugin ? t('Plugin') : 'MOS'}</small>
+                  <i className={`st-dot ${g.ok ? 'ok' : 'off'}`} />
+                  <span className="c">{g.items.length}</span>
+                </div>
+                {g.items.map((i) => (
+                  <Row key={i.block} i={i} end={i.todo ? <span className="st-badge warn">{t('not supplied')}</span> : <span className="d">{i.secs > 0 ? fmt(i.secs) : ''}</span>} />
+                ))}
+              </div>
+            );
+          })}
+          {!!p?.left.length && (
+            <div className="nr-tg2 off">
+              <div className="th2">
+                <Ban size={14} />
+                <span className="nm">{t('Not sent')}</span>
+                <span className="c">{p.left.length}</span>
+              </div>
+              {p.left.map((i) => {
+                const k = elKind(i.objId, i.kind);
+                const Icon = EL[k as keyof typeof EL]?.Icon ?? Box;
+                return (
+                  <Row
+                    key={i.block}
+                    i={i}
+                    end={
+                      <span className={`k k-${k}`}>
+                        <Icon size={13} />
+                      </span>
+                    }
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="nr-mdl-f">
           <button type="button" className="st-btn" onClick={onClose}>
             {t('Cancel')}
           </button>
-          <button type="submit" className="st-btn primary" disabled={busy || waiting.length > 0}>
-            <SendIcon size={14} /> <span className="lb">{t('Send')}</span>
+          <button type="button" className="st-btn primary" disabled={busy || !p || p.waiting > 0} onClick={() => void submit()}>
+            <SendIcon size={14} /> {t('Send')}
           </button>
-        </>
-      }
-    >
-      <div className="mk-modal-body">
-        {coreOff && (devs.length > 0 || items.length > 0) && (
-          <div className="mk-alert">
-            <CircleAlert size={14} /> {t('Core MOS off')}
-          </div>
-        )}
-        <div className="mk-sum">
-          <div>
-            {t('Stories')}
-            <b>{ready.length}</b>
-          </div>
-          <div>
-            {t('Items')}
-            <b>{items.length}</b>
-          </div>
-          <div>
-            {t('To supply')}
-            <b className={todo.length ? 'warn' : ''}>{todo.length}</b>
-          </div>
-          <div>
-            {t('Not validated')}
-            <b className={waiting.length ? 'warn' : ''}>{waiting.length}</b>
-          </div>
-          <div>
-            {t('On air')}
-            <b>{hm(rd.start)}</b>
-          </div>
         </div>
-        {rooms.length > 0 && (
-          <div className="nr-set">
-            <span>{t('Control room')}</span>
-            <div>
-              <Dropdown value={room} options={rooms.map((r) => ({ value: r, label: r }))} onChange={setRoom} />
-            </div>
-          </div>
-        )}
-        {gfx && (
-          <div className="nr-set">
-            <span>{t('Graphics playlists')}</span>
-            <div>
-              <Segmented
-                value={byPage ? 'p' : 'o'}
-                options={[
-                  { value: 'o', label: t('One playlist') },
-                  { value: 'p', label: t('One per page') },
-                ]}
-                onChange={(v) => setByPage(v === 'p')}
-              />
-            </div>
-          </div>
-        )}
-        {waiting.length > 0 && (
-          <div className="mk-sec">
-            <span>{t('Not validated')}</span>
-            {waiting.map((s) => (
-              <div key={s.id} className="mk-todo">
-                <CircleAlert size={14} />
-                <span>{s.slug || t('Untitled')}</span>
-                <small>{pg.get(s.id) ?? ''}</small>
-              </div>
-            ))}
-          </div>
-        )}
-        {devs.length > 0 && (
-          <div className="mk-sec">
-            <span>{t('Devices')}</span>
-            {devs.map((d) => {
-              const Icon = pluginIcon(d.icon);
-              return (
-                <div key={d.key} className="mk-dev">
-                  <Icon size={15} />
-                  <span>{d.name}</span>
-                  <small>{d.app}</small>
-                  <span className={`st-dot ${d.ok ? 'ok' : 'off'}`} />
-                </div>
-              );
-            })}
-          </div>
-        )}
-        {todo.length > 0 && (
-          <div className="mk-sec">
-            <span>{t('To supply')}</span>
-            {todo.map(([s, b]) => {
-              const Icon = EL[elKind(b.mos!.objId, b.mos!.kind) as keyof typeof EL]?.Icon ?? SendIcon;
-              return (
-                <div key={b.id} className="mk-todo">
-                  <Icon size={14} />
-                  <span>
-                    {s.slug || t('Untitled')} · {b.mos!.slug}
-                  </span>
-                  <small>{pg.get(s.id) ?? ''}</small>
-                </div>
-              );
-            })}
-          </div>
-        )}
       </div>
-    </Modal>
+    </div>,
+    document.body,
   );
 }
 
@@ -237,31 +223,42 @@ function RoomModal({ rd, onClose }: { rd: Rundown; onClose: () => void }) {
   );
 }
 
-/** Le bouton du conducteur : « Envoyer vers la régie », puis l'heure de l'envoi et les sujets changés. */
+/** Les sujets pas encore validés : l'envoi est refusé tant qu'il y en a (même règle que le serveur). */
+export const unvalidated = (stories: Story[]) => stories.filter((s) => !s.prep && !s.brk && s.status !== 'ok').length;
+
+/** Le bouton du conducteur : « Envoyer vers <régie> », puis l'heure de l'envoi et les sujets changés. */
 export function SendButton({ rd, stories }: { rd: Rundown; stories: Story[] }) {
   const [open, setOpen] = useState(false);
+  const rooms = roomNames(useLive((s) => s.settings));
+  const room = rd.room || rooms[0] || '';
   const sent = !!(rd.mos && rd.sentAt);
   const n = changedSince(rd, stories).length;
+  const waiting = unvalidated(stories);
   if (!sent && !can('newsroom.rundown')) return null;
+  if (!sent)
+    return (
+      <>
+        <button type="button" className="nr-snd go" disabled={waiting > 0} title={waiting > 0 ? t('{n} stories not validated', { n: waiting }) : undefined} onClick={() => setOpen(true)}>
+          <span>
+            {t('Send')}
+            {room && <span className="lb"> {t('to {room}', { room })}</span>}
+          </span>
+          {waiting > 0 && <span className="n">{waiting}</span>}
+        </button>
+        {open && <SendModal rd={rd} room={room} onClose={() => setOpen(false)} />}
+      </>
+    );
   return (
     <>
-      <button type="button" className="nr-snd" title={sent ? `${t('In the control room')}${rd.room ? ` · ${rd.room}` : ''}` : t('Send to the control room')} onClick={() => setOpen(true)}>
-        {sent ? (
-          <>
-            {t('Sent')} <small>{clock(rd.sentAt!)}</small>
-            {n > 0 && (
-              <span className="n" title={t('Changed since sending')}>
-                <RefreshCw size={11} /> {n}
-              </span>
-            )}
-          </>
-        ) : (
-          <>
-            <SendIcon size={14} /> <span className="lb">{t('Send')}</span>
-          </>
+      <button type="button" className="nr-snd" title={`${t('In the control room')}${rd.room ? ` · ${rd.room}` : ''}`} onClick={() => setOpen(true)}>
+        {t('Sent')} <small>{clock(rd.sentAt!)}</small>
+        {n > 0 && (
+          <span className="n" title={t('Changed since sending')}>
+            <RefreshCw size={11} /> {n}
+          </span>
         )}
       </button>
-      {open && (sent ? <RoomModal rd={rd} onClose={() => setOpen(false)} /> : <SendModal rd={rd} stories={stories} onClose={() => setOpen(false)} />)}
+      {open && <RoomModal rd={rd} onClose={() => setOpen(false)} />}
     </>
   );
 }

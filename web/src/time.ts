@@ -57,6 +57,13 @@ export function fmt(sec: number, sign = false): string {
   return `${sign ? (sec < 0 ? '−' : '+') : ''}${m}:${String(x).padStart(2, '0')}`;
 }
 
+/** hh:mm:ss d'une durée (avec signe si demandé). */
+export function dur3(sec: number, sign = false): string {
+  const n = Math.abs(Math.round(sec));
+  const p = (x: number) => String(x).padStart(2, '0');
+  return `${sign ? (sec < 0 ? '−' : '+') : ''}${p(Math.floor(n / 3600))}:${p(Math.floor(n / 60) % 60)}:${p(n % 60)}`;
+}
+
 /** hh:mm:ss d'une heure en secondes depuis minuit. */
 export function hms(sec: number): string {
   const s = ((Math.floor(sec) % 86400) + 86400) % 86400;
@@ -114,12 +121,12 @@ export function addDays(day: string, n: number): string {
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 }
 
-/** « Ven. 5 déc. » */
-export function dayLabel(day: string, locale: string): string {
+/** « Ven. 5 déc. » (« ven. 5 déc. » sans majuscule). */
+export function dayLabel(day: string, locale: string, cap = true): string {
   const [y, m, d] = day.split('-').map(Number);
   if (!y || !m || !d) return day;
   const s = new Date(y, m - 1, d).toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' });
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  return cap ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
 /** Une couleur stable par personne. */

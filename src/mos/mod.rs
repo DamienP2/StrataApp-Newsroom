@@ -122,6 +122,10 @@ struct Target {
     lower: u16,
     upper: u16,
     core: bool,
+    /// Un appareil Strata (le Core, ou un qui nous suit) ; sinon un appareil des réglages.
+    strata: bool,
+    /// Ses plugins HTML5 (leur icône).
+    icon: String,
     /// Les régies qu'il sert (réglage de l'appareil ; le Core : toutes).
     serves: String,
 }
@@ -353,6 +357,8 @@ fn targets(set: &Settings, core: Option<&CoreDevice>) -> Vec<Target> {
             lower: c.lower_port,
             upper: c.upper_port,
             core: true,
+            strata: true,
+            icon: String::new(),
             serves: String::new(),
         });
     }
@@ -374,6 +380,12 @@ fn targets(set: &Settings, core: Option<&CoreDevice>) -> Vec<Target> {
             lower: f.lower_port,
             upper: f.upper_port,
             core: false,
+            strata: true,
+            icon: f
+                .plugins
+                .first()
+                .map(|p| p.icon.clone())
+                .unwrap_or_default(),
             serves: String::new(),
         });
     }
@@ -396,6 +408,8 @@ fn targets(set: &Settings, core: Option<&CoreDevice>) -> Vec<Target> {
             lower: d.lower_port,
             upper: d.upper_port,
             core: false,
+            strata: false,
+            icon: String::new(),
             serves: d.rooms.clone(),
         });
     }
@@ -610,14 +624,65 @@ pub struct RoView {
     sent: u64,
 }
 
+/// Un sujet tel qu'un appareil le reçoit : ses seuls éléments, prêts à partir (`placeholder` :
+/// une vidéo à fournir, sans objet).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct StoryOut {
+    id: String,
+    slug: String,
+    items: Vec<ItemOut>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ItemOut {
+    block: String,
+    item: proto::MosItem,
+    placeholder: bool,
+}
+
+/// Les pages du conducteur (« A01 ») : une lettre par partie (une pause passe à la suivante), un
+/// numéro par sujet, sans ceux en préparation.
+pub fn pages(d: &Doc) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let (mut part, mut n) = (0u8, 0u32);
+    for s in d.ordered().into_iter().filter(|s| !s.prep) {
+        if s.brk {
+            if n > 0 {
+                part += 1;
+                n = 0;
+            }
+            continue;
+        }
+        n += 1;
+        out.insert(
+            s.id.clone(),
+            format!("{}{n:02}", (b'A' + part % 26) as char),
+        );
+    }
+    out
+}
+
 /// `room` : les canaux (connecteur, canal) de la régie du conducteur, pour le Core seulement —
 /// il les dit à ses plugins, et un élément sans canal prend celui de son connecteur.
+#[cfg(test)]
 pub fn ro_view(
     d: &Doc,
     mos_id: &str,
     room: Option<&[(String, String)]>,
     player: Option<&str>,
 ) -> RoView {
+    assemble(d, ro_parts(d, mos_id, room, player, d.rundown.gfx_pages))
+}
+
+/// L'en-tête du conducteur et ses sujets à l'antenne, chacun avec ses seuls éléments pour cet
+/// appareil. `gfx_pages` : une playlist Graphics par page.
+fn ro_parts(
+    d: &Doc,
+    mos_id: &str,
+    room: Option<&[(String, String)]>,
+    player: Option<&str>,
+    gfx_pages: bool,
+) -> (String, Vec<StoryOut>) {
     let r = &d.rundown;
     let mut head = format!(
         "<roID>{}</roID><roSlug>{}</roSlug><roEdStart>{}T{}</roEdStart><roEdDur>{}</roEdDur>",
@@ -646,27 +711,20 @@ pub fn ro_view(
         room?.iter().find(|(k, _)| k == c).map(|(_, id)| id.clone())
     };
     // Une playlist Graphics par page (« A01 TITRES ») : dite dans le payload de chaque habillage.
-    let mut pages = std::collections::HashMap::new();
-    if r.gfx_pages {
-        let (mut part, mut n) = (0u8, 0u32);
-        for s in d.ordered().into_iter().filter(|s| !s.prep) {
-            if s.brk {
-                if n > 0 {
-                    part += 1;
-                    n = 0;
-                }
-                continue;
-            }
-            n += 1;
-            let page = format!("{}{n:02}", (b'A' + part % 26) as char);
-            pages.insert(
-                s.id.clone(),
-                format!("{page} {}", s.slug.to_uppercase())
-                    .trim()
-                    .to_string(),
-            );
-        }
-    }
+    let pages: HashMap<String, String> = if gfx_pages {
+        pages(d)
+            .into_iter()
+            .map(|(id, page)| {
+                let slug = d
+                    .story(&id)
+                    .map(|s| s.slug.to_uppercase())
+                    .unwrap_or_default();
+                (id, format!("{page} {slug}").trim().to_string())
+            })
+            .collect()
+    } else {
+        HashMap::new()
+    };
     let with_page = |m: &proto::MosItem, page: Option<&String>| -> proto::MosItem {
         let mut m = m.clone();
         if let Some(p) = page.filter(|_| m.obj_id.starts_with("graphics:")) {
@@ -685,46 +743,66 @@ pub fn ro_view(
     let mut stories = Vec::new();
     for s in d.ordered().into_iter().filter(|s| s.timed()) {
         let page = pages.get(&s.id);
-        let mut out = format!(
-            "<story><storyID>{}</storyID><storySlug>{}</storySlug>",
-            esc(&s.id),
-            esc(&s.slug)
-        );
+        let mut items = Vec::new();
         for b in &s.blocks {
             let Some(m) = b.mos.as_ref() else { continue };
             // Une vidéo à fournir va au Core (Air la montre « non fournie ») : sans objet, avec sa
             // durée prévue, jusqu'à ce que le vrai élément la remplace (même itemID).
-            let todo;
-            let m = if m.mos_id == mos_id {
-                m
+            let placeholder = if m.mos_id == mos_id {
+                false
             } else if to_core && m.mos_id.is_empty() && m.kind == "VIDEO" {
-                todo = placeholder(m, mos_id);
-                &todo
+                true
             } else {
                 continue;
             };
-            let m = &with_page(m, page);
+            let mut m = if placeholder {
+                with_page(&self::placeholder(m, mos_id), page)
+            } else {
+                with_page(m, page)
+            };
             // Une vidéo va à un lecteur (sans choix : le premier de la régie), jamais au canal
             // du plugin d'où elle vient (LiveCut, MAM) ; le reste, au canal de son plugin.
-            let to = if is_video(m) {
+            let to = if is_video(&m) {
                 player.filter(|_| to_core).map(str::to_string)
             } else {
                 channel_of(&m.obj_id)
             };
-            match to.filter(|_| m.channel.is_empty()) {
-                Some(channel) => out.push_str(&proto::item_xml(
-                    &b.id,
-                    &proto::MosItem {
-                        channel,
-                        ..m.clone()
-                    },
-                )),
-                None => out.push_str(&proto::item_xml(&b.id, m)),
+            if let Some(channel) = to.filter(|_| m.channel.is_empty()) {
+                m.channel = channel;
             }
+            items.push(ItemOut {
+                block: b.id.clone(),
+                item: m,
+                placeholder,
+            });
         }
-        out.push_str("</story>");
-        stories.push((s.id.clone(), out));
+        stories.push(StoryOut {
+            id: s.id.clone(),
+            slug: s.slug.clone(),
+            items,
+        });
     }
+    (head, stories)
+}
+
+/// Le conducteur tel qu'il part : l'en-tête, chaque sujet (`<story>`) et le sujet à l'antenne.
+fn assemble(d: &Doc, (head, parts): (String, Vec<StoryOut>)) -> RoView {
+    let r = &d.rundown;
+    let stories: Vec<(String, String)> = parts
+        .into_iter()
+        .map(|s| {
+            let mut out = format!(
+                "<story><storyID>{}</storyID><storySlug>{}</storySlug>",
+                esc(&s.id),
+                esc(&s.slug)
+            );
+            for i in &s.items {
+                out.push_str(&proto::item_xml(&i.block, &i.item));
+            }
+            out.push_str("</story>");
+            (s.id, out)
+        })
+        .collect();
     let air = r
         .air
         .as_ref()
@@ -774,23 +852,29 @@ fn placeholder(m: &proto::MosItem, mos_id: &str) -> proto::MosItem {
 
 /// Un conducteur tel qu'un appareil le reçoit : avec sa régie et ses canaux pour le Core.
 fn view_for(app: &App, d: &Doc, mos_id: &str) -> RoView {
+    assemble(d, parts_for(app, d, mos_id))
+}
+
+/// Ce qu'un appareil reçoit d'un conducteur : sa régie et ses canaux pour le Core, ses seuls
+/// éléments, les playlists Graphics de l'émission (sans réglage : celles du conducteur).
+fn parts_for(app: &App, d: &Doc, mos_id: &str) -> (String, Vec<StoryOut>) {
     let core = app.mos.core().filter(|c| c.mos_id == mos_id);
     let channels = app.settings().room_channels(&d.rundown.room);
-    let show = app
-        .shows
-        .get(&d.rundown.show)
-        .ok()
-        .flatten()
-        .map(|s| s.players)
-        .unwrap_or_default();
+    let show = app.shows.get(&d.rundown.show).ok().flatten();
+    let gfx_pages = show
+        .as_ref()
+        .and_then(|s| s.gfx_pages)
+        .unwrap_or(d.rundown.gfx_pages);
+    let players = show.map(|s| s.players).unwrap_or_default();
     let player = core
         .as_ref()
-        .and_then(|c| first_player(&c.connectors, &channels, &show));
-    ro_view(
+        .and_then(|c| first_player(&c.connectors, &channels, &players));
+    ro_parts(
         d,
         mos_id,
         core.is_some().then_some(channels.as_slice()),
         player.as_deref(),
+        gfx_pages,
     )
 }
 
@@ -803,6 +887,11 @@ fn is_video(m: &proto::MosItem) -> bool {
                 || !m.proxy.is_empty()))
 }
 
+/// Un plugin Strata qui joue les vidéos (Air…).
+fn is_player(c: &Connector) -> bool {
+    c.id == "recplay" || ["playout", "player", "playback"].contains(&c.kind.as_str())
+}
+
 /// Le lecteur par défaut : le premier de la régie, sinon de l'émission, sinon le premier.
 pub fn first_player(
     connectors: &[Connector],
@@ -811,9 +900,7 @@ pub fn first_player(
 ) -> Option<String> {
     let all: Vec<(&str, &str)> = connectors
         .iter()
-        .filter(|c| {
-            c.id == "recplay" || ["playout", "player", "playback"].contains(&c.kind.as_str())
-        })
+        .filter(|c| is_player(c))
         .flat_map(|c| {
             c.channels
                 .iter()
@@ -831,6 +918,180 @@ pub fn first_player(
         .or(in_show)
         .or(all.first())
         .map(|(_, id)| id.to_string())
+}
+
+// ---------- Le récapitulatif de l'envoi ----------
+
+/// Un élément dans le récapitulatif de l'envoi en régie.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewItem {
+    pub story: String,
+    /// Sa page (« A01 »).
+    pub page: String,
+    pub block: String,
+    pub slug: String,
+    pub obj_id: String,
+    pub kind: String,
+    pub secs: u32,
+    /// Une vidéo à fournir : elle part « non fournie ».
+    pub todo: bool,
+}
+
+/// Un appareil (ou un plugin du Core) et ce qu'il recevra.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewTarget {
+    /// Son MOS ID, suivi du plugin pour le Core (`strata.mos/graphics`).
+    pub key: String,
+    pub name: String,
+    pub mos_id: String,
+    /// Un plugin Strata ; sinon un appareil MOS des réglages.
+    pub plugin: bool,
+    pub icon: String,
+    pub ok: bool,
+    pub items: Vec<PreviewItem>,
+}
+
+/// Ce que l'envoi en régie ferait, tiré de ce qui part vraiment aux appareils.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SendPreview {
+    pub room: String,
+    /// Les sujets qui partent (ni pauses, ni hors minutage, ni en préparation).
+    pub stories: usize,
+    /// Les éléments qui partent, tous appareils.
+    pub items: usize,
+    /// Les sujets pas validés : l'envoi est refusé.
+    pub waiting: usize,
+    pub targets: Vec<PreviewTarget>,
+    /// Les éléments qui ne partent nulle part (directs, places sans appareil…).
+    pub left: Vec<PreviewItem>,
+}
+
+/// Le récapitulatif de l'envoi de ce conducteur (vers `room`, sinon sa régie) : chaque appareil
+/// qui le recevra et ses éléments, tels que [`ro_parts`] les fait partir.
+pub fn send_preview(app: &App, d: &Doc, room: Option<String>) -> SendPreview {
+    let mut d = d.clone();
+    let waiting = d.unvalidated();
+    let op = crate::model::Op::SendRoom {
+        room: room.clone(),
+        gfx_pages: None,
+    };
+    if d.apply(op, "").is_err() {
+        // Pas encore envoyable (des sujets à valider) : vu comme s'il l'était.
+        if let Some(r) = room {
+            d.rundown.room = r.trim().chars().take(60).collect();
+        }
+        d.rundown.mos = true;
+    }
+    let set = app.settings();
+    let core = app.mos.core();
+    let states = app.mos.devices();
+    let pg = pages(&d);
+    let row = |story: &str, block: &str, m: &proto::MosItem, todo: bool| {
+        let len = if m.ed_dur > 0 { m.ed_dur } else { m.dur };
+        let tb = u64::from(m.tb);
+        PreviewItem {
+            story: story.to_string(),
+            page: pg.get(story).cloned().unwrap_or_default(),
+            block: block.to_string(),
+            slug: m.slug.clone(),
+            obj_id: m.obj_id.clone(),
+            kind: m.kind.clone(),
+            secs: (len + tb / 2)
+                .checked_div(tb)
+                .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
+            todo,
+        }
+    };
+    let mut out = SendPreview {
+        room: d.rundown.room.clone(),
+        stories: d.on_air().len(),
+        waiting,
+        ..SendPreview::default()
+    };
+    let mut gone = std::collections::HashSet::new();
+    for t in targets(&set, core.as_ref())
+        .into_iter()
+        .filter(|t| t.serves(&d.rundown.room))
+    {
+        let connected = states.iter().any(|x| x.mos_id == t.mos_id && x.connected);
+        let (_, parts) = parts_for(app, &d, &t.mos_id);
+        let items: Vec<(PreviewItem, &proto::MosItem)> = parts
+            .iter()
+            .flat_map(|s| {
+                s.items
+                    .iter()
+                    .map(|i| (row(&s.id, &i.block, &i.item, i.placeholder), &i.item))
+            })
+            .collect();
+        gone.extend(items.iter().map(|(i, _)| i.block.clone()));
+        if !t.core {
+            out.targets.push(PreviewTarget {
+                key: t.mos_id.clone(),
+                name: t.name.clone(),
+                mos_id: t.mos_id.clone(),
+                plugin: t.strata,
+                icon: t.icon.clone(),
+                ok: connected,
+                items: items.into_iter().map(|(i, _)| i).collect(),
+            });
+            continue;
+        }
+        // Au Core, un plugin par élément : celui de son lecteur pour une vidéo, sinon celui de
+        // son objet (`graphics:…`).
+        let conns = core
+            .as_ref()
+            .map(|c| c.connectors.as_slice())
+            .unwrap_or_default();
+        let mut groups: Vec<PreviewTarget> = Vec::new();
+        for (i, m) in items {
+            let by_player = is_video(m)
+                .then(|| {
+                    conns
+                        .iter()
+                        .find(|c| is_player(c) && c.channels.iter().any(|ch| ch.id == m.channel))
+                })
+                .flatten();
+            let prefix = m.obj_id.split_once(':').map(|(c, _)| c).unwrap_or_default();
+            let conn = by_player.or_else(|| conns.iter().find(|c| c.id == prefix));
+            let key = format!(
+                "{}/{}",
+                t.mos_id,
+                conn.map(|c| c.id.as_str()).unwrap_or_default()
+            );
+            match groups.iter_mut().find(|g| g.key == key) {
+                Some(g) => g.items.push(i),
+                None => groups.push(PreviewTarget {
+                    key,
+                    name: conn.map_or_else(|| t.name.clone(), |c| c.name.clone()),
+                    mos_id: t.mos_id.clone(),
+                    plugin: true,
+                    icon: conn.map(|c| c.icon.clone()).unwrap_or_default(),
+                    ok: connected && conn.is_none_or(|c| c.running),
+                    items: vec![i],
+                }),
+            }
+        }
+        let rank = |g: &PreviewTarget| {
+            conns
+                .iter()
+                .position(|c| g.key.ends_with(&format!("/{}", c.id)))
+                .unwrap_or(usize::MAX)
+        };
+        groups.sort_by_key(rank);
+        out.targets.extend(groups);
+    }
+    out.items = out.targets.iter().map(|t| t.items.len()).sum();
+    for s in d.ordered().into_iter().filter(|s| s.timed()) {
+        for b in &s.blocks {
+            if let Some(m) = b.mos.as_ref().filter(|_| !gone.contains(&b.id)) {
+                out.left.push(row(&s.id, &b.id, m, m.mos_id.is_empty()));
+            }
+        }
+    }
+    out
 }
 
 /// Les changements au plus envoyés un à un ; au-delà, le conducteur entier (`roReplace`).
@@ -2266,5 +2527,415 @@ mod tests {
         assert_eq!(air_changes("R", "a", "b").len(), 1);
         assert!(air_changes("R", "b", "")[0].contains("<command>STOP</command>"));
         assert!(air_changes("R", "a", "a").is_empty());
+    }
+
+    fn test_app(set: Settings) -> Arc<App> {
+        let dir = std::env::temp_dir().join(format!("newsroom-mos-{}", crate::model::new_id("")));
+        std::fs::create_dir_all(&dir).unwrap();
+        Arc::new(App {
+            data_dir: dir,
+            core_url: "http://127.0.0.1:1".into(),
+            hub: Hub::new(Store::memory()),
+            mos: Mos::default(),
+            plans: crate::plan::Plans::memory(),
+            people: crate::people::People::memory(),
+            shows: crate::shows::Shows::memory(),
+            wires: crate::wires::Wires::memory(),
+            settings: RwLock::new(set),
+            shared: Mutex::new(None),
+        })
+    }
+
+    fn mos_block(id: &str, m: MosItem) -> crate::model::Block {
+        crate::model::Block {
+            id: id.into(),
+            kind: "mos".into(),
+            mos: Some(m),
+            ..Default::default()
+        }
+    }
+
+    /// Les itemID d'un conducteur tel qu'il part.
+    fn item_ids(xml: &str) -> Vec<String> {
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        doc.descendants()
+            .filter(|n| n.has_tag_name("itemID"))
+            .filter_map(|n| n.text().map(str::to_string))
+            .collect()
+    }
+
+    #[test]
+    fn the_send_preview_is_what_goes_to_each_device() {
+        let dev = |name: &str, id: &str, rooms: &str| Device {
+            name: name.into(),
+            mos_id: id.into(),
+            host: "10.0.0.9".into(),
+            lower_port: 10540,
+            upper_port: 10541,
+            enabled: true,
+            rooms: rooms.into(),
+            ..Device::default()
+        };
+        let set = Settings {
+            devices: vec![
+                dev("Médias", "mam.mos", "Régie A"),
+                dev("Prompteur B", "prompt.mos", "Régie B"),
+            ],
+            ..Settings::default()
+        };
+        let app = test_app(set);
+        let core: CoreDevice = serde_json::from_value(serde_json::json!({
+            "enabled": true, "mosId": "strata.mos", "lowerPort": 10540, "upperPort": 10541,
+            "connectors": [
+                {"id": "air", "name": "Air", "icon": "monitor-play", "kind": "playout", "running": true, "channels": [{"id": "A", "name": "Air A"}]},
+                {"id": "graphics", "name": "Graphics", "icon": "layers", "kind": "cg", "running": true, "channels": [{"id": "pgm", "name": "PGM"}]},
+            ]
+        }))
+        .unwrap();
+        app.mos.state.lock().unwrap().core = Some(core);
+        app.mos.state.lock().unwrap().devices = vec![DeviceState {
+            mos_id: "strata.mos".into(),
+            core: true,
+            connected: true,
+            ..DeviceState::default()
+        }];
+        let gfx = MosItem {
+            slug: "Bandeau".into(),
+            mos_id: "strata.mos".into(),
+            obj_id: "graphics:jt/lower".into(),
+            dur: 125,
+            tb: 25,
+            metadata: vec![proto::Metadata {
+                scope: "PLAYLIST".into(),
+                schema: "urn:strata:graphics".into(),
+                payload: "<strata template=\"lower\"/>".into(),
+            }],
+            ..Default::default()
+        };
+        let mut d = Doc::default();
+        d.rundown.id = "R".into();
+        d.rundown.name = "JT".into();
+        d.rundown.day = "2026-12-07".into();
+        d.rundown.room = "Régie B".into();
+        d.rundown.order = ["s1", "p", "s2", "f"].map(String::from).to_vec();
+        let story = |id: &str, blocks: Vec<crate::model::Block>| crate::model::Story {
+            id: id.into(),
+            slug: id.to_uppercase(),
+            status: "ok".into(),
+            blocks,
+            ..Default::default()
+        };
+        d.stories = vec![
+            story(
+                "s1",
+                vec![
+                    mos_block(
+                        "v1",
+                        MosItem {
+                            slug: "Clip".into(),
+                            mos_id: "strata.mos".into(),
+                            obj_id: "livecut:c1".into(),
+                            kind: "VIDEO".into(),
+                            dur: 1500,
+                            tb: 25,
+                            ..Default::default()
+                        },
+                    ),
+                    mos_block(
+                        "todo",
+                        MosItem {
+                            slug: "ITW".into(),
+                            kind: "VIDEO".into(),
+                            dur: 750,
+                            tb: 25,
+                            ..Default::default()
+                        },
+                    ),
+                    mos_block("g1", gfx.clone()),
+                    mos_block(
+                        "live",
+                        MosItem {
+                            slug: "Duplex".into(),
+                            kind: "LIVE".into(),
+                            ..Default::default()
+                        },
+                    ),
+                ],
+            ),
+            crate::model::Story {
+                id: "p".into(),
+                brk: true,
+                ..Default::default()
+            },
+            story(
+                "s2",
+                vec![
+                    mos_block(
+                        "m1",
+                        MosItem {
+                            slug: "Ambiance".into(),
+                            mos_id: "mam.mos".into(),
+                            obj_id: "a1".into(),
+                            ..Default::default()
+                        },
+                    ),
+                    mos_block(
+                        "pr",
+                        MosItem {
+                            mos_id: "prompt.mos".into(),
+                            obj_id: "x".into(),
+                            ..Default::default()
+                        },
+                    ),
+                ],
+            ),
+            crate::model::Story {
+                float: true,
+                ..story("f", vec![mos_block("fl", gfx.clone())])
+            },
+        ];
+        // Vers la régie A : le Core (Air, Graphics), les Médias ; pas le prompteur de la B.
+        let p = send_preview(&app, &d, Some("Régie A".into()));
+        assert_eq!((p.room.as_str(), p.stories, p.waiting), ("Régie A", 2, 0));
+        let keys: Vec<&str> = p.targets.iter().map(|t| t.key.as_str()).collect();
+        assert_eq!(keys, ["strata.mos/air", "strata.mos/graphics", "mam.mos"]);
+        let blocks =
+            |t: &PreviewTarget| t.items.iter().map(|i| i.block.clone()).collect::<Vec<_>>();
+        assert_eq!(blocks(&p.targets[0]), ["v1", "todo"]);
+        assert_eq!(
+            (
+                p.targets[0].items[0].secs,
+                p.targets[0].items[0].page.as_str()
+            ),
+            (60, "A01")
+        );
+        assert!(p.targets[0].items[1].todo && !p.targets[0].items[0].todo);
+        assert_eq!(blocks(&p.targets[1]), ["g1"]);
+        assert!(p.targets[0].plugin && p.targets[0].ok && !p.targets[2].plugin && !p.targets[2].ok);
+        assert_eq!(p.targets[2].items[0].page, "B01");
+        assert_eq!(p.items, 4);
+        // Ne partent pas : le direct sans appareil, l'élément d'un appareil d'une autre régie ;
+        // ni les pauses ni les sujets hors minutage n'y sont.
+        let left: Vec<&str> = p.left.iter().map(|i| i.block.as_str()).collect();
+        assert_eq!(left, ["live", "pr"]);
+        // Ce que chaque appareil reçoit vraiment.
+        let mut sent = d.clone();
+        sent.rundown.room = "Régie A".into();
+        for (mos_id, want) in [
+            ("strata.mos", vec!["v1", "todo", "g1"]),
+            ("mam.mos", vec!["m1"]),
+        ] {
+            let got = item_ids(&view_for(&app, &sent, mos_id).body("roCreate"));
+            assert_eq!(got, want);
+            let shown: Vec<String> = p
+                .targets
+                .iter()
+                .filter(|t| t.mos_id == mos_id)
+                .flat_map(blocks)
+                .collect();
+            assert_eq!(shown, want);
+        }
+        // Des sujets à valider : le récapitulatif les compte.
+        d.stories[0].status = "review".into();
+        assert_eq!(send_preview(&app, &d, None).waiting, 1);
+        // Sans Core : ses éléments ne partent pas.
+        app.mos.state.lock().unwrap().core = None;
+        let p = send_preview(&app, &d, Some("Régie A".into()));
+        assert_eq!(p.targets.len(), 1);
+        assert_eq!(p.left.len(), 5);
+    }
+
+    #[test]
+    fn the_graphics_playlists_come_from_the_show() {
+        let app = test_app(Settings::default());
+        app.mos.state.lock().unwrap().core = Some(CoreDevice {
+            enabled: true,
+            mos_id: "strata.mos".into(),
+            ..CoreDevice::default()
+        });
+        let mut d = Doc::default();
+        d.rundown.id = "R".into();
+        d.rundown.order = vec!["s".into()];
+        d.stories.push(crate::model::Story {
+            id: "s".into(),
+            slug: "Titres".into(),
+            blocks: vec![mos_block(
+                "g",
+                MosItem {
+                    mos_id: "strata.mos".into(),
+                    obj_id: "graphics:jt/lower".into(),
+                    metadata: vec![proto::Metadata {
+                        scope: "PLAYLIST".into(),
+                        schema: "urn:strata:graphics".into(),
+                        payload: "<strata template=\"lower\"/>".into(),
+                    }],
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        });
+        let body = |d: &Doc| view_for(&app, d, "strata.mos").body("roCreate");
+        // Sans émission : une seule playlist, sauf un conducteur d'avant qui en voulait par page.
+        assert!(!body(&d).contains("playlist="));
+        d.rundown.gfx_pages = true;
+        assert!(body(&d).contains("playlist=\"A01 TITRES\""), "{}", body(&d));
+        // L'émission sans réglage (d'avant) : ce que le conducteur avait gardé.
+        let mut show = crate::shows::Show {
+            id: "e1".into(),
+            name: "JT".into(),
+            ..Default::default()
+        };
+        app.shows.put(&show).unwrap();
+        d.rundown.show = "e1".into();
+        assert!(body(&d).contains("playlist="));
+        // Le réglage de l'émission l'emporte.
+        show.gfx_pages = Some(false);
+        app.shows.put(&show).unwrap();
+        assert!(!body(&d).contains("playlist="));
+        show.gfx_pages = Some(true);
+        app.shows.put(&show).unwrap();
+        d.rundown.gfx_pages = false;
+        assert!(body(&d).contains("playlist=\"A01 TITRES\""));
+        // Une émission d'avant se relit, sans réglage.
+        let old: crate::shows::Show = serde_json::from_str(r#"{"id":"e2","name":"JT"}"#).unwrap();
+        assert_eq!(old.gfx_pages, None);
+        let v = serde_json::to_value(&show).unwrap();
+        assert_eq!(v["gfxPages"], true);
+    }
+
+    #[tokio::test]
+    async fn the_send_preview_matches_the_running_order_sent() {
+        let log = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (lower, upper) = fake_device(log.clone()).await;
+        let set = Settings {
+            lower_port: free_port(),
+            upper_port: free_port(),
+            devices: vec![crate::Device {
+                name: "Fake".into(),
+                mos_id: "fake.mos".into(),
+                host: "127.0.0.1".into(),
+                lower_port: lower,
+                upper_port: upper,
+                enabled: true,
+                ..crate::Device::default()
+            }],
+            ..Settings::default()
+        };
+        let app = test_app(set);
+        tokio::spawn(run(app.clone()));
+        let me = User {
+            id: "u1".into(),
+            name: "ann".into(),
+            rights: Some(
+                [
+                    "newsroom.access",
+                    "newsroom.write",
+                    "newsroom.rundown",
+                    "newsroom.validate",
+                ]
+                .map(String::from)
+                .to_vec(),
+            ),
+            ..User::default()
+        };
+        let rd = app
+            .hub
+            .create(
+                &me,
+                crate::hub::NewRundown {
+                    room: String::new(),
+                    show: String::new(),
+                    presenters: Vec::new(),
+                    name: "JT 13H".into(),
+                    day: "2026-12-07".into(),
+                    start: 46800,
+                    end: 48600,
+                    from: None,
+                    template: false,
+                },
+            )
+            .unwrap();
+        let add = |slug: &str| Op::AddStory {
+            after: None,
+            brk: false,
+            slug: slug.into(),
+            kind: String::new(),
+            presenter: String::new(),
+            plan: 60,
+            text: String::new(),
+        };
+        let r = app
+            .hub
+            .apply(&me, &rd.id, vec![add("UN"), add("DEUX")])
+            .unwrap();
+        let ids: Vec<String> = r["created"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        let xml = |mos_id: &str, obj: &str| {
+            proto::item_xml(
+                "",
+                &MosItem {
+                    slug: obj.into(),
+                    mos_id: mos_id.into(),
+                    obj_id: obj.into(),
+                    ..MosItem::default()
+                },
+            )
+        };
+        let mut ops = Vec::new();
+        for (story, mos_id, obj) in [
+            (&ids[0], "fake.mos", "clip-1"),
+            (&ids[0], "other.mos", "x"),
+            (&ids[1], "fake.mos", "clip-2"),
+        ] {
+            ops.push(Op::AddMos {
+                story: story.clone(),
+                after: None,
+                xml: xml(mos_id, obj),
+                kind: String::new(),
+            });
+        }
+        app.hub.apply(&me, &rd.id, ops).unwrap();
+        let validate = |id: &String| Op::PatchStory {
+            id: id.clone(),
+            fields: crate::model::StoryFields {
+                status: Some("ok".into()),
+                ..Default::default()
+            },
+        };
+        app.hub
+            .apply(&me, &rd.id, ids.iter().map(validate).collect())
+            .unwrap();
+        let p = send_preview(&app, &app.hub.doc(&rd.id).unwrap(), None);
+        assert_eq!(p.waiting, 0);
+        assert_eq!(p.targets.len(), 1);
+        assert_eq!(p.left.len(), 1);
+        app.hub
+            .apply(
+                &me,
+                &rd.id,
+                vec![Op::SendRoom {
+                    room: None,
+                    gfx_pages: None,
+                }],
+            )
+            .unwrap();
+        until("roCreate", || {
+            log.lock().unwrap().iter().any(|m| m.contains("<roCreate>"))
+        })
+        .await;
+        let sent = log
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|m| m.contains("<roCreate>"))
+            .cloned()
+            .unwrap();
+        let shown: Vec<String> = p.targets[0].items.iter().map(|i| i.block.clone()).collect();
+        assert_eq!(item_ids(&sent), shown);
+        assert_eq!(shown.len(), 2);
     }
 }

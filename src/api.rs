@@ -8,6 +8,8 @@
 //! - `GET /api/ws` : les changements des autres et la présence (voir [`crate::hub`]).
 //! - `GET /api/mos` : les appareils MOS et leur état, les plugins HTML5 ; `GET /api/mos/objects`
 //!   (`?q=`, `?device=`) : leurs objets (voir [`crate::mos`]).
+//! - `GET /api/rundowns/:id/send/preview` (`?room=`) : ce que l'envoi en régie ferait partir, à
+//!   chaque appareil, et ce qui ne part pas.
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -34,6 +36,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/mos", get(mos))
         .route("/api/mos/objects", get(mos_objects))
         .route("/api/rundowns/{id}/places", post(reserve))
+        .route("/api/rundowns/{id}/send/preview", get(send_preview))
         .route("/api/sources", get(sources))
         .route("/api/sources/preview.jpg", get(source_preview))
 }
@@ -113,6 +116,24 @@ async fn mos_objects(
     Ok(Json(
         json!({ "devices": s.mos.objects(q.device.as_deref(), &q.q, 300) }),
     ))
+}
+
+#[derive(Deserialize)]
+struct RoomQ {
+    room: Option<String>,
+}
+
+/// Le récapitulatif de l'envoi en régie : ce qui partirait, tiré de ce qui part vraiment.
+async fn send_preview(
+    State(s): State<Arc<App>>,
+    me: User,
+    Path(id): Path<String>,
+    Query(q): Query<RoomQ>,
+) -> ApiResult<Json<crate::mos::SendPreview>> {
+    need(&me, "newsroom.access")?;
+    let d = s.hub.doc(&id)?;
+    let room = q.room.filter(|r| !r.trim().is_empty());
+    Ok(Json(crate::mos::send_preview(&s, &d, room)))
 }
 
 #[derive(Deserialize)]
@@ -588,5 +609,91 @@ mod tests {
         assert_eq!(me["can"], json!(["newsroom.write"]));
         let (c, _) = call(&app, "DELETE", &format!("/api/rundowns/{id}"), all, None).await;
         assert_eq!(c, 204);
+    }
+
+    #[tokio::test]
+    async fn the_send_preview_and_the_show_graphics_playlists() {
+        let app = app();
+        let all =
+            "newsroom.access,newsroom.write,newsroom.rundown,newsroom.validate,newsroom.manage";
+        let (_, r) = call(
+            &app,
+            "POST",
+            "/api/rundowns",
+            all,
+            Some(json!({ "name": "JT 20H", "day": "2026-12-07", "start": 72000, "end": 73800 })),
+        )
+        .await;
+        let id = r["id"].as_str().unwrap().to_string();
+        let (_, out) = call(
+            &app,
+            "POST",
+            &format!("/api/rundowns/{id}/ops"),
+            all,
+            Some(json!({ "ops": [
+                { "op": "addStory", "slug": "UN", "plan": 60 },
+                { "op": "addStory", "brk": true, "slug": "Pause" },
+                { "op": "addStory", "slug": "DEUX", "plan": 60 },
+            ] })),
+        )
+        .await;
+        let story = out["created"][0].as_str().unwrap().to_string();
+        call(
+            &app,
+            "POST",
+            &format!("/api/rundowns/{id}/ops"),
+            all,
+            Some(json!({ "ops": [
+                { "op": "addElement", "story": story, "kind": "LIVE", "slug": "Duplex", "secs": 90 },
+                { "op": "addElement", "story": story, "kind": "VIDEO", "slug": "ITW", "secs": 30 },
+            ] })),
+        )
+        .await;
+        let (c, p) = call(
+            &app,
+            "GET",
+            &format!("/api/rundowns/{id}/send/preview?room=R%C3%A9gie%20B"),
+            "newsroom.access",
+            None,
+        )
+        .await;
+        assert_eq!(c, 200);
+        // Sans Core ni appareil : rien ne part, deux sujets à valider.
+        assert_eq!(
+            (&p["room"], &p["stories"], &p["items"], &p["waiting"]),
+            (&json!("Régie B"), &json!(2), &json!(0), &json!(2))
+        );
+        assert_eq!(p["targets"], json!([]));
+        assert_eq!(p["left"][0]["slug"], "Duplex");
+        assert_eq!(p["left"][0]["page"], "A01");
+        assert_eq!(p["left"][1]["kind"], "VIDEO");
+        assert_eq!(p["left"][1]["secs"], 30);
+        // Le conducteur n'a pas changé.
+        let (_, r) = call(&app, "GET", &format!("/api/rundowns/{id}"), all, None).await;
+        assert_eq!(r["rundown"]["room"], "");
+        assert_eq!(r["rundown"]["mos"], false);
+        // Les playlists Graphics : un réglage de l'émission.
+        let (c, show) = call(
+            &app,
+            "POST",
+            "/api/shows",
+            all,
+            Some(json!({ "name": "JT 20H", "gfxPages": true })),
+        )
+        .await;
+        assert_eq!(c, 200);
+        assert_eq!(show["gfxPages"], true);
+        let sid = show["id"].as_str().unwrap().to_string();
+        let (c, _) = call(
+            &app,
+            "PUT",
+            &format!("/api/shows/{sid}"),
+            all,
+            Some(json!({ "name": "JT 20H", "gfxPages": false })),
+        )
+        .await;
+        assert_eq!(c, 200);
+        let (_, list) = call(&app, "GET", "/api/shows", all, None).await;
+        assert_eq!(list["shows"][0]["gfxPages"], false);
     }
 }

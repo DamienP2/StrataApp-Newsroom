@@ -156,6 +156,16 @@ function ShowForm({ show, write }: { show: Show; write: boolean }) {
               ))}
             </div>,
           )}
+        {row(
+          'Graphics playlists',
+          <div className="nr-togs">
+            {([false, true] as const).map((v) => (
+              <button key={String(v)} type="button" className={`nr-tog${!!s.gfxPages === v ? ' on' : ''}`} onClick={() => set('gfxPages', v)}>
+                {t(v ? 'One per page' : 'One playlist')}
+              </button>
+            ))}
+          </div>,
+        )}
         {players.length > 0 &&
           row(
             'Video players',

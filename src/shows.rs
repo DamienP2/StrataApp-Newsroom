@@ -47,6 +47,10 @@ pub struct Show {
     pub players: Vec<String>,
     /// Les rédacteurs en chef (noms de l'annuaire) : eux seuls valident les sujets.
     pub chiefs: Vec<String>,
+    /// Les habillages vont aux appareils dans une playlist par page (sinon une seule). Sans valeur
+    /// (une émission d'avant) : ce que chaque conducteur avait gardé.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gfx_pages: Option<bool>,
     pub updated: u64,
 }
 

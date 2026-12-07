@@ -6,12 +6,10 @@ import {
   ALargeSmall,
   AlertTriangle,
   Check,
-  CalendarDays,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleDot,
-  Clock4,
   Copy,
   CopyPlus,
   FileCode,
@@ -36,12 +34,12 @@ import { can, open, roomNames, send, useLive, type Rundown, type Story } from '.
 import { MediaList } from './Media';
 import { Paper } from './Paper';
 import { Avatar, gapCls, useServerNow } from './parts';
-import { PeoplePop, type PersonOpt } from './Pop';
+import { Pop, PeoplePop, type PersonOpt } from './Pop';
 import { CopyDialog, RundownDialog, exportXml, timed } from './Rundown';
 import { SendButton } from './Send';
 import { ShowLogo } from './Shows';
 import { useShow } from './shows';
-import { dayLabel, daySecs, est, fmt, hm, hms, onAir } from './time';
+import { dayLabel, daySecs, dur3, est, hm, hms, onAir, parseHm, today } from './time';
 
 export interface DeskView {
   todoOnly: boolean;
@@ -70,7 +68,7 @@ function LiveEnd({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: n
     <>
       <div>
         {t('Over/under')}
-        <b className={gapCls(diff)}>{fmt(diff, true)}</b>
+        <b className={gapCls(diff)}>{dur3(diff, true)}</b>
       </div>
       <div>
         {t('Ends')}
@@ -90,6 +88,151 @@ function useSiblings(rd: Rundown) {
   return { prev: same.filter(before).at(-1), next: same.find((r) => !before(r)) };
 }
 
+/** Le nom de l'émission, changé sur place (comme le titre d'un sujet). */
+function NameEdit({ rd, write }: { rd: Rundown; write: boolean }) {
+  const [v, setV] = useState(rd.name);
+  const [on, setOn] = useState(false);
+  const skip = useRef(false);
+  useEffect(() => {
+    if (!on) setV(rd.name);
+  }, [rd.name, on]);
+  const commit = () => {
+    setOn(false);
+    const n = v.trim();
+    if (skip.current || !n || n === rd.name) {
+      skip.current = false;
+      setV(rd.name);
+      return;
+    }
+    void send([{ op: 'patchRundown', name: n }]);
+  };
+  return (
+    <input
+      className="name"
+      value={v}
+      title={write ? t('Rename') : undefined}
+      readOnly={!write}
+      spellCheck={false}
+      onFocus={(e) => {
+        if (!write) return;
+        setOn(true);
+        e.currentTarget.select();
+      }}
+      onBlur={commit}
+      onChange={(e) => setV(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') {
+          skip.current = true;
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
+
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** Le jour de l'édition : un calendrier, la semaine commence le lundi. */
+function CalPop({ anchor, day, onPick, onClose }: { anchor: HTMLElement | null; day: string; onPick: (d: string) => void; onClose: () => void }) {
+  const [y0, m0] = day.split('-').map(Number);
+  const [ym, setYm] = useState({ y: y0 || new Date().getFullYear(), m: (m0 || new Date().getMonth() + 1) - 1 });
+  const first = new Date(ym.y, ym.m, 1);
+  const off = (first.getDay() + 6) % 7;
+  const len = new Date(ym.y, ym.m + 1, 0).getDate();
+  const cells = Array.from({ length: Math.ceil((off + len) / 7) * 7 }, (_, i) => new Date(ym.y, ym.m, 1 - off + i));
+  const week = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(locale(), { weekday: 'narrow' }));
+  const now = today();
+  const month = (n: number) => setYm(({ y, m }) => ({ y: y + Math.floor((m + n) / 12), m: (((m + n) % 12) + 12) % 12 }));
+  return (
+    <Pop anchor={anchor} width={252} className="cal" onClose={onClose}>
+      <div className="mh">
+        <button type="button" className="nr-ib" title={t('Previous month')} onClick={() => month(-1)}>
+          <ChevronLeft size={15} />
+        </button>
+        {first.toLocaleDateString(locale(), { month: 'long', year: 'numeric' })}
+        <button type="button" className="nr-ib" title={t('Next month')} onClick={() => month(1)}>
+          <ChevronRight size={15} />
+        </button>
+      </div>
+      <div className="g">
+        {week.map((w, i) => (
+          <span key={`w${i}`} className="w">
+            {w.toUpperCase()}
+          </span>
+        ))}
+        {cells.map((d) => {
+          const k = ymd(d);
+          const cls = [d.getMonth() !== ym.m && 'o', k === now && 'td', k === day && 'on'].filter(Boolean).join(' ');
+          return (
+            <button key={k} type="button" className={cls} onClick={() => onPick(k)}>
+              {d.getDate()}
+            </button>
+          );
+        })}
+      </div>
+    </Pop>
+  );
+}
+
+/** L'horaire de l'édition : début et fin. */
+function HoursPop({ anchor, rd, onClose }: { anchor: HTMLElement | null; rd: Rundown; onClose: () => void }) {
+  const [a, setA] = useState(hm(rd.start));
+  const [b, setB] = useState(hm(rd.end));
+  const first = useRef<HTMLInputElement>(null);
+  const was = useRef({ start: rd.start, end: rd.end, cancel: false });
+  const cur = useRef({ a, b });
+  cur.current = { a, b };
+  const save = () => {
+    const s = parseHm(cur.current.a);
+    const e0 = parseHm(cur.current.b);
+    if (s === null || e0 === null || was.current.cancel) {
+      setA(hm(was.current.start));
+      setB(hm(was.current.end));
+      return;
+    }
+    const e = e0 <= s ? e0 + 86400 : e0;
+    if (s === was.current.start && e === was.current.end) return;
+    was.current = { start: s, end: e, cancel: false };
+    void send([{ op: 'patchRundown', start: s, end: e }]);
+  };
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    first.current?.select();
+    // Fermé d'un clic ailleurs : ce qui est écrit est gardé.
+    return () => saveRef.current();
+  }, []);
+  const field = (label: string, v: string, set: (v: string) => void, ref?: React.Ref<HTMLInputElement>) => (
+    <label>
+      {t(label)}
+      <input
+        ref={ref}
+        className="f"
+        value={v}
+        maxLength={5}
+        inputMode="numeric"
+        spellCheck={false}
+        onChange={(e) => set(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            save();
+            onClose();
+          }
+          if (e.key === 'Escape') was.current.cancel = true;
+        }}
+      />
+    </label>
+  );
+  return (
+    <Pop anchor={anchor} width={224} className="hr" onClose={onClose}>
+      {field('Start', a, setA, first)}
+      {field('End', b, setB)}
+    </Pop>
+  );
+}
+
 export function RundownHead({ view }: { view: DeskView }) {
   const rd = useLive((s) => s.rd)!;
   const stories = useLive((s) => s.stories);
@@ -98,7 +241,11 @@ export function RundownHead({ view }: { view: DeskView }) {
   const people = useDirectory((x) => x.people);
   const show = useShow();
   const { prev, next } = useSiblings(rd);
-  const [dialog, setDialog] = useState<null | { kind: 'new' | 'edit' | 'template'; from?: string }>(null);
+  const [dialog, setDialog] = useState<null | { kind: 'new' | 'template'; from?: string }>(null);
+  const [cal, setCal] = useState(false);
+  const [hours, setHours] = useState(false);
+  const calRef = useRef<HTMLButtonElement>(null);
+  const hoursRef = useRef<HTMLButtonElement>(null);
   const [copy, setCopy] = useState<string[] | null>(null);
   const [hist, setHist] = useState(false);
   const [media, setMedia] = useState(false);
@@ -117,7 +264,6 @@ export function RundownHead({ view }: { view: DeskView }) {
   const sent = !!(rd.mos && rd.sentAt);
   const presenters = rd.presenters ?? [];
   const setPresenters = (v: string[]) => void send([{ op: 'patchRundown', presenters: v }]);
-  const edit = build ? () => setDialog({ kind: 'edit' }) : undefined;
   const roomMenu = (e: React.MouseEvent) => {
     const items: MenuEntry[] = ['', ...new Set([...rooms, rd.room ?? ''].filter(Boolean))].map((r) => ({
       label: r || '—',
@@ -158,9 +304,7 @@ export function RundownHead({ view }: { view: DeskView }) {
               <LayoutTemplate size={15} />
             </span>
           )}
-          <button type="button" className="name" title={t('Name and times')} disabled={!edit} onClick={edit}>
-            {rd.name}
-          </button>
+          <NameEdit rd={rd} write={build} />
           {rd.template && <Badge>{t('TEMPLATE')}</Badge>}
         </div>
         {!rd.template && (
@@ -168,16 +312,16 @@ export function RundownHead({ view }: { view: DeskView }) {
             <button type="button" className="nr-ib" title={t('Previous')} disabled={!prev} onClick={() => prev && void open(prev.id)}>
               <ChevronLeft size={15} />
             </button>
-            <button type="button" className="nr-chip2" disabled={!edit} onClick={edit}>
-              <CalendarDays size={13} /> {dayLabel(rd.day, locale())}
+            <button ref={calRef} type="button" className={`nr-chip2${cal ? ' open' : ''}`} title={t('Day')} disabled={!build} onClick={() => setCal(!cal)}>
+              {dayLabel(rd.day, locale(), false)}
             </button>
             <button type="button" className="nr-ib" title={t('Next')} disabled={!next} onClick={() => next && void open(next.id)}>
               <ChevronRight size={15} />
             </button>
           </div>
         )}
-        <button type="button" className="nr-chip2 mono" title={t('Name and times')} disabled={!edit} onClick={edit}>
-          <Clock4 size={13} /> {hm(rd.start)}–{hm(rd.end)}
+        <button ref={hoursRef} type="button" className={`nr-chip2 mono${hours ? ' open' : ''}`} title={t('Schedule')} disabled={!build} onClick={() => setHours(!hours)}>
+          {hm(rd.start)}–{hm(rd.end)}
         </button>
         <button type="button" className="nr-chip2" title={t('Control room')} disabled={!build || sent} onClick={roomMenu}>
           <SlidersHorizontal size={13} /> {rd.room || t('Control room')}
@@ -205,11 +349,11 @@ export function RundownHead({ view }: { view: DeskView }) {
         <div className="nr-tm">
           <div>
             {t('Planned')}
-            <b>{fmt(planned)}</b>
+            <b>{dur3(planned)}</b>
           </div>
           <div>
             {t('Est.')}
-            <b>{fmt(total)}</b>
+            <b>{dur3(total)}</b>
           </div>
           {rd.air ? (
             <LiveEnd rd={rd} stories={stories} rate={rate} />
@@ -217,7 +361,7 @@ export function RundownHead({ view }: { view: DeskView }) {
             <>
               <div>
                 {t('Over/under')}
-                <b className={gapCls(diff)}>{fmt(diff, true)}</b>
+                <b className={gapCls(diff)}>{dur3(diff, true)}</b>
               </div>
               <div>
                 {t('Ends')}
@@ -298,7 +442,19 @@ export function RundownHead({ view }: { view: DeskView }) {
           onClose={() => setPres(false)}
         />
       )}
-      {dialog && <RundownDialog edit={dialog.kind === 'edit' ? rd : undefined} template={dialog.kind === 'template'} from={dialog.from} onClose={() => setDialog(null)} />}
+      {cal && (
+        <CalPop
+          anchor={calRef.current}
+          day={rd.day}
+          onPick={(d) => {
+            setCal(false);
+            if (d !== rd.day) void send([{ op: 'patchRundown', day: d }]);
+          }}
+          onClose={() => setCal(false)}
+        />
+      )}
+      {hours && <HoursPop anchor={hoursRef.current} rd={rd} onClose={() => setHours(false)} />}
+      {dialog && <RundownDialog template={dialog.kind === 'template'} from={dialog.from} onClose={() => setDialog(null)} />}
       {copy && <CopyDialog ids={copy} onClose={() => setCopy(null)} />}
       {hist && <HistoryDialog title={rd.name} onClose={() => setHist(false)} />}
       {paper && <Paper rd={rd} stories={stories} onClose={() => setPaper(false)} />}

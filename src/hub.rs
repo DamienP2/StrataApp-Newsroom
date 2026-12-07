@@ -317,7 +317,6 @@ impl Hub {
         self.inner.lock().unwrap().store.list(from).map_err(db)
     }
 
-    #[cfg(test)]
     pub fn doc(&self, id: &str) -> ApiResult<Doc> {
         Ok(self.inner.lock().unwrap().doc(id)?.clone())
     }

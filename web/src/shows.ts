@@ -18,6 +18,8 @@ export interface Show {
   players: string[];
   /** Les rédacteurs en chef : eux seuls valident les sujets. */
   chiefs?: string[];
+  /** Une playlist Graphics par page (sinon une seule). */
+  gfxPages?: boolean;
 }
 
 export const useShows = create<{ list: Show[] }>(() => ({ list: [] }));

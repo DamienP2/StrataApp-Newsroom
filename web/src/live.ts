@@ -113,6 +113,7 @@ export interface Rundown {
   show?: string;
   /** Envoyé en régie : quand (ms ; 0 : pas envoyé) et par qui. */
   sentAt?: number;
+  /** Une playlist Graphics par page (conducteurs d'avant, sans émission). */
   gfxPages?: boolean;
   sentBy?: string;
 }
@@ -156,7 +157,7 @@ export type Op =
   | { op: 'setElement'; story: string; block: string; slug: string; secs: number; source?: string; channel?: string; end?: string }
   | { op: 'trimMos'; story: string; block: string; edStart: number; edDur: number }
   | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean; presenters?: string[]; room?: string; show?: string }
-  | { op: 'sendRoom'; room?: string; gfxPages?: boolean }
+  | { op: 'sendRoom'; room?: string }
   | { op: 'airStart' }
   | { op: 'airNext' }
   | { op: 'airSet'; story: string }
