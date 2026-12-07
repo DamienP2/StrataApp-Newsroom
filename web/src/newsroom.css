@@ -385,7 +385,8 @@ button.nr-chip { cursor: pointer; } button.nr-chip:hover:not(:disabled) { color:
 .nr-prail button .st-dot { position: absolute; right: 4px; bottom: 4px; width: 6px; height: 6px; }
 .nr-pmain .nr-search { margin: 6px 10px 4px; height: 32px; }
 .nr-pfilter { padding: 4px 10px 2px; }
-.nr-pmain .nr-pbody { flex: 1; overflow: auto; padding: 8px 10px 12px; display: grid; gap: 8px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+/* max-content : une carte (overflow: hidden) garde sa hauteur ; la liste défile. */
+.nr-pmain .nr-pbody { flex: 1; overflow: auto; padding: 8px 10px 12px; display: grid; gap: 8px; align-content: start; grid-auto-rows: max-content; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .nr-pmain .nr-pbody.rows { grid-template-columns: 1fr; }
 .nr-pmain .nr-pbody.frame { display: flex; padding: 0; }
 .nr-pbody .nr-card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); overflow: hidden; cursor: grab; display: flex; flex-direction: column; gap: 0; text-align: left; padding: 0; color: inherit; font: inherit; }
