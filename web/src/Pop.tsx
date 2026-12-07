@@ -1,4 +1,5 @@
 // Les fenêtres flottantes : posées sous ce qui les ouvre, fermées d'un clic ailleurs ou par Échap.
+// Une fenêtre ouverte depuis une autre (le calendrier de la fiche) se ferme seule la première.
 // Le choix de personnes (présentateurs, affectés) : une recherche, puis des groupes.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -6,7 +7,7 @@ import { Check, Minus, Plus, Search } from 'lucide-react';
 import { t } from '@strata/ui';
 import { Avatar } from './parts';
 
-export function Pop({ anchor, align = 'left', width, onClose, children, className }: { anchor: HTMLElement | null; align?: 'left' | 'right'; width: number; onClose: () => void; children: ReactNode; className?: string }) {
+export function Pop({ anchor, align = 'left', width, gap = 6, onClose, children, className }: { anchor: HTMLElement | null; align?: 'left' | 'right'; width: number; gap?: number; onClose: () => void; children: ReactNode; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const close = useRef(onClose);
@@ -17,8 +18,8 @@ export function Pop({ anchor, align = 'left', width, onClose, children, classNam
       const r = anchor.getBoundingClientRect();
       const h = ref.current?.offsetHeight ?? 0;
       const left = Math.max(8, Math.min(align === 'left' ? r.left : r.right - width, innerWidth - width - 8));
-      let top = r.bottom + 6;
-      if (top + h > innerHeight - 8 && r.top - h - 6 > 8) top = r.top - h - 6;
+      let top = r.bottom + gap;
+      if (top + h > innerHeight - 8 && r.top - h - gap > 8) top = r.top - h - gap;
       setPos({ left, top });
     };
     place();
@@ -28,14 +29,18 @@ export function Pop({ anchor, align = 'left', width, onClose, children, classNam
       removeEventListener('resize', place);
       removeEventListener('scroll', place, true);
     };
-  }, [anchor, align, width]);
+  }, [anchor, align, width, gap]);
   useEffect(() => {
     const down = (e: PointerEvent) => {
       const el = e.target as Node;
-      if (ref.current?.contains(el) || anchor?.contains(el) || (el as HTMLElement).closest?.('.st-ctx-menu, .st-dd-list, .st-modal')) return;
+      if (ref.current?.contains(el) || anchor?.contains(el) || (el as HTMLElement).closest?.('.st-ctx-menu, .st-dd-list, .st-modal, .nr-pop')) return;
       close.current();
     };
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && close.current();
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const all = document.querySelectorAll('.nr-pop');
+      if (all[all.length - 1] === ref.current) close.current();
+    };
     addEventListener('pointerdown', down, true);
     addEventListener('keydown', key);
     return () => {

@@ -1,10 +1,12 @@
-// L'en-tête du conducteur, sur toute la largeur. En haut : la grille, l'émission, l'édition
-// d'avant et d'après, l'horaire, la régie, les présentateurs, le minutage, l'antenne, l'envoi.
-// Dessous : l'affichage (éléments pas prêts, suivre l'antenne, taille du texte) puis les actions.
+// L'en-tête du conducteur, sur toute la largeur et une ligne : la grille, le logo de l'émission
+// (il ouvre la fiche : nom, date, horaire, régie, présentateurs, actions), le nom, le minutage,
+// l'antenne, l'envoi. La barre d'outils du conducteur (affichage, médias, exports) est au-dessus
+// du tableau.
 import { useEffect, useRef, useState } from 'react';
 import {
   ALargeSmall,
   AlertTriangle,
+  Calendar,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -52,8 +54,32 @@ export interface DeskView {
 /** Un élément pas prêt : à fournir, ou que son appareil dit pas prêt ou en erreur. */
 export const hasPending = (s: Story) => s.blocks.some((b) => !!b.mos && (!b.mos.mosId || ['NOT READY', 'ERROR'].includes(b.mos.status.toUpperCase())));
 
+/** Le minutage, sans cadre : la fin, puis le prévu, le réel et l'écart. */
+function Clock({ end, planned, total, diff }: { end: number; planned: number; total: number; diff: number }) {
+  return (
+    <div className="nr-clk">
+      <div className="fin">
+        <span>{t('Ends')}</span>
+        <b>{hms(end)}</b>
+      </div>
+      <div>
+        <span>{t('Planned')}</span>
+        <b>{dur3(planned)}</b>
+      </div>
+      <div>
+        <span>{t('Est.')}</span>
+        <b>{dur3(total)}</b>
+      </div>
+      <div>
+        <span>{t('Over/under')}</span>
+        <b className={gapCls(diff)}>{dur3(diff, true)}</b>
+      </div>
+    </div>
+  );
+}
+
 /** À l'antenne, la fin et l'écart d'après l'heure : le reste du sujet en cours puis les suivants. */
-function LiveEnd({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: number }) {
+function LiveClock({ rd, stories, rate, planned, total }: { rd: Rundown; stories: Story[]; rate: number; planned: number; total: number }) {
   const now = useServerNow(1000);
   const air = rd.air!;
   const cur = stories.find((x) => x.id === air.story && onAir(x));
@@ -62,19 +88,7 @@ function LiveEnd({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: n
   const rest = Math.max(0, (cur ? est(cur, rate) : 0) - (now - air.since) / 1000) + after.slice(j + 1).reduce((n, s) => n + est(s, rate), 0);
   let end = daySecs(now) + rest;
   if (end < rd.start - 43200) end += 86400;
-  const diff = end - rd.end;
-  return (
-    <>
-      <div>
-        {t('Over/under')}
-        <b className={gapCls(diff)}>{dur3(diff, true)}</b>
-      </div>
-      <div>
-        {t('Ends')}
-        <b>{hms(end)}</b>
-      </div>
-    </>
-  );
+  return <Clock end={end} planned={planned} total={total} diff={end - rd.end} />;
 }
 
 /** L'édition d'avant et d'après de la même émission (sinon du même nom). */
@@ -174,18 +188,74 @@ function CalPop({ anchor, day, onPick, onClose }: { anchor: HTMLElement | null; 
   );
 }
 
+/** Un champ de la fiche : gardé en le quittant ou en fermant la fiche, Échap l'annule. Gardé
+ * seulement dans le conducteur où il a été écrit. */
+function useKeep(save: () => void) {
+  const id = useLive((s) => s.rd?.id);
+  const keep = useRef(save);
+  keep.current = save;
+  useEffect(
+    () => () => {
+      if (useLive.getState().rd?.id === id) keep.current();
+    },
+    [id],
+  );
+}
+
+/** Le nom, dans la fiche. */
+function FicheName({ rd, write }: { rd: Rundown; write: boolean }) {
+  const [v, setV] = useState(rd.name);
+  const cur = useRef({ v, cancel: false, was: rd.name });
+  cur.current.v = v;
+  useEffect(() => {
+    if (document.activeElement?.closest('.nr-pop.fiche .f-h')) return;
+    setV(rd.name);
+    cur.current.was = rd.name;
+  }, [rd.name]);
+  const save = () => {
+    const n = cur.current.v.trim();
+    if (cur.current.cancel || !n || n === cur.current.was) {
+      cur.current.cancel = false;
+      setV(cur.current.was);
+      return;
+    }
+    cur.current.was = n;
+    void send([{ op: 'patchRundown', name: n }]);
+  };
+  useKeep(save);
+  return (
+    <input
+      value={v}
+      readOnly={!write}
+      spellCheck={false}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') cur.current.cancel = true;
+      }}
+    />
+  );
+}
+
 /** L'horaire de l'édition : début et fin. */
-function HoursPop({ anchor, rd, onClose }: { anchor: HTMLElement | null; rd: Rundown; onClose: () => void }) {
+function FicheHours({ rd, write }: { rd: Rundown; write: boolean }) {
   const [a, setA] = useState(hm(rd.start));
   const [b, setB] = useState(hm(rd.end));
-  const first = useRef<HTMLInputElement>(null);
   const was = useRef({ start: rd.start, end: rd.end, cancel: false });
   const cur = useRef({ a, b });
   cur.current = { a, b };
+  useEffect(() => {
+    if (document.activeElement?.closest('.nr-pop.fiche .hrs')) return;
+    was.current = { start: rd.start, end: rd.end, cancel: false };
+    setA(hm(rd.start));
+    setB(hm(rd.end));
+  }, [rd.start, rd.end]);
   const save = () => {
     const s = parseHm(cur.current.a);
     const e0 = parseHm(cur.current.b);
     if (s === null || e0 === null || was.current.cancel) {
+      was.current.cancel = false;
       setA(hm(was.current.start));
       setB(hm(was.current.end));
       return;
@@ -195,74 +265,54 @@ function HoursPop({ anchor, rd, onClose }: { anchor: HTMLElement | null; rd: Run
     was.current = { start: s, end: e, cancel: false };
     void send([{ op: 'patchRundown', start: s, end: e }]);
   };
-  const saveRef = useRef(save);
-  saveRef.current = save;
-  useEffect(() => {
-    first.current?.select();
-    // Fermé d'un clic ailleurs : ce qui est écrit est gardé.
-    return () => saveRef.current();
-  }, []);
-  const field = (label: string, v: string, set: (v: string) => void, ref?: React.Ref<HTMLInputElement>) => (
-    <label>
-      {t(label)}
-      <input
-        ref={ref}
-        className="f"
-        value={v}
-        maxLength={5}
-        inputMode="numeric"
-        spellCheck={false}
-        onChange={(e) => set(e.target.value)}
-        onBlur={save}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            save();
-            onClose();
-          }
-          if (e.key === 'Escape') was.current.cancel = true;
-        }}
-      />
-    </label>
+  useKeep(save);
+  const field = (label: string, v: string, set: (v: string) => void) => (
+    <input
+      className="t"
+      value={v}
+      title={t(label)}
+      aria-label={t(label)}
+      maxLength={5}
+      inputMode="numeric"
+      spellCheck={false}
+      readOnly={!write}
+      onChange={(e) => set(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') was.current.cancel = true;
+      }}
+    />
   );
   return (
-    <Pop anchor={anchor} width={224} className="hr" onClose={onClose}>
-      {field('Start', a, setA, first)}
+    <div className="v hrs">
+      {field('Start', a, setA)}
+      <span className="d">–</span>
       {field('End', b, setB)}
-    </Pop>
+    </div>
   );
 }
 
-export function RundownHead({ view }: { view: DeskView }) {
+/** La fiche du conducteur, ouverte par le logo de l'émission. */
+function Fiche({ anchor, onClose }: { anchor: HTMLElement | null; onClose: () => void }) {
   const rd = useLive((s) => s.rd)!;
   const stories = useLive((s) => s.stories);
-  const rate = useLive((s) => s.settings.readRate);
   const rooms = roomNames(useLive((s) => s.settings));
   const people = useDirectory((x) => x.people);
   const show = useShow();
   const { prev, next } = useSiblings(rd);
-  const [dialog, setDialog] = useState<null | { kind: 'new' | 'template'; from?: string }>(null);
   const [cal, setCal] = useState(false);
-  const [hours, setHours] = useState(false);
-  const calRef = useRef<HTMLButtonElement>(null);
-  const hoursRef = useRef<HTMLButtonElement>(null);
-  const [copy, setCopy] = useState<string[] | null>(null);
-  const [hist, setHist] = useState(false);
-  const [media, setMedia] = useState(false);
-  const [paper, setPaper] = useState(false);
   const [pres, setPres] = useState(false);
-  const presRef = useRef<HTMLDivElement>(null);
+  const [dialog, setDialog] = useState<null | 'dup' | 'template' | 'copy' | 'hist'>(null);
+  const calRef = useRef<HTMLButtonElement>(null);
+  const presRef = useRef<HTMLButtonElement>(null);
   useEffect(watchDirectory, []);
   const build = can('newsroom.rundown');
   const manage = can('newsroom.manage');
-  const ready = stories.filter((x) => !x.prep);
-  const counted = ready.filter(timed);
-  const planned = counted.reduce((n, s) => n + s.plan, 0);
-  const total = counted.reduce((n, s) => n + est(s, rate), 0);
-  const diff = total - (rd.end - rd.start);
-  const todoCount = ready.filter((x) => !x.brk && hasPending(x)).length;
   const sent = !!(rd.mos && rd.sentAt);
   const presenters = rd.presenters ?? [];
   const setPresenters = (v: string[]) => void send([{ op: 'patchRundown', presenters: v }]);
+  const storyIds = stories.filter((x) => !x.prep && !x.brk).map((x) => x.id);
   const roomMenu = (e: React.MouseEvent) => {
     const items: MenuEntry[] = ['', ...new Set([...rooms, rd.room ?? ''].filter(Boolean))].map((r) => ({
       label: r || '—',
@@ -279,155 +329,91 @@ export function RundownHead({ view }: { view: DeskView }) {
     .sort((a, b) => Number(b.role === 'presenter') - Number(a.role === 'presenter') || a.name.localeCompare(b.name))
     .map((p) => ({ name: p.name, note: p.title || undefined }));
   const remove = async () => {
+    onClose();
     if (!(await confirmDialog({ title: t('Delete {name}?', { name: rd.name }), confirm: t('Delete'), danger: true }))) return;
     await api('DELETE', `/api/rundowns/${rd.id}`).catch(() => undefined);
     await open(null);
   };
-  const storyIds = ready.filter((x) => !x.brk).map((x) => x.id);
-  const sizes = [
-    ['', 'Normal', 12],
-    ['l', 'Large', 13.5],
-    ['xl', 'Very large', 15],
-  ] as const;
+  const act = (Icon: typeof Copy, label: string, onClick: () => void, opts: { off?: boolean; cls?: string } = {}) => (
+    <button type="button" className={`fa${opts.cls ? ` ${opts.cls}` : ''}`} disabled={opts.off} onClick={onClick}>
+      <Icon size={14} />
+      <span>{label}</span>
+    </button>
+  );
+  const day = (() => {
+    const [y, m, d] = rd.day.split('-').map(Number);
+    return y && m && d ? new Date(y, m - 1, d).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : rd.day;
+  })();
   return (
-    <div className="nr-ph">
-      <div className="nr-ph1">
-        <button type="button" className="nr-ib b" title={t('Rundowns')} onClick={() => void open(null)}>
-          <LayoutGrid size={16} />
-        </button>
-        <div className="id">
-          {show ? (
-            <ShowLogo show={show} size={30} />
-          ) : (
-            <span className="nr-logo ico" style={{ width: 30, height: 30, borderRadius: 7 }}>
-              <LayoutTemplate size={15} />
-            </span>
-          )}
-          <NameEdit rd={rd} write={build} />
-          {rd.template && <Badge>{t('TEMPLATE')}</Badge>}
-        </div>
-        {!rd.template && (
-          <div className="date">
-            <button type="button" className="nr-ib" title={t('Previous')} disabled={!prev} onClick={() => prev && void open(prev.id)}>
-              <ChevronLeft size={15} />
-            </button>
-            <button ref={calRef} type="button" className={`nr-chip2${cal ? ' open' : ''}`} title={t('Day')} disabled={!build} onClick={() => setCal(!cal)}>
-              {dayLabel(rd.day, locale(), false)}
-            </button>
-            <button type="button" className="nr-ib" title={t('Next')} disabled={!next} onClick={() => next && void open(next.id)}>
-              <ChevronRight size={15} />
-            </button>
+    <>
+      {!dialog && (
+        <Pop anchor={anchor} width={400} gap={16} className="fiche" onClose={onClose}>
+          <div className="f-h">
+            <Logo show={show} />
+            <FicheName key={rd.id} rd={rd} write={build} />
           </div>
-        )}
-        <button ref={hoursRef} type="button" className={`nr-chip2 mono${hours ? ' open' : ''}`} title={t('Schedule')} disabled={!build} onClick={() => setHours(!hours)}>
-          {hm(rd.start)}–{hm(rd.end)}
-        </button>
-        <button type="button" className="nr-chip2" title={t('Control room')} disabled={!build || sent} onClick={roomMenu}>
-          <SlidersHorizontal size={13} /> {rd.room || t('Control room')}
-          {build && !sent && <ChevronDown size={13} className="cv" />}
-        </button>
-        <div ref={presRef} className={`nr-grp${pres ? ' open' : ''}${presenters.length > 2 ? ' many' : ''}`} title={t('Presenters')}>
-          {presenters.map((n) => (
-            <span key={n} className="nr-pp" title={n}>
-              <Avatar id={n} name={n} size={20} />
-              <span className="nm">{abbr(n)}</span>
+          <div className="f-g">
+            {!rd.template && (
+              <>
+                <span className="l">{t('Date')}</span>
+                <div className="v">
+                  <button ref={calRef} type="button" className={`nr-chip2${cal ? ' open' : ''}`} title={t('Day')} disabled={!build} onClick={() => setCal(!cal)}>
+                    <Calendar size={14} />
+                    {day}
+                  </button>
+                  <button type="button" className="nr-ib" title={t('Previous')} disabled={!prev} onClick={() => prev && void open(prev.id)}>
+                    <ChevronLeft size={15} />
+                  </button>
+                  <button type="button" className="nr-ib" title={t('Next')} disabled={!next} onClick={() => next && void open(next.id)}>
+                    <ChevronRight size={15} />
+                  </button>
+                </div>
+              </>
+            )}
+            <span className="l">{t('Schedule')}</span>
+            <FicheHours key={rd.id} rd={rd} write={build} />
+            <span className="l">{t('Control room')}</span>
+            <div className="v">
+              <button type="button" className="nr-chip2" title={t('Control room')} disabled={!build || sent} onClick={roomMenu}>
+                <SlidersHorizontal size={13} /> {rd.room || '—'}
+                {build && !sent && <ChevronDown size={13} className="cv" />}
+              </button>
+            </div>
+            <span className="l">{t('Presentation')}</span>
+            <div className="v pps">
+              {presenters.map((n) => (
+                <span key={n} className="nr-pp" title={n}>
+                  <Avatar id={n} name={n} size={20} />
+                  <span className="nm">{abbr(n)}</span>
+                  {build && (
+                    <button type="button" className="x" title={t('Remove')} onClick={() => setPresenters(presenters.filter((x) => x !== n))}>
+                      <X size={12} />
+                    </button>
+                  )}
+                </span>
+              ))}
               {build && (
-                <button type="button" className="x" title={t('Remove')} onClick={() => setPresenters(presenters.filter((x) => x !== n))}>
-                  <X size={12} />
+                <button ref={presRef} type="button" className={`add${pres ? ' on' : ''}`} title={t('Add')} onClick={() => setPres(!pres)}>
+                  <Plus size={13} />
                 </button>
               )}
-            </span>
-          ))}
-          {build && (
-            <button type="button" className="add" title={t('Add')} onClick={() => setPres(!pres)}>
-              <Plus size={13} />
-            </button>
-          )}
-        </div>
-        <div className="nr-tm">
-          <div>
-            {t('Planned')}
-            <b>{dur3(planned)}</b>
+            </div>
           </div>
-          <div>
-            {t('Est.')}
-            <b>{dur3(total)}</b>
+          <div className="f-a">
+            {act(HistoryIcon, t('History'), () => setDialog('hist'))}
+            {manage && act(Copy, t('Duplicate'), () => setDialog('dup'))}
+            {build && act(CopyPlus, t('Copy the stories to…'), () => setDialog('copy'), { off: !storyIds.length })}
+            {manage && !rd.template && act(LayoutTemplate, t('Save as a template'), () => setDialog('template'))}
+            {manage && (
+              <>
+                <span className="sp" />
+                {act(Trash2, t('Delete'), () => void remove(), { cls: 'dg' })}
+              </>
+            )}
           </div>
-          {rd.air ? (
-            <LiveEnd rd={rd} stories={stories} rate={rate} />
-          ) : (
-            <>
-              <div>
-                {t('Over/under')}
-                <b className={gapCls(diff)}>{dur3(diff, true)}</b>
-              </div>
-              <div>
-                {t('Ends')}
-                <b>{hms(rd.start + total)}</b>
-              </div>
-            </>
-          )}
-        </div>
-        {!rd.template && can('newsroom.air') && (
-          <button type="button" className={`nr-air${rd.air ? ' on' : ''}`} onClick={() => void send([{ op: rd.air ? 'airStop' : 'airStart' }])}>
-            {rd.air ? <Square size={13} /> : <CircleDot size={14} />} <span className="lb">{rd.air ? t('End of broadcast') : t('Go on air')}</span>
-          </button>
-        )}
-        {!rd.template && <SendButton rd={rd} stories={stories} />}
-      </div>
-      <div className="nr-ph2">
-        <button type="button" className={`nr-tg${view.todoOnly ? ' on' : ''}`} title={t('Items not ready')} disabled={!todoCount && !view.todoOnly} onClick={() => view.setTodoOnly(!view.todoOnly)}>
-          <AlertTriangle size={13} /> {todoCount}
-        </button>
-        {!rd.template && (
-          <button type="button" className={`nr-tg${view.follow ? ' on' : ''}`} onClick={() => view.setFollow(!view.follow)}>
-            <LocateFixed size={13} /> {t('Follow the air')}
-          </button>
-        )}
-        <div className="nr-seg" title={t('Text size')}>
-          <ALargeSmall size={14} />
-          {sizes.map(([v, label, px]) => (
-            <button key={v} type="button" className={view.size === v ? 'on' : ''} style={{ fontSize: px }} title={t(label)} onClick={() => view.setSize(v)}>
-              A
-            </button>
-          ))}
-        </div>
-        <span className="st-spacer" />
-        <button type="button" className="nr-tg" onClick={() => setMedia(true)}>
-          <Film size={13} /> {t('Media')}
-        </button>
-        <button type="button" className="nr-tg" title={t('Print')} onClick={() => setPaper(true)}>
-          <Printer size={13} /> PDF
-        </button>
-        <button type="button" className="nr-tg" title={t('Export XML')} onClick={() => exportXml(rd, stories)}>
-          <FileCode size={13} /> XML
-        </button>
-        <span className="nr-vsep" />
-        <button type="button" className="nr-ib" title={t('History')} onClick={() => setHist(true)}>
-          <HistoryIcon size={15} />
-        </button>
-        {manage && (
-          <button type="button" className="nr-ib" title={t('Duplicate')} onClick={() => setDialog({ kind: 'new', from: rd.id })}>
-            <Copy size={15} />
-          </button>
-        )}
-        {build && (
-          <button type="button" className="nr-ib" title={t('Copy the stories to…')} disabled={!storyIds.length} onClick={() => setCopy(storyIds)}>
-            <CopyPlus size={15} />
-          </button>
-        )}
-        {manage && !rd.template && (
-          <button type="button" className="nr-ib" title={t('Save as a template')} onClick={() => setDialog({ kind: 'template', from: rd.id })}>
-            <LayoutTemplate size={15} />
-          </button>
-        )}
-        {manage && (
-          <button type="button" className="nr-ib" title={rd.template ? t('Delete this template') : t('Delete this rundown')} onClick={() => void remove()}>
-            <Trash2 size={15} />
-          </button>
-        )}
-      </div>
-      {pres && (
+        </Pop>
+      )}
+      {pres && !dialog && (
         <PeoplePop
           anchor={presRef.current}
           groups={[
@@ -440,7 +426,7 @@ export function RundownHead({ view }: { view: DeskView }) {
           onClose={() => setPres(false)}
         />
       )}
-      {cal && (
+      {cal && !dialog && (
         <CalPop
           anchor={calRef.current}
           day={rd.day}
@@ -451,10 +437,110 @@ export function RundownHead({ view }: { view: DeskView }) {
           onClose={() => setCal(false)}
         />
       )}
-      {hours && <HoursPop anchor={hoursRef.current} rd={rd} onClose={() => setHours(false)} />}
-      {dialog && <RundownDialog template={dialog.kind === 'template'} from={dialog.from} onClose={() => setDialog(null)} />}
-      {copy && <CopyDialog ids={copy} onClose={() => setCopy(null)} />}
-      {hist && <HistoryDialog title={rd.name} onClose={() => setHist(false)} />}
+      {(dialog === 'dup' || dialog === 'template') && <RundownDialog template={dialog === 'template'} from={rd.id} onClose={onClose} />}
+      {dialog === 'copy' && <CopyDialog ids={storyIds} onClose={onClose} />}
+      {dialog === 'hist' && <HistoryDialog title={rd.name} onClose={onClose} />}
+    </>
+  );
+}
+
+/** Le logo de l'émission (un modèle sans émission : son icône). */
+function Logo({ show }: { show: ReturnType<typeof useShow> }) {
+  return show ? (
+    <ShowLogo show={show} size={40} />
+  ) : (
+    <span className="nr-logo ico" style={{ width: 40, height: 40, borderRadius: 9 }}>
+      <LayoutTemplate size={18} />
+    </span>
+  );
+}
+
+export function RundownHead() {
+  const rd = useLive((s) => s.rd)!;
+  const stories = useLive((s) => s.stories);
+  const rate = useLive((s) => s.settings.readRate);
+  const show = useShow();
+  const [fiche, setFiche] = useState(false);
+  const logoRef = useRef<HTMLButtonElement>(null);
+  const build = can('newsroom.rundown');
+  const counted = stories.filter((x) => !x.prep).filter(timed);
+  const planned = counted.reduce((n, s) => n + s.plan, 0);
+  const total = counted.reduce((n, s) => n + est(s, rate), 0);
+  const sub = [!rd.template && dayLabel(rd.day, locale(), false), `${hm(rd.start)}–${hm(rd.end)}`, rd.room].filter(Boolean).join(' · ');
+  return (
+    <div className="nr-ph">
+      <div className="nr-ph1">
+        <button type="button" className="nr-ib b" title={t('Rundowns')} onClick={() => void open(null)}>
+          <LayoutGrid size={16} />
+        </button>
+        <button ref={logoRef} type="button" className={`nr-lgb${fiche ? ' on' : ''}`} title={t('Sheet')} aria-expanded={fiche} onClick={() => setFiche(!fiche)}>
+          <Logo show={show} />
+          <span className="cb">
+            <ChevronDown size={10} />
+          </span>
+        </button>
+        <div className="idt">
+          <div className="l1">
+            <NameEdit rd={rd} write={build} />
+            {rd.template && <Badge>{t('TEMPLATE')}</Badge>}
+          </div>
+          <span className="sub">{sub}</span>
+        </div>
+        <span className="st-spacer" />
+        {rd.air ? <LiveClock rd={rd} stories={stories} rate={rate} planned={planned} total={total} /> : <Clock end={rd.start + total} planned={planned} total={total} diff={total - (rd.end - rd.start)} />}
+        {!rd.template && can('newsroom.air') && (
+          <button type="button" className={`nr-air${rd.air ? ' on' : ''}`} onClick={() => void send([{ op: rd.air ? 'airStop' : 'airStart' }])}>
+            {rd.air ? <Square size={13} /> : <CircleDot size={14} />} <span className="lb">{rd.air ? t('End of broadcast') : t('Go on air')}</span>
+          </button>
+        )}
+        {!rd.template && <SendButton rd={rd} stories={stories} />}
+      </div>
+      {fiche && <Fiche anchor={logoRef.current} onClose={() => setFiche(false)} />}
+    </div>
+  );
+}
+
+/** La barre d'outils du conducteur, au-dessus du tableau : l'affichage, puis les médias et les exports. */
+export function RundownTools({ view }: { view: DeskView }) {
+  const rd = useLive((s) => s.rd)!;
+  const stories = useLive((s) => s.stories);
+  const [media, setMedia] = useState(false);
+  const [paper, setPaper] = useState(false);
+  const ready = stories.filter((x) => !x.prep);
+  const todoCount = ready.filter((x) => !x.brk && hasPending(x)).length;
+  const sizes = [
+    ['', 'Normal', 12],
+    ['l', 'Large', 13.5],
+    ['xl', 'Very large', 15],
+  ] as const;
+  return (
+    <div className="nr-tools">
+      <button type="button" className={`nr-tg${view.todoOnly ? ' on' : ''}`} title={t('Items not ready')} disabled={!todoCount && !view.todoOnly} onClick={() => view.setTodoOnly(!view.todoOnly)}>
+        <AlertTriangle size={13} /> {todoCount}
+      </button>
+      {!rd.template && (
+        <button type="button" className={`nr-tg${view.follow ? ' on' : ''}`} onClick={() => view.setFollow(!view.follow)}>
+          <LocateFixed size={13} /> {t('Follow the air')}
+        </button>
+      )}
+      <div className="nr-seg" title={t('Text size')}>
+        <ALargeSmall size={14} />
+        {sizes.map(([v, label, px]) => (
+          <button key={v} type="button" className={view.size === v ? 'on' : ''} style={{ fontSize: px }} title={t(label)} onClick={() => view.setSize(v)}>
+            A
+          </button>
+        ))}
+      </div>
+      <span className="st-spacer" />
+      <button type="button" className="nr-tg" onClick={() => setMedia(true)}>
+        <Film size={13} /> {t('Media')}
+      </button>
+      <button type="button" className="nr-tg" title={t('Print')} onClick={() => setPaper(true)}>
+        <Printer size={13} /> PDF
+      </button>
+      <button type="button" className="nr-tg" title={t('Export XML')} onClick={() => exportXml(rd, stories)}>
+        <FileCode size={13} /> XML
+      </button>
       {paper && <Paper rd={rd} stories={stories} onClose={() => setPaper(false)} />}
       {media && <MediaList stories={ready} onClose={() => setMedia(false)} />}
     </div>

@@ -133,7 +133,7 @@ function Desk() {
   const view = { todoOnly, setTodoOnly, size, setSize, follow, setFollow };
   return (
     <div className="nr-desk">
-      {rd && <RundownHead view={view} />}
+      {rd && <RundownHead />}
       <div ref={main} className="nr-deskrow">
         <RundownView width={rd ? wRd : undefined} view={view} />
         {rd && <Split onMove={(dx) => setWRd((w) => Math.round(Math.max(260, Math.min(room() - 320, w + dx))))} />}

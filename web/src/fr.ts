@@ -315,4 +315,7 @@ export const fr: Record<string, string> = {
   'The out point must be after the in point': 'Le point de sortie doit être après le point d’entrée',
   'Remove “{name}”?': 'Retirer « {name} » ?',
   'Sound linked to the picture': 'Son lié à l’image',
+  // 0.15.4 : la fiche du conducteur
+  'Sheet': 'Fiche',
+  'Presentation': 'Présentation',
 };

@@ -79,11 +79,13 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
   repliable) ; on y glisse un sujet, ou menu du sujet › « Mettre en préparation ».
 - Colonnes au choix (bouton en tête du tableau) : page, éléments (icônes, pâles si à fournir),
   type, présentateur, affecté, prévu, lecture, clips, réel, cumul, heure, heure à tenir.
-- En-tête du conducteur, ligne 1 : liste des conducteurs, nom, ‹ date › (édition précédente,
-  suivante), horaire, régie, présentateurs (plusieurs, « + » : ceux de l'émission puis
-  l'annuaire ; le premier est repris par les nouveaux sujets), minutage, antenne, envoi.
-  Ligne 2 : éléments pas prêts, suivre l'antenne, taille du texte, Médias, PDF, XML, historique,
-  dupliquer, copier les sujets vers…, enregistrer comme modèle, supprimer.
+- En-tête du conducteur, une ligne : liste des conducteurs, logo de l'émission (il ouvre la fiche),
+  nom (renommé sur place) avec jour, horaire et régie dessous, minutage (fin, prévu, réel, écart),
+  antenne, envoi. Fiche : nom, date (calendrier, ‹ › édition précédente, suivante), horaire,
+  régie, présentateurs (plusieurs, « + » : ceux de l'émission puis l'annuaire ; le premier est
+  repris par les nouveaux sujets), puis historique, dupliquer, copier les sujets vers…,
+  enregistrer comme modèle, supprimer. Au-dessus du tableau : éléments pas prêts, suivre
+  l'antenne, taille du texte, Médias, PDF, XML.
   `presenters` (liste) ; l'ancien `presenter` est encore lu.
 - Sujet, en-tête : titre, état (Brouillon / À relire / Validé), historique ; type, présentateur
   (parmi ceux du conducteur), affectés ; prévu, tenue, minuté, lecture / clips / réel.

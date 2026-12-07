@@ -37,7 +37,7 @@ import { can, loadList, open, roomNames, select, send, useLive, type Block, type
 import { dropItem, elKind, isItem } from './mos';
 import { Avatar, StatusBadge, itemState, useServerNow } from './parts';
 import { usePref } from './prefs';
-import { hasPending, type DeskView } from './Head';
+import { RundownTools, hasPending, type DeskView } from './Head';
 import { showOf, useShows } from './shows';
 import { actual, clipSecs, dayLabel, est, fmt, held, hm, hms, mosSecs, onAir, pages, parseDur, parseHm, speakSecs, today } from './time';
 
@@ -355,7 +355,7 @@ function OnAirBar({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: 
   );
 }
 
-export function RundownView({ width: fixed, view }: { width?: number; view: Pick<DeskView, 'todoOnly' | 'size' | 'follow'> }) {
+export function RundownView({ width: fixed, view }: { width?: number; view: DeskView }) {
   const rd = useLive((s) => s.rd);
   const stories = useLive((s) => s.stories);
   const people = useLive((s) => s.people);
@@ -655,6 +655,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Pick
   };
   return (
     <section className="nr-rd" style={fixed ? { width: fixed, flex: 'none' } : undefined}>
+      <RundownTools view={view} />
       {rd.air && <OnAirBar rd={rd} stories={stories} rate={rate} />}
       <div ref={table} className={`nr-table${size ? ` big-${size}` : ''}`}>
         <div className="nr-row h" style={grid}>
