@@ -7,10 +7,12 @@
 //!
 //! Elle s'annonce au Core (`POST /api/mos/ncs`) : il lui renvoie l'état des éléments sans réglage.
 //!
-//! Le premier appareil est le Core (son service MOS, `GET /api/mos/device`) : ce qu'il reçoit,
-//! les plugins Strata le jouent (Graphics…). Les autres (serveurs vidéo, MAM, prompteur) sont
-//! dans les réglages. Seuls les conducteurs marqués « MOS » partent, sans les pauses ni les sujets
-//! hors minutage ; à chaque appareil, ses seuls éléments.
+//! Le premier appareil est le Core (son service MOS, `GET /api/mos/device`, quand il suit cette
+//! rédaction) : ce qu'il reçoit, les plugins Strata le jouent (Graphics…). Puis ceux que le Core
+//! dit la suivre (`followers`) : les appareils dédiés des plugins de ce serveur, et les Core (ou
+//! appareils dédiés) des serveurs reliés qui l'ont choisie, sans rien saisir. Les autres (serveurs
+//! vidéo, MAM, prompteur) sont dans les réglages. Seuls les conducteurs marqués « MOS » partent,
+//! sans les pauses ni les sujets hors minutage ; à chaque appareil, ses seuls éléments.
 pub mod proto;
 
 use serde::{Deserialize, Serialize};
@@ -52,6 +54,23 @@ pub struct CoreDevice {
     pub plugins: Vec<CorePlugin>,
     /// Les plugins Strata connectés à la rédaction, avec leurs canaux.
     pub connectors: Vec<Connector>,
+    /// Les autres appareils Strata qui suivent cette rédaction (dédiés, serveurs reliés).
+    pub followers: Vec<Follower>,
+}
+
+/// Un appareil Strata qui suit cette rédaction : un appareil dédié d'un plugin de ce serveur, ou un
+/// appareil d'un serveur relié (son Core, ou un dédié), avec ses plugins HTML5.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Follower {
+    pub name: String,
+    pub mos_id: String,
+    pub host: String,
+    pub lower_port: u16,
+    pub upper_port: u16,
+    /// Le serveur relié d'où il est (vide : ce serveur).
+    pub server_name: String,
+    pub plugins: Vec<CorePlugin>,
 }
 
 /// Un plugin Strata connecté à la rédaction : ce qu'il fournit et ses canaux.
@@ -322,9 +341,10 @@ fn announce(core_url: &str, ncs_id: &str, upper_port: u16) -> bool {
         .is_ok()
 }
 
-/// Les appareils à qui parler : le Core (son MOS en marche), puis ceux des réglages.
+/// Les appareils à qui parler : le Core (son MOS en marche, s'il nous suit), ceux qui nous
+/// suivent, puis ceux des réglages. Un MOS ID déjà pris : le premier seul.
 fn targets(set: &Settings, core: Option<&CoreDevice>) -> Vec<Target> {
-    let mut out = Vec::new();
+    let mut out: Vec<Target> = Vec::new();
     if let Some(c) = core.filter(|c| c.enabled && !c.mos_id.is_empty()) {
         out.push(Target {
             name: "Core".into(),
@@ -333,6 +353,27 @@ fn targets(set: &Settings, core: Option<&CoreDevice>) -> Vec<Target> {
             lower: c.lower_port,
             upper: c.upper_port,
             core: true,
+            serves: String::new(),
+        });
+    }
+    for f in core.map(|c| c.followers.as_slice()).unwrap_or_default() {
+        if f.mos_id.is_empty() || f.host.is_empty() || out.iter().any(|t| t.mos_id == f.mos_id) {
+            if !f.mos_id.is_empty() {
+                tracing::debug!(
+                    "MOS: {} left out (MOS ID {} already taken)",
+                    f.name,
+                    f.mos_id
+                );
+            }
+            continue;
+        }
+        out.push(Target {
+            name: f.name.clone(),
+            mos_id: f.mos_id.clone(),
+            host: f.host.clone(),
+            lower: f.lower_port,
+            upper: f.upper_port,
+            core: false,
             serves: String::new(),
         });
     }
@@ -384,14 +425,23 @@ pub async fn run(app: Arc<App>) {
             let _ = tokio::task::spawn_blocking(move || announce(&url, &ncs, port)).await;
         }
         let mut allowed = Vec::new();
-        for d in set
+        // Ceux des réglages, et ceux qui nous suivent : seuls (avec cette machine) à nous parler.
+        let hosts: Vec<String> = set
             .devices
             .iter()
             .filter(|d| d.enabled && !d.host.is_empty())
-        {
+            .map(|d| d.host.clone())
+            .chain(
+                core.iter()
+                    .flat_map(|c| c.followers.iter())
+                    .map(|f| f.host.clone()),
+            )
+            .filter(|h| !h.is_empty())
+            .collect();
+        for host in hosts {
             let found = tokio::time::timeout(
                 Duration::from_secs(3),
-                tokio::net::lookup_host((d.host.as_str(), 0)),
+                tokio::net::lookup_host((host.as_str(), 0)),
             )
             .await;
             if let Ok(Ok(addrs)) = found {
@@ -1333,6 +1383,55 @@ mod tests {
     use crate::{hub::Hub, model::Op, store::Store, user::User};
     use proto::MosItem;
     use std::sync::RwLock;
+
+    #[test]
+    fn the_devices_that_follow_this_newsroom_are_targets() {
+        let json = serde_json::json!({
+            "enabled": true, "mosId": "strata.mos", "lowerPort": 10540, "upperPort": 10541,
+            "followers": [
+                {"name": "Strata Graphics", "mosId": "strata.graphics", "host": "127.0.0.1", "lowerPort": 10640, "upperPort": 10641,
+                 "plugins": [{"id": "graphics", "name": "Strata Graphics", "icon": "layers", "url": "http://x/mos/plugin?mosID=strata.graphics", "running": true}]},
+                {"name": "Strata Core · srv-a", "mosId": "srv-a.mos", "host": "srv-a.regie.fr", "lowerPort": 10540, "upperPort": 10541, "serverName": "srv-a"},
+                {"name": "Strata Core · srv-b", "mosId": "strata.mos", "host": "srv-b.regie.fr", "lowerPort": 10540, "upperPort": 10541},
+            ]
+        });
+        let core: CoreDevice = serde_json::from_value(json).unwrap();
+        assert_eq!(core.followers[1].server_name, "srv-a");
+        let set = Settings {
+            devices: vec![Device {
+                name: "Mimir".into(),
+                mos_id: "srv-a.mos".into(),
+                host: "10.0.0.5".into(),
+                lower_port: 10540,
+                upper_port: 10541,
+                enabled: true,
+                ..Device::default()
+            }],
+            ..Settings::default()
+        };
+        let t = targets(&set, Some(&core));
+        let ids: Vec<(&str, &str)> = t
+            .iter()
+            .map(|t| (t.mos_id.as_str(), t.host.as_str()))
+            .collect();
+        // Le Core, les deux qui suivent (le MOS ID du Core redonné : laissé), puis les réglages
+        // sans ce qui est déjà pris.
+        assert_eq!(
+            ids,
+            [
+                ("strata.mos", "127.0.0.1"),
+                ("strata.graphics", "127.0.0.1"),
+                ("srv-a.mos", "srv-a.regie.fr")
+            ]
+        );
+        assert!(t[1..].iter().all(|t| !t.core));
+        // Le Core qui suit une autre rédaction : ceux qui nous suivent restent.
+        let other = CoreDevice {
+            enabled: false,
+            ..core
+        };
+        assert_eq!(targets(&Settings::default(), Some(&other)).len(), 3);
+    }
 
     /// Un faux appareil MOS : il garde ce qu'il reçoit et répond comme un vrai.
     async fn fake_device(log: Arc<Mutex<Vec<String>>>) -> (u16, u16) {
