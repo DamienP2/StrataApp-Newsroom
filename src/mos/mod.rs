@@ -691,25 +691,35 @@ pub fn ro_view(
             esc(&s.slug)
         );
         for b in &s.blocks {
-            if let Some(m) = b.mos.as_ref().filter(|m| m.mos_id == mos_id) {
-                let m = &with_page(m, page);
-                // Une vidéo va à un lecteur (sans choix : le premier de la régie), jamais au canal
-                // du plugin d'où elle vient (LiveCut, MAM) ; le reste, au canal de son plugin.
-                let to = if is_video(m) {
-                    player.filter(|_| to_core).map(str::to_string)
-                } else {
-                    channel_of(&m.obj_id)
-                };
-                match to.filter(|_| m.channel.is_empty()) {
-                    Some(channel) => out.push_str(&proto::item_xml(
-                        &b.id,
-                        &proto::MosItem {
-                            channel,
-                            ..m.clone()
-                        },
-                    )),
-                    None => out.push_str(&proto::item_xml(&b.id, m)),
-                }
+            let Some(m) = b.mos.as_ref() else { continue };
+            // Une vidéo à fournir va au Core (Air la montre « non fournie ») : sans objet, avec sa
+            // durée prévue, jusqu'à ce que le vrai élément la remplace (même itemID).
+            let todo;
+            let m = if m.mos_id == mos_id {
+                m
+            } else if to_core && m.mos_id.is_empty() && m.kind == "VIDEO" {
+                todo = placeholder(m, mos_id);
+                &todo
+            } else {
+                continue;
+            };
+            let m = &with_page(m, page);
+            // Une vidéo va à un lecteur (sans choix : le premier de la régie), jamais au canal
+            // du plugin d'où elle vient (LiveCut, MAM) ; le reste, au canal de son plugin.
+            let to = if is_video(m) {
+                player.filter(|_| to_core).map(str::to_string)
+            } else {
+                channel_of(&m.obj_id)
+            };
+            match to.filter(|_| m.channel.is_empty()) {
+                Some(channel) => out.push_str(&proto::item_xml(
+                    &b.id,
+                    &proto::MosItem {
+                        channel,
+                        ..m.clone()
+                    },
+                )),
+                None => out.push_str(&proto::item_xml(&b.id, m)),
             }
         }
         out.push_str("</story>");
@@ -739,6 +749,26 @@ impl RoView {
 
     fn same_content(&self, o: &RoView) -> bool {
         self.head == o.head && self.stories == o.stories && self.sent == o.sent
+    }
+}
+
+/// Une vidéo à fournir telle que le Core la reçoit : cet appareil, pas d'objet (`<objID/>` : Air
+/// en fait une place « non fournie »), son titre, sa durée prévue, son lecteur et sa fin.
+fn placeholder(m: &proto::MosItem, mos_id: &str) -> proto::MosItem {
+    proto::MosItem {
+        slug: m.slug.clone(),
+        mos_id: mos_id.to_string(),
+        channel: m.channel.clone(),
+        dur: m.dur,
+        tb: m.tb.max(1),
+        metadata: m
+            .metadata
+            .iter()
+            .filter(|x| x.schema == crate::model::AIR_SCHEMA)
+            .cloned()
+            .collect(),
+        kind: m.kind.clone(),
+        ..proto::MosItem::default()
     }
 }
 
@@ -1955,6 +1985,80 @@ mod tests {
         };
         assert!(dev.serves("Régie A") && dev.serves("") && !dev.serves("Régie C"));
         assert!(Device::default().serves("Régie C"));
+    }
+
+    #[test]
+    fn a_video_to_supply_goes_to_the_core_then_is_replaced() {
+        let mut d = Doc::default();
+        d.rundown.id = "R".into();
+        let s = d
+            .apply(
+                Op::AddStory {
+                    after: None,
+                    brk: false,
+                    slug: "GREVE".into(),
+                    kind: String::new(),
+                    presenter: String::new(),
+                    plan: 60,
+                    text: String::new(),
+                },
+                "a",
+            )
+            .unwrap()
+            .created
+            .unwrap();
+        let add = |d: &mut Doc, kind: &str| {
+            d.apply(
+                Op::AddElement {
+                    story: s.clone(),
+                    after: None,
+                    kind: kind.into(),
+                    slug: "ITW maire".into(),
+                    secs: 25,
+                    source: String::new(),
+                    channel: String::new(),
+                    end: "LOOP".into(),
+                },
+                "a",
+            )
+            .unwrap()
+            .created
+            .unwrap()
+        };
+        let v = add(&mut d, "VIDEO");
+        add(&mut d, "CG");
+        // Au Core : la vidéo seule, son appareil, sans objet, sa durée prévue, le lecteur, sa fin.
+        let view = ro_view(&d, "strata.mos", Some(&[]), Some("A"));
+        let body = view.body("roCreate");
+        println!("roCreate (placeholder): {body}");
+        assert!(roxmltree::Document::parse(&body).is_ok());
+        let item = format!(
+            "<item><itemID>{v}</itemID><itemSlug>ITW maire</itemSlug><objID></objID><mosID>strata.mos</mosID><itemChannel>A</itemChannel><objDur>25</objDur><objTB>1</objTB><mosExternalMetadata><mosScope>PLAYLIST</mosScope><mosSchema>urn:strata:air</mosSchema><mosPayload><end>LOOP</end></mosPayload></mosExternalMetadata></item>"
+        );
+        assert!(body.contains(&item), "{body}");
+        assert_eq!(body.matches("<item>").count(), 1);
+        // Un autre appareil ne la reçoit pas.
+        let other = ro_view(&d, "other.mos", None, None);
+        assert!(!other.body("roCreate").contains("<item>"));
+        // Remplacée par la vraie vidéo : même itemID, l'objet ; un REPLACE du sujet.
+        d.apply(
+            Op::ReplaceMos {
+                story: s.clone(),
+                block: v.clone(),
+                xml: "<item><itemSlug>ITW maire</itemSlug><objID>livecut:c7</objID><mosID>strata.mos</mosID><objDur>750</objDur><objTB>25</objTB></item>".into(),
+                kind: String::new(),
+            },
+            "a",
+        )
+        .unwrap();
+        let after = ro_view(&d, "strata.mos", Some(&[]), Some("A"));
+        let msgs = unit_changes(&view, &after).unwrap();
+        println!("change (replaced): {msgs:?}");
+        assert_eq!(msgs.len(), 1);
+        assert!(msgs[0].contains("operation=\"REPLACE\""), "{}", msgs[0]);
+        assert!(msgs[0].contains(&format!("<itemID>{v}</itemID>")));
+        assert!(msgs[0].contains("<objID>livecut:c7</objID><mosID>strata.mos</mosID>"));
+        assert!(msgs[0].contains("<end>LOOP</end>"));
     }
 
     #[test]

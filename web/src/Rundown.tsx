@@ -220,19 +220,22 @@ function CopyDialog({ ids, onClose }: { ids: string[]; onClose: () => void }) {
 const NO_ITEM = { onDragOver: () => {}, onDragLeave: () => {}, onDrop: () => {} };
 
 /** Créer un conducteur, ou changer son nom et ses horaires. */
-export function RundownDialog({ edit, template: asTemplate, from: from0, onClose }: { edit?: Rundown; template?: boolean; from?: string; onClose: () => void }) {
+export function RundownDialog({ edit, template: asTemplate, from: from0, show: show0, day: day0, onClose }: { edit?: Rundown; template?: boolean; from?: string; show?: string; day?: string; onClose: () => void }) {
   const list = useLive((s) => s.list);
   const template = edit ? !!edit.template : !!asTemplate;
   const src = list.find((r) => r.id === from0);
-  const [name, setName] = useState(edit?.name ?? src?.name ?? '');
-  const [day, setDay] = useState(edit?.day ?? today());
-  const [start, setStart] = useState(hm(edit?.start ?? src?.start ?? 13 * 3600));
-  const [end, setEnd] = useState(hm(edit?.end ?? src?.end ?? 13 * 3600 + 30 * 60));
-  const [from, setFrom] = useState(from0 ?? '');
+  // Une émission donnée (la case vide de la grille) : son nom, son horaire, sa régie, son modèle.
+  const sh0 = edit ? undefined : showOf(show0);
+  const tpl0 = sh0?.template && list.some((r) => r.id === sh0.template) ? sh0.template : '';
+  const [name, setName] = useState(edit?.name ?? src?.name ?? sh0?.name ?? '');
+  const [day, setDay] = useState(edit?.day ?? day0 ?? today());
+  const [start, setStart] = useState(hm(edit?.start ?? src?.start ?? sh0?.start ?? 13 * 3600));
+  const [end, setEnd] = useState(hm(edit?.end ?? src?.end ?? sh0?.end ?? 13 * 3600 + 30 * 60));
+  const [from, setFrom] = useState(from0 ?? tpl0);
   const rooms = roomNames(useLive((x) => x.settings));
-  const [room, setRoom] = useState(edit?.room ?? '');
+  const [room, setRoom] = useState(edit?.room ?? sh0?.room ?? '');
   const shows = useShows((x) => x.list);
-  const [show, setShow] = useState(edit?.show ?? '');
+  const [show, setShow] = useState(edit?.show ?? sh0?.id ?? '');
   const pickShow = (id: string) => {
     setShow(id);
     const sh = showOf(id);

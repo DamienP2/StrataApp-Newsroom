@@ -1,13 +1,11 @@
 // Le MOS vu du navigateur : les appareils (le Core d'abord) et leurs objets, les plugins HTML5
-// (ceux des plugins Strata et ceux des réglages), l'onglet ouvert du panneau, l'élément qu'on
-// rouvre dans son plugin. Un plugin HTML5 parle par postMessage (MOS 2.8.5, « ActiveX/HTML5 ») :
+// (ceux des plugins Strata et ceux des réglages), le plugin ouvert, l'élément qu'on y rouvre. Un plugin HTML5 parle par postMessage (MOS 2.8.5, « ActiveX/HTML5 ») :
 // il demande `ncsReqAppInfo`, on répond `ncsAppInfo` ; il envoie un `ncsItem`, on le met dans le
 // sujet ; pour changer un élément, on lui envoie son `ncsItem`.
 import { create } from 'zustand';
 import { api } from './api';
 import { select, send, useLive, type Block, type ElementKind, type MosItem } from './live';
 import { elKind } from './time';
-import { getPref, setPref } from './prefs';
 
 export interface Device {
   name: string;
@@ -70,13 +68,13 @@ interface MosInfo {
 
 interface MosState {
   info: MosInfo | null;
-  /** L'onglet ouvert : `dev:<mosID>` ou `plug:<id>` ; null, panneau fermé. */
-  tab: string | null;
+  /** Le plugin HTML5 ouvert (son id) ; null : aucun. */
+  plugin: string | null;
   /** L'élément rouvert dans un plugin. */
   editing: { story: string; block: string; plugin: string } | null;
 }
 
-export const useMos = create<MosState>(() => ({ info: null, tab: getPref('panel'), editing: null }));
+export const useMos = create<MosState>(() => ({ info: null, plugin: null, editing: null }));
 
 export async function loadMos() {
   try {
@@ -86,9 +84,9 @@ export async function loadMos() {
   }
 }
 
-export function setTab(tab: string | null) {
-  setPref('panel', tab);
-  useMos.setState({ tab, editing: null });
+/** Ouvre un plugin HTML5 (null : le ferme). */
+export function openPlugin(id: string | null) {
+  useMos.setState({ plugin: id, editing: null });
 }
 
 export async function objects(device: string, q: string): Promise<MosObj[]> {
@@ -296,8 +294,7 @@ export async function putItem(xml: string, after?: string | null) {
 export function editItem(story: string, b: Block) {
   const p = pluginFor(b);
   if (!p) return;
-  setPref('panel', `plug:${p.id}`);
-  useMos.setState({ tab: `plug:${p.id}`, editing: { story, block: b.id, plugin: p.id } });
+  useMos.setState({ plugin: p.id, editing: { story, block: b.id, plugin: p.id } });
 }
 
 

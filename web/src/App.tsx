@@ -6,12 +6,12 @@ import { TopBar, UserMenu, locale, setLang, setTheme, t, useLang, type ThemePref
 import { api } from './api';
 import { ServerClock } from './clock';
 import { getPref, setPref, setPrefUser, usePref } from './prefs';
-import { useMos } from './mos';
+import { loadMos } from './mos';
 import { ElementHost } from './Elements';
+import { PluginHost } from './Plugins';
 import { ShowLogo, ShowsView } from './Shows';
 import { useShow, watchShows } from './shows';
 import { connect, loadList, onEvent, open, useLive, type Me, type Settings } from './live';
-import { Panel } from './Panel';
 import { PeopleView } from './People';
 import { Planning } from './Planning';
 import { Prompter } from './Prompter';
@@ -48,7 +48,6 @@ export function App() {
     void (async () => {
       const m = await api<Me>('GET', '/api/me');
       setPrefUser(m.user.name || m.user.id);
-      useMos.setState({ tab: getPref('panel') ?? 'k:VIDEO' });
       const settings = await api<Settings>('GET', '/api/settings').catch(() => useLive.getState().settings);
       useLive.setState({ me: m, settings });
       setLang((m.user.lang || 'fr') as 'fr' | 'en');
@@ -110,22 +109,23 @@ function Split({ onMove }: { onMove: (dx: number) => void }) {
   );
 }
 
-/** Le conducteur, le sujet et le panneau, séparés par des poignées. */
+/** Le conducteur, puis le sujet ouvert, séparés par une poignée. */
 function Desk() {
   const rd = useLive((s) => s.rd);
-  const tab = useMos((s) => s.tab);
   const main = useRef<HTMLDivElement>(null);
-  const [wRd, setWRd] = usePref<number>('wRd', 560);
-  const [wPn, setWPn] = usePref<number>('wPn', 330);
+  const [wRd, setWRd] = usePref<number>('wList', 720);
   const room = () => main.current?.parentElement?.clientWidth ?? 1600;
-  const pn = tab ? wPn + 48 : 48;
+  // Les appareils, leurs plugins et les canaux : pour les éléments du sujet.
+  useEffect(() => {
+    void loadMos();
+    const every = setInterval(() => void loadMos(), 10_000);
+    return () => clearInterval(every);
+  }, []);
   return (
     <div ref={main} className="nr-desk">
       <RundownView width={rd ? wRd : undefined} />
-      {rd && <Split onMove={(dx) => setWRd((w) => Math.round(Math.max(260, Math.min(room() - pn - 320, w + dx))))} />}
+      {rd && <Split onMove={(dx) => setWRd((w) => Math.round(Math.max(260, Math.min(room() - 320, w + dx))))} />}
       {rd && <StoryView />}
-      {rd && tab && <Split onMove={(dx) => setWPn((w) => Math.round(Math.max(220, Math.min(room() - wRd - 368, w - dx))))} />}
-      {rd && <Panel width={wPn} />}
     </div>
   );
 }
@@ -270,6 +270,7 @@ function Main({ me }: { me: Me }) {
         </main>
       </div>
       <ElementHost />
+      <PluginHost />
     </div>
   );
 }

@@ -2,14 +2,15 @@
 // morceau par morceau (consigne à gauche, texte lu à droite). Un morceau où quelqu'un écrit est en
 // lecture seule pour les autres, avec son nom.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Clock, Eye, EyeOff, Film, FileText, GripVertical, History as HistoryIcon, Layers, Lock, LockOpen, Pencil, Play, Plus, Scissors, Trash2, UserCheck, UserRound, X } from 'lucide-react';
-import { Badge, Dropdown, Empty, openContextMenu, Segmented, t, type MenuEntry } from '@strata/ui';
+import { Check, ChevronDown, Clock, Ellipsis, Eye, EyeOff, Film, FileText, GripVertical, History as HistoryIcon, Layers, Lock, LockOpen, Pencil, Play, Plus, Scissors, Trash2, UserCheck, UserRound, Video, X } from 'lucide-react';
+import { Badge, Dropdown, Empty, openContextMenu, Segmented, t, toast, type MenuEntry } from '@strata/ui';
 import { useDirectory, watchDirectory } from './directory';
-import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type Person, type Story, type StoryPatch } from './live';
+import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type ElementKind, type Person, type Story, type StoryPatch } from './live';
+import { api } from './api';
 import { loadSources, mediaUrl, SourceThumb, useSources } from './Media';
 import { EL, editElement, GraphicTest, players } from './Elements';
-import { AIR_ENDS, airEnd, channelName, editItemXml, deviceName, editItem, elKind, extractUrl, gfxTiming, graphic, graphicPreview, isItem, itemXml, openEl, pluginFor, srcOf, SRC_LABEL, useMos, withField, type Gfx } from './mos';
-import { DRAG, pluginIcon, type Drag } from './Panel';
+import { AIR_ENDS, airEnd, channelName, editItemXml, deviceName, editItem, elKind, extractUrl, gfxTiming, graphic, graphicPreview, isItem, itemXml, openPlugin, pluginFor, srcOf, SRC_LABEL, useMos, withField, type Gfx } from './mos';
+import { ownPlugins, pluginIcon } from './Plugins';
 import { Avatar, STATUS_LABEL, StatusBadge, itemState } from './parts';
 import { HistoryDialog } from './History';
 import { PeoplePick, PersonPick, names } from './pick';
@@ -173,53 +174,91 @@ function VideoPick({ m, set }: { m: NonNullable<Block['mos']>; set: (c: { channe
   );
 }
 
-/** Un élément à fournir : on y glisse le vrai (d'un appareil ou d'un plugin). */
+/** Un élément à fournir : son titre et sa durée prévue se changent ici ; un double-clic ouvre le
+ *  choix de ce qui le remplit. Un direct lié à une source du Core : son image et son signal. */
 function ElementCard({ s, b, write, onEdit }: { s: Story; b: Block; write: boolean; onEdit: () => void }) {
   const m = b.mos!;
-  const E = { id: m.kind ?? 'VIDEO', ...EL[m.kind ?? 'VIDEO'] };
+  const k = (m.kind || 'VIDEO') as ElementKind;
+  const E = EL[k];
   const secs = mosSecs(b);
   const canDelete = write && s.blocks.length > 1;
   // Un direct lié à une source du Core : son image, et si le signal arrive.
-  const live = m.kind === 'LIVE' && !!m.source;
+  const live = k === 'LIVE' && !!m.source;
   const sources = useSources((x) => x.sources);
+  const places = useMos((x) => x.info?.places) ?? [];
   const [signal, setSignal] = useState(true);
   useEffect(() => {
     if (live) loadSources();
   }, [live]);
+  const set = (slug: string, secs: number) => void send([{ op: 'setElement', story: s.id, block: b.id, slug, secs, source: m.source ?? '', channel: m.channel, end: airEnd(m.metadata) }]);
+  // Une vidéo à fournir : une place réservée chez un plugin Strata (LiveCut), que le montage livre.
+  const reserve = (connector: string) =>
+    void api('POST', `/api/rundowns/${s.rundown}/places`, { story: s.id, block: b.id, connector, slug: m.slug || s.slug || t(E.label), secs }).catch((e: Error) => toast(e.message, 'error'));
   const menu = (e: React.MouseEvent) => {
     if (!write) return;
     e.preventDefault();
-    openContextMenu(e, [
-      { label: t('Edit'), icon: <Pencil size={14} />, onClick: onEdit },
+    const items: MenuEntry[] = [{ label: t('Edit'), icon: <Pencil size={14} />, onClick: onEdit }];
+    if (k === 'VIDEO' && !live) for (const p of places) items.push({ label: t('Reserve in {name}', { name: p.name }), icon: <Video size={14} />, onClick: () => reserve(p.id) });
+    items.push(
       { label: t('Text after'), icon: <Plus size={14} />, onClick: () => void send([{ op: 'addBlock', story: s.id, after: b.id }]) },
       { label: t('Remove'), icon: <Trash2 size={14} />, danger: true, disabled: !canDelete, onClick: () => void send([{ op: 'deleteBlock', story: s.id, block: b.id }]) },
-    ]);
+    );
+    openContextMenu(e, items);
   };
+  const tools = (
+    <>
+      {write && (
+        <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={onEdit}>
+          <Pencil size={14} />
+        </button>
+      )}
+      {canDelete && (
+        <button type="button" className="st-icon-btn ghost" title={t('Remove')} onClick={() => void send([{ op: 'deleteBlock', story: s.id, block: b.id }])}>
+          <X size={14} />
+        </button>
+      )}
+    </>
+  );
+  if (live)
+    return (
+      <div className="nr-mos" data-blk={b.id} onContextMenu={menu} onDoubleClick={() => write && onEdit()}>
+        <span className="nr-thumb k-LIVE">
+          <SourceThumb source={m.source!} onSignal={setSignal} />
+          {secs > 0 && <small>{fmt(secs)}</small>}
+        </span>
+        <div>
+          <b>{m.slug || t(E.label)}</b>
+          <span className="sub">{sources.find((x) => x.key === m.source)?.label ?? m.source}</span>
+        </div>
+        <div className="end">
+          <Badge tone={signal ? undefined : 'warn'}>{signal ? t('Signal') : t('No signal')}</Badge>
+          {tools}
+        </div>
+      </div>
+    );
   return (
-    <div className={`nr-mos${live ? '' : ' todo'}${write && m.kind === 'VIDEO' ? ' vid' : ''}`} data-blk={b.id} data-todo={live ? undefined : '1'} onContextMenu={menu} onDoubleClick={() => write && onEdit()}>
-      <span className={`nr-thumb k-${E.id}`}>
-        {live ? <SourceThumb source={m.source!} onSignal={setSignal} /> : <E.Icon size={16} />}
-        {secs > 0 && <small>{fmt(secs)}</small>}
+    <div className={`nr-mos todo${k === 'VIDEO' ? ' vid' : ''}`} data-blk={b.id} data-todo="1" onContextMenu={menu} onDoubleClick={() => write && onEdit()}>
+      <span className={`nr-thumb k-${k}`}>
+        <E.Icon size={k === 'VIDEO' ? 18 : 16} />
       </span>
-      <div>
-        <b>{m.slug || t(E.label)}</b>
-        <span className="sub">{[live ? (sources.find((x) => x.key === m.source)?.label ?? m.source) : t(E.label), m.kind === 'VIDEO' && !write ? channelName(m.channel) : '', m.kind === 'VIDEO' && !write ? airEnd(m.metadata) : ''].filter(Boolean).join(' · ')}</span>
-        {write && m.kind === 'VIDEO' && (
-          <VideoPick m={m} set={(c) => void send([{ op: 'setElement', story: s.id, block: b.id, slug: m.slug, secs: Math.round(m.dur / (m.tb || 1)), source: m.source ?? '', channel: c.channel, end: c.end }])} />
-        )}
+      <div onDoubleClick={(e) => (e.target as HTMLElement).tagName === 'INPUT' && e.stopPropagation()}>
+        <Inline className="ph-title" value={m.slug} placeholder={t(E.label)} readOnly={!write} onCommit={(v) => set(v.trim(), secs)} />
+        <span className="ph-dur" title={t('Planned duration')}>
+          <Clock size={12} />
+          <Inline
+            className="mono"
+            value={fmt(secs)}
+            readOnly={!write}
+            onCommit={(v) => {
+              const d = parseDur(v);
+              if (d !== null) set(m.slug, d);
+            }}
+          />
+        </span>
       </div>
       <div className="end">
-        {live ? <Badge tone={signal ? undefined : 'warn'}>{signal ? t('Signal') : t('No signal')}</Badge> : <Badge tone="warn">{t('To supply')}</Badge>}
-        {write && (
-          <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={onEdit}>
-            <Pencil size={14} />
-          </button>
-        )}
-        {canDelete && (
-          <button type="button" className="st-icon-btn ghost" title={t('Remove')} onClick={() => void send([{ op: 'deleteBlock', story: s.id, block: b.id }])}>
-            <X size={14} />
-          </button>
-        )}
+        <Badge tone="warn">{t('To supply')}</Badge>
+        {tools}
       </div>
     </div>
   );
@@ -380,6 +419,22 @@ function groups(blocks: Block[]): Block[][] {
   return out;
 }
 
+/** Les places à fournir qu'on ajoute sous le texte. */
+const ADD: ElementKind[] = ['VIDEO', 'CG', 'AUDIO', 'LIVE'];
+
+/** Une place à fournir à la fin du sujet, son titre prêt à écrire. */
+async function addPlace(story: string, kind: ElementKind) {
+  const r = await send([{ op: 'addElement', story, after: null, kind, slug: '', secs: 0 }]);
+  const id = r?.created[0];
+  if (!id) return;
+  // Elle arrive avec le changement : son titre prend la main dès qu'elle est là.
+  for (let i = 0; i < 40; i++) {
+    const el = document.querySelector<HTMLInputElement>(`[data-blk="${id}"] .ph-title`);
+    if (el) return el.focus();
+    await new Promise((ok) => setTimeout(ok, 25));
+  }
+}
+
 export function StoryView() {
   const sel = useLive((s) => s.sel);
   const story = useLive((s) => s.stories.find((x) => x.id === s.sel));
@@ -392,6 +447,7 @@ export function StoryView() {
   useDirectory((x) => x.people);
   const [hist, setHist] = useState(false);
   const show = useShow();
+  const plugins = ownPlugins(useMos((x) => x.info?.plugins));
   useEffect(watchDirectory, []);
   if (!sel || !story || story.brk)
     return (
@@ -417,6 +473,16 @@ export function StoryView() {
     }));
     const r = e.currentTarget.getBoundingClientRect();
     openContextMenu({ clientX: r.left, clientY: r.bottom + 4 }, items);
+  };
+  const pluginMenu = (e: React.MouseEvent) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    openContextMenu(
+      { clientX: r.left, clientY: r.bottom + 4 },
+      plugins.map((p) => {
+        const Icon = pluginIcon(p.icon);
+        return { label: p.name, icon: <Icon size={14} />, onClick: () => openPlugin(p.id) };
+      }),
+    );
   };
   const speak = speakSecs(s, rate);
   const clips = clipSecs(s);
@@ -498,10 +564,10 @@ export function StoryView() {
             setMoveAt(e.clientY < r.top + r.height / 2 ? id : (s.blocks[i + 1]?.id ?? null));
             return;
           }
-          if (!write || !(e.dataTransfer.types.includes(DRAG) || e.dataTransfer.types.includes('text/plain'))) return;
+          if (!write || !e.dataTransfer.types.includes('text/plain')) return;
           e.preventDefault();
           setDrop(true);
-          // Une place à fournir du même genre que l'objet glissé : elle sera remplie.
+          // Une place à fournir : elle sera remplie.
           document.querySelectorAll('.nr-mos.over').forEach((x) => x.classList.remove('over'));
           (e.target as HTMLElement).closest('.nr-mos[data-todo]')?.classList.add('over');
         }}
@@ -523,17 +589,6 @@ export function StoryView() {
           }
           setDrop(false);
           document.querySelectorAll('.nr-mos.over').forEach((x) => x.classList.remove('over'));
-          const el = e.dataTransfer.getData(DRAG);
-          if (write && el) {
-            e.preventDefault();
-            const d = JSON.parse(el) as Drag;
-            const target = (e.target as HTMLElement).closest('[data-blk]');
-            const at = target?.getAttribute('data-blk') ?? null;
-            const ph = target?.hasAttribute('data-todo') ? s.blocks.find((b) => b.id === at && !b.mos?.mosId && b.mos?.kind === d.kind) : undefined;
-            if (ph && d.what !== 'ph') openEl({ kind: d.kind, story: s.id, block: ph, obj: d.obj, source: d.source });
-            else openEl({ kind: d.kind, story: s.id, after: at, obj: d.obj, source: d.source });
-            return;
-          }
           const data = e.dataTransfer.getData('text/plain');
           if (!write || !isItem(data)) return;
           e.preventDefault();
@@ -564,6 +619,17 @@ export function StoryView() {
           <div className={`nr-add${moveAt === null ? ' at' : ''}`}>
             <button type="button" className="st-btn small ghost" onClick={() => void send([{ op: 'addBlock', story: s.id }])}>
               <Plus size={13} /> {t('Text')}
+            </button>
+            {ADD.map((k) => {
+              const E = EL[k];
+              return (
+                <button key={k} type="button" className={`st-btn small ghost k-${k}`} onClick={() => void addPlace(s.id, k)}>
+                  <E.Icon size={13} /> {t(E.label)}
+                </button>
+              );
+            })}
+            <button type="button" className="st-icon-btn ghost" title={t('Plugins')} disabled={!plugins.length} onClick={pluginMenu}>
+              <Ellipsis size={15} />
             </button>
           </div>
         )}

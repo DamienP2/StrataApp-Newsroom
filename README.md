@@ -11,10 +11,11 @@ Développement : `STRATA_NEWSROOM_DEV=1 cargo run` puis `cd web && npm run dev`.
 
 ## Conducteurs
 
-L'arrivée est la liste des conducteurs ouverts (à venir, ou d'aujourd'hui avant leur fin, ou à
-l'antenne), par jour, avec leur régie, leurs sujets et leur état (en préparation, en régie, à
-l'antenne) ; « Passés » montre ceux des sept derniers jours, puis les modèles. Un clic ouvre le
-conducteur ; l'icône Conducteurs du rail revient à la liste.
+L'arrivée est une grille : une ligne par émission (puis « Sans émission »), une colonne par jour
+sur huit jours à partir d'hier (flèches : semaine d'avant, d'après ; « Aujourd'hui »). Chaque case :
+l'horaire, l'état (en préparation, en régie, à l'antenne) et le nombre de sujets ; une case vide
+d'un jour où l'émission passe a un « + » qui crée son conducteur. « Modèles » ouvre les modèles. Un
+clic ouvre le conducteur ; l'icône Conducteurs du rail revient à la grille.
 
 ## MOS
 
@@ -32,8 +33,12 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 - Antenne : roReadyToAir, puis roCtrl (EXECUTE du sujet en cours, STOP à la fin).
 - Le Core garde le dernier état de chaque élément et le renvoie jusqu'à l'accusé de réception,
   après une reconnexion et après un roCreate.
-- Panneau de droite : les objets de chaque appareil (mosReqAll) et les plugins HTML5 (ceux des
-  plugins Strata, puis ceux des réglages), qui envoient leurs éléments par postMessage (`ncsItem`).
+- Une vidéo à fournir part au Core comme élément sans objet (`<objID/>`, le MOS ID du Core, sa durée
+  prévue, son lecteur, sa fin) : Air la montre « non fournie ». Le vrai élément la remplace sous le
+  même itemID (roElementAction REPLACE du sujet).
+- Les objets des appareils (mosReqAll) se choisissent dans la fenêtre d'une place à fournir ; les
+  plugins HTML5 des réglages s'ouvrent depuis « ⋯ » sous le sujet et envoient leurs éléments par
+  postMessage (`ncsItem`).
 
 ## Antenne et prompteur
 
@@ -56,10 +61,11 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 
 ## Éléments, modèles et annuaire
 
-- Éléments d'un sujet : Vidéo, Synthé, Direct ou Son sous le texte, ou un objet glissé du panneau de droite sur le
-  sujet ouvert, sur une ligne du conducteur ou en fin de liste (nouveau sujet). Vidéo, Synthé, Direct ou Son crée un élément
-  « À fournir » (titre, durée) ; on le remplace en y déposant le vrai objet glissé du panneau de
-  droite (appareils MOS, plugins). Le même menu ouvre ces panneaux.
+- Éléments d'un sujet : Vidéo, Graphics, Son ou Direct sous le texte crée une place « À fournir »
+  (titre et durée prévue modifiables sur place). Un double-clic ouvre son choix : les vidéos (tous,
+  extraits, médias), les modèles Graphics de l'émission, les sons ou les sources du Core ; à droite
+  l'aperçu, les points d'entrée et de sortie, le lecteur, la fin ; « Ajouter » la remplace. Clic
+  droit sur une vidéo à fournir : la réserver chez LiveCut. « ⋯ » ouvre les plugins HTML5.
 - Modèles : la trame d'une émission (sujets, présentateurs, éléments), sans jour ni antenne.
   « Enregistrer comme modèle » depuis un conducteur, « Nouveau modèle », puis « Sujets de » à la
   création d'un conducteur pour repartir du modèle (horaires et nom repris).

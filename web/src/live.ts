@@ -272,9 +272,19 @@ export async function send(ops: Op[]): Promise<{ rev: number; created: string[] 
   }
 }
 
+/** Le premier jour relu (la grille peut remonter plus loin que les sept derniers jours). */
+let listFrom = '';
+
+export function setListFrom(day: string) {
+  if (listFrom && day >= listFrom) return;
+  listFrom = day;
+  void loadList();
+}
+
 export async function loadList() {
   const from = new Date(Date.now() - 7 * 86400_000);
-  const day = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
+  let day = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
+  if (listFrom && listFrom < day) day = listFrom;
   try {
     const r = await api<{ rundowns: RundownInfo[] }>('GET', `/api/rundowns?from=${day}`);
     set({ list: r.rundowns });

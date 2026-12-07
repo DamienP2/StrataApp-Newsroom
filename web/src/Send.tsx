@@ -8,7 +8,7 @@ import { can, roomNames, send, useLive, type Block, type Rundown, type Story } f
 import { elKind, loadMos, useMos } from './mos';
 import { says, type Entry } from './History';
 import { EL } from './Elements';
-import { pluginIcon } from './Panel';
+import { pluginIcon } from './Plugins';
 import { hm, pages } from './time';
 
 /** Les sujets changés depuis l'envoi. */
