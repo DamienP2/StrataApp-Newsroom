@@ -865,10 +865,7 @@ fn parts_for(app: &App, d: &Doc, mos_id: &str) -> (String, Vec<StoryOut>) {
         .as_ref()
         .and_then(|s| s.gfx_pages)
         .unwrap_or(d.rundown.gfx_pages);
-    let players = show.map(|s| s.players).unwrap_or_default();
-    let player = core
-        .as_ref()
-        .and_then(|c| first_player(&c.connectors, &channels, &players));
+    let player = core.as_ref().and_then(|_| default_player(app, d));
     ro_parts(
         d,
         mos_id,
@@ -876,6 +873,56 @@ fn parts_for(app: &App, d: &Doc, mos_id: &str) -> (String, Vec<StoryOut>) {
         player.as_deref(),
         gfx_pages,
     )
+}
+
+/// Le lecteur du Core donné aux vidéos sans lecteur (régie, émission, sinon le premier).
+fn default_player(app: &App, d: &Doc) -> Option<String> {
+    let core = app.mos.core()?;
+    let channels = app.settings().room_channels(&d.rundown.room);
+    let players = app
+        .shows
+        .get(&d.rundown.show)
+        .ok()
+        .flatten()
+        .map(|s| s.players)
+        .unwrap_or_default();
+    first_player(&core.connectors, &channels, &players)
+}
+
+/// La fin dans Air d'un élément (`<end>CUE</end>` de ses métadonnées ; vide : aucune).
+fn air_end(m: &proto::MosItem) -> String {
+    m.metadata
+        .iter()
+        .find(|x| x.schema == crate::model::AIR_SCHEMA)
+        .and_then(|x| {
+            let a = x.payload.find("<end>")? + 5;
+            let b = x.payload[a..].find("</end>")? + a;
+            Some(x.payload[a..b].trim().to_ascii_uppercase())
+        })
+        .unwrap_or_default()
+}
+
+/// La playlist Graphics dite dans le `<strata playlist="…">` d'un habillage.
+fn gfx_playlist(m: &proto::MosItem) -> String {
+    m.metadata
+        .iter()
+        .find_map(|x| {
+            let i = x.payload.find("<strata")?;
+            let rest = &x.payload[i..];
+            let end = rest.find('>').unwrap_or(rest.len());
+            let a = rest[..end].find(" playlist=\"")? + 11;
+            let b = rest[a..end].find('"')? + a;
+            Some(unesc(&rest[a..b]))
+        })
+        .unwrap_or_default()
+}
+
+fn unesc(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 /// Une vidéo (dite, ou d'un plugin vidéo, ou avec une copie vidéo).
@@ -936,6 +983,15 @@ pub struct PreviewItem {
     pub secs: u32,
     /// Une vidéo à fournir : elle part « non fournie ».
     pub todo: bool,
+    /// Le titre de son sujet.
+    pub story_slug: String,
+    /// Le canal qui le jouera (tel qu'il part) et son nom.
+    pub channel: String,
+    pub channel_name: String,
+    /// La fin d'une vidéo dans Air (`NEXT`…, vide : aucune).
+    pub end: String,
+    /// La playlist Graphics d'un habillage (vide : la seule du conducteur).
+    pub playlist: String,
 }
 
 /// Un appareil (ou un plugin du Core) et ce qu'il recevra.
@@ -950,6 +1006,8 @@ pub struct PreviewTarget {
     pub plugin: bool,
     pub icon: String,
     pub ok: bool,
+    /// Le lecteur donné aux vidéos qui n'en ont pas (Air).
+    pub default_channel: String,
     pub items: Vec<PreviewItem>,
 }
 
@@ -989,10 +1047,47 @@ pub fn send_preview(app: &App, d: &Doc, room: Option<String>) -> SendPreview {
     let core = app.mos.core();
     let states = app.mos.devices();
     let pg = pages(&d);
+    let conns: Vec<Connector> = core
+        .as_ref()
+        .map(|c| c.connectors.clone())
+        .unwrap_or_default();
+    // Le nom d'un canal : chez le plugin du Core qui l'a (`prefer` d'abord), sinon son id.
+    let channel_name = |id: &str, prefer: &str| -> String {
+        if id.is_empty() {
+            return String::new();
+        }
+        let pick = |c: &Connector| {
+            c.channels.iter().find(|ch| ch.id == id).map(|ch| {
+                if ch.name.is_empty() {
+                    ch.id.clone()
+                } else {
+                    ch.name.clone()
+                }
+            })
+        };
+        conns
+            .iter()
+            .filter(|c| c.id == prefer)
+            .chain(conns.iter())
+            .find_map(pick)
+            .unwrap_or_else(|| id.to_string())
+    };
     let row = |story: &str, block: &str, m: &proto::MosItem, todo: bool| {
         let len = if m.ed_dur > 0 { m.ed_dur } else { m.dur };
         let tb = u64::from(m.tb);
         PreviewItem {
+            story_slug: d.story(story).map(|s| s.slug.clone()).unwrap_or_default(),
+            channel: m.channel.clone(),
+            end: if is_video(m) {
+                air_end(m)
+            } else {
+                String::new()
+            },
+            playlist: if m.obj_id.starts_with("graphics:") {
+                gfx_playlist(m)
+            } else {
+                String::new()
+            },
             story: story.to_string(),
             page: pg.get(story).cloned().unwrap_or_default(),
             block: block.to_string(),
@@ -1003,8 +1098,10 @@ pub fn send_preview(app: &App, d: &Doc, room: Option<String>) -> SendPreview {
                 .checked_div(tb)
                 .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
             todo,
+            ..PreviewItem::default()
         }
     };
+    let player = default_player(app, &d).unwrap_or_default();
     let mut out = SendPreview {
         room: d.rundown.room.clone(),
         stories: d.on_air().len(),
@@ -1035,18 +1132,21 @@ pub fn send_preview(app: &App, d: &Doc, room: Option<String>) -> SendPreview {
                 plugin: t.strata,
                 icon: t.icon.clone(),
                 ok: connected,
-                items: items.into_iter().map(|(i, _)| i).collect(),
+                default_channel: String::new(),
+                items: items
+                    .into_iter()
+                    .map(|(mut i, _)| {
+                        i.channel_name = i.channel.clone();
+                        i
+                    })
+                    .collect(),
             });
             continue;
         }
         // Au Core, un plugin par élément : celui de son lecteur pour une vidéo, sinon celui de
         // son objet (`graphics:…`).
-        let conns = core
-            .as_ref()
-            .map(|c| c.connectors.as_slice())
-            .unwrap_or_default();
         let mut groups: Vec<PreviewTarget> = Vec::new();
-        for (i, m) in items {
+        for (mut i, m) in items {
             let by_player = is_video(m)
                 .then(|| {
                     conns
@@ -1056,11 +1156,9 @@ pub fn send_preview(app: &App, d: &Doc, room: Option<String>) -> SendPreview {
                 .flatten();
             let prefix = m.obj_id.split_once(':').map(|(c, _)| c).unwrap_or_default();
             let conn = by_player.or_else(|| conns.iter().find(|c| c.id == prefix));
-            let key = format!(
-                "{}/{}",
-                t.mos_id,
-                conn.map(|c| c.id.as_str()).unwrap_or_default()
-            );
+            let cid = conn.map(|c| c.id.as_str()).unwrap_or_default();
+            i.channel_name = channel_name(&i.channel, cid);
+            let key = format!("{}/{cid}", t.mos_id);
             match groups.iter_mut().find(|g| g.key == key) {
                 Some(g) => g.items.push(i),
                 None => groups.push(PreviewTarget {
@@ -1070,6 +1168,11 @@ pub fn send_preview(app: &App, d: &Doc, room: Option<String>) -> SendPreview {
                     plugin: true,
                     icon: conn.map(|c| c.icon.clone()).unwrap_or_default(),
                     ok: connected && conn.is_none_or(|c| c.running),
+                    default_channel: if by_player.is_some() {
+                        player.clone()
+                    } else {
+                        String::new()
+                    },
                     items: vec![i],
                 }),
             }
@@ -1087,7 +1190,9 @@ pub fn send_preview(app: &App, d: &Doc, room: Option<String>) -> SendPreview {
     for s in d.ordered().into_iter().filter(|s| s.timed()) {
         for b in &s.blocks {
             if let Some(m) = b.mos.as_ref().filter(|_| !gone.contains(&b.id)) {
-                out.left.push(row(&s.id, &b.id, m, m.mos_id.is_empty()));
+                let mut r = row(&s.id, &b.id, m, m.mos_id.is_empty());
+                r.channel_name = channel_name(&r.channel, "");
+                out.left.push(r);
             }
         }
     }
@@ -1886,6 +1991,8 @@ mod tests {
                     presenter: String::new(),
                     plan: 60,
                     text: "Bonjour".into(),
+                    on_air: Vec::new(),
+                    crew: Vec::new(),
                 }],
             )
             .unwrap();
@@ -2262,6 +2369,8 @@ mod tests {
                     presenter: String::new(),
                     plan: 60,
                     text: String::new(),
+                    on_air: Vec::new(),
+                    crew: Vec::new(),
                 },
                 "a",
             )
@@ -2336,6 +2445,8 @@ mod tests {
                     presenter: String::new(),
                     plan: 60,
                     text: String::new(),
+                    on_air: Vec::new(),
+                    crew: Vec::new(),
                 },
                 "a",
             )
@@ -2638,6 +2749,11 @@ mod tests {
                             kind: "VIDEO".into(),
                             dur: 1500,
                             tb: 25,
+                            metadata: vec![proto::Metadata {
+                                scope: "PLAYLIST".into(),
+                                schema: crate::model::AIR_SCHEMA.into(),
+                                payload: "<end>CUE</end>".into(),
+                            }],
                             ..Default::default()
                         },
                     ),
@@ -2694,6 +2810,7 @@ mod tests {
                 ..story("f", vec![mos_block("fl", gfx.clone())])
             },
         ];
+        d.rundown.gfx_pages = true;
         // Vers la régie A : le Core (Air, Graphics), les Médias ; pas le prompteur de la B.
         let p = send_preview(&app, &d, Some("Régie A".into()));
         assert_eq!((p.room.as_str(), p.stories, p.waiting), ("Régie A", 2, 0));
@@ -2713,6 +2830,22 @@ mod tests {
         assert_eq!(blocks(&p.targets[1]), ["g1"]);
         assert!(p.targets[0].plugin && p.targets[0].ok && !p.targets[2].plugin && !p.targets[2].ok);
         assert_eq!(p.targets[2].items[0].page, "B01");
+        // Le canal (tel qu'il part) et son nom, la fin dans Air, la playlist Graphics, le sujet.
+        let v1 = &p.targets[0].items[0];
+        assert_eq!(
+            (
+                v1.channel.as_str(),
+                v1.channel_name.as_str(),
+                v1.end.as_str()
+            ),
+            ("A", "Air A", "CUE")
+        );
+        assert_eq!(p.targets[0].default_channel, "A");
+        assert_eq!(p.targets[0].items[1].channel, "A");
+        assert_eq!(v1.story_slug, "S1");
+        let g1 = &p.targets[1].items[0];
+        assert_eq!((g1.playlist.as_str(), g1.end.as_str()), ("A01 S1", ""));
+        assert!(p.targets[1].default_channel.is_empty());
         assert_eq!(p.items, 4);
         // Ne partent pas : le direct sans appareil, l'élément d'un appareil d'une autre régie ;
         // ni les pauses ni les sujets hors minutage n'y sont.
@@ -2725,8 +2858,29 @@ mod tests {
             ("strata.mos", vec!["v1", "todo", "g1"]),
             ("mam.mos", vec!["m1"]),
         ] {
-            let got = item_ids(&view_for(&app, &sent, mos_id).body("roCreate"));
+            let body = view_for(&app, &sent, mos_id).body("roCreate");
+            let got = item_ids(&body);
             assert_eq!(got, want);
+            // Le canal, la fin et la playlist montrés sont ceux qui partent.
+            for i in p
+                .targets
+                .iter()
+                .filter(|t| t.mos_id == mos_id)
+                .flat_map(|t| &t.items)
+            {
+                if !i.channel.is_empty() {
+                    assert!(body.contains(&format!("<itemChannel>{}</itemChannel>", i.channel)));
+                }
+                if !i.end.is_empty() {
+                    assert!(
+                        body.contains(&format!("&lt;end&gt;{}&lt;/end&gt;", i.end))
+                            || body.contains(&format!("<end>{}</end>", i.end))
+                    );
+                }
+                if !i.playlist.is_empty() {
+                    assert!(body.contains(&format!("playlist=\"{}\"", i.playlist)));
+                }
+            }
             let shown: Vec<String> = p
                 .targets
                 .iter()
@@ -2863,6 +3017,8 @@ mod tests {
             presenter: String::new(),
             plan: 60,
             text: String::new(),
+            on_air: Vec::new(),
+            crew: Vec::new(),
         };
         let r = app
             .hub

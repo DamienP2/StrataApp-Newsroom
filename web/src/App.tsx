@@ -22,6 +22,7 @@ import { StoryView } from './Story';
 import { Wires, type Wire } from './Wires';
 import { Avatar } from './parts';
 import { dayLabel } from './time';
+import { installUndo } from './undo';
 
 function themeNow(): 'light' | 'dark' {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
@@ -34,6 +35,7 @@ let restored = false;
 
 export function App() {
   const me = useLive((s) => s.me);
+  useEffect(installUndo, []);
   useEffect(() => {
     if (SCREEN.has('screen')) {
       void (async () => {

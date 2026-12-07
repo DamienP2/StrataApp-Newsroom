@@ -1,21 +1,19 @@
-// Le sujet ouvert : son titre, son type, son présentateur, ses durées et son état ; puis son texte,
+// Le sujet ouvert : son en-tête (StoryHead) ; puis son texte,
 // morceau par morceau (consigne à gauche, texte lu à droite). Un morceau où quelqu'un écrit est en
 // lecture seule pour les autres, avec son nom.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Clock4, Ellipsis, Eye, EyeOff, FileText, GripVertical, History as HistoryIcon, Lock, LockOpen, Plus, Trash2, UserCheck, UserRound, X } from 'lucide-react';
-import { Badge, Dropdown, Empty, openContextMenu, t, type MenuEntry } from '@strata/ui';
-import { useDirectory, watchDirectory } from './directory';
-import { can, endEdit, focusBlock, send, startEdit, typeBlock, typeSlug, useLive, type Block, type ElementKind, type Person, type Story, type StoryPatch } from './live';
+import { Ellipsis, FileText, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { Empty, openContextMenu, t, type MenuEntry } from '@strata/ui';
+import { watchDirectory } from './directory';
+import { can, endEdit, focusBlock, send, startEdit, typeBlock, useLive, type Block, type ElementKind, type Person, type Story } from './live';
 import { EL } from './Elements';
-import { Inline, ItemBlock } from './Item';
+import { ItemBlock } from './Item';
 import { isItem, openPlugin, useMos } from './mos';
 import { ownPlugins, pluginIcon } from './Plugins';
-import { Avatar, STATUS_LABEL } from './parts';
+import { Avatar } from './parts';
 import { HistoryDialog } from './History';
-import { names } from './pick';
-import { PeoplePop } from './Pop';
-import { mayValidate, useShow } from './shows';
-import { actual, clipSecs, fmt, held, parseDur, readSecs, speakSecs } from './time';
+import { StoryHead } from './StoryHead';
+import { fmt, readSecs } from './time';
 
 /** Un texte qui grandit avec son contenu. */
 function Grow({ value, onChange, readOnly, placeholder, onFocus, onBlur }: { value: string; onChange: (v: string) => void; readOnly?: boolean; placeholder?: string; onFocus?: () => void; onBlur?: () => void }) {
@@ -161,13 +159,6 @@ export function StoryView() {
   /** Où va le morceau glissé : avant celui-ci (null : à la fin) ; undefined : rien de glissé. */
   const [moveAt, setMoveAt] = useState<string | null | undefined>(undefined);
   const [hist, setHist] = useState(false);
-  const [pop, setPop] = useState<null | 'pres' | 'assign'>(null);
-  const presRef = useRef<HTMLDivElement>(null);
-  const assignRef = useRef<HTMLDivElement>(null);
-  const rdName = useLive((x) => x.rd?.name ?? '');
-  const rdPresenters = useLive((x) => x.rd?.presenters) ?? [];
-  const directory = useDirectory((x) => x.people);
-  const show = useShow();
   const plugins = ownPlugins(useMos((x) => x.info?.plugins));
   useEffect(watchDirectory, []);
   if (!sel || !story || story.brk)
@@ -184,7 +175,6 @@ export function StoryView() {
   const here = people.filter((p) => p.story === s.id && p.id !== me?.user.id);
   const eds = [...new Map(here.map((p) => [p.id, p.name])).entries()];
   const writerOf = (b: Block) => here.find((p) => p.block === b.id);
-  const patch = (fields: StoryPatch) => void send([{ op: 'patchStory', id: s.id, fields }]);
   const pluginMenu = (e: React.MouseEvent) => {
     const r = e.currentTarget.getBoundingClientRect();
     openContextMenu(
@@ -195,130 +185,9 @@ export function StoryView() {
       }),
     );
   };
-  const speak = speakSecs(s, rate);
-  const clips = clipSecs(s);
-  const total = actual(s, rate);
-  const hold = held(s);
-  const kinds = settings.kinds.includes(s.kind) || !s.kind ? settings.kinds : [s.kind, ...settings.kinds];
-  const assigned = names(s.assignee);
-  // Le présentateur : un de ceux du conducteur (sans eux, ceux de l'annuaire).
-  const presGroups = rdPresenters.length
-    ? [{ label: show?.name ?? rdName, list: [...new Set([...rdPresenters, ...(s.presenter ? [s.presenter] : [])])].map((n) => ({ name: n })) }]
-    : [{ label: t('Directory'), list: directory.filter((p) => p.role === 'presenter').map((p) => ({ name: p.name, note: p.title || undefined })) }];
-  const assignList = [...directory]
-    .sort((a, b) => Number(b.role === 'journalist') - Number(a.role === 'journalist') || a.name.localeCompare(b.name))
-    .map((p) => ({ name: p.name, note: p.title || undefined }));
   return (
     <section className="nr-story">
-      <div className="nr-sh">
-        <div className="r top">
-          <input
-            className="slug"
-            value={s.slug}
-            placeholder={t('Untitled')}
-            readOnly={!write}
-            onFocus={() => startEdit(`slug:${s.id}`)}
-            onBlur={() => endEdit(`slug:${s.id}`)}
-            onChange={(e) => typeSlug(s.id, e.target.value)}
-          />
-          <div className="nr-seg st" title={t('Status')}>
-            {(['draft', 'review', 'ok'] as const).map((st) => (
-              <button key={st} type="button" className={s.status === st ? 'on' : ''} disabled={!write || (st === 'ok' && s.status !== 'ok' && !mayValidate(show))} onClick={() => s.status !== st && patch({ status: st })}>
-                {s.status === st && st !== 'draft' && <i className={`st-dot ${st === 'ok' ? 'ok' : 'warn'}`} />}
-                {t(STATUS_LABEL[st])}
-              </button>
-            ))}
-          </div>
-          {eds.length > 0 && (
-            <div className="nr-editing">
-              {eds.map(([id, name]) => (
-                <Avatar key={id} id={id} name={name} />
-              ))}
-            </div>
-          )}
-          {s.prep && <Badge>{t('Preparation')}</Badge>}
-          <button type="button" className="st-icon-btn ghost" title={t('History')} onClick={() => setHist(true)}>
-            <HistoryIcon size={15} />
-          </button>
-        </div>
-        <div className="r">
-          <Dropdown value={s.kind} placeholder={t('Type')} options={kinds.map((k) => ({ value: k, label: k }))} onChange={(v) => patch({ kind: v })} disabled={!write} className="nr-kind" />
-          <div ref={presRef} className={`nr-grp${pop === 'pres' ? ' open' : ''}`} title={t('Presenter')}>
-            <UserRound size={13} />
-            {s.presenter && (
-              <span className="nr-pp">
-                <Avatar id={s.presenter} name={s.presenter} size={20} />
-                <span className={write ? 'go' : undefined} onClick={() => write && setPop(pop === 'pres' ? null : 'pres')}>
-                  {s.presenter}
-                </span>
-                {write && (
-                  <button type="button" className="x" title={t('Remove')} onClick={() => patch({ presenter: '' })}>
-                    <X size={12} />
-                  </button>
-                )}
-              </span>
-            )}
-            {write && !s.presenter && (
-              <button type="button" className="add" title={t('Add')} onClick={() => setPop(pop === 'pres' ? null : 'pres')}>
-                <Plus size={13} />
-              </button>
-            )}
-          </div>
-          <div ref={assignRef} className={`nr-grp${pop === 'assign' ? ' open' : ''}`} title={t('Assigned')}>
-            <UserCheck size={13} />
-            {assigned.map((n) => (
-              <span key={n} className="nr-pp">
-                <Avatar id={n} name={n} size={20} />
-                <span>{n}</span>
-                {write && (
-                  <button type="button" className="x" title={t('Remove')} onClick={() => patch({ assignee: assigned.filter((x) => x !== n).join(', ') })}>
-                    <X size={12} />
-                  </button>
-                )}
-              </span>
-            ))}
-            {write && (
-              <button type="button" className="add" title={t('Assign')} onClick={() => setPop(pop === 'assign' ? null : 'assign')}>
-                <Plus size={13} />
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="r">
-          <label className="nr-dur">
-            <Clock4 size={13} /> {t('Planned')}
-            <Inline
-              value={fmt(s.plan)}
-              readOnly={!write}
-              className="mono"
-              onCommit={(v) => {
-                const d = parseDur(v);
-                if (d !== null) patch({ plan: d });
-              }}
-            />
-          </label>
-          <button type="button" className={`nr-tg${hold ? ' on' : ''}`} title={t('Held duration')} disabled={!write || !s.plan} onClick={() => patch({ hold: !hold })}>
-            {hold ? <Lock size={13} /> : <LockOpen size={13} />} {t('Held')}
-          </button>
-          <button type="button" className={`nr-tg${s.float ? '' : ' on'}`} title={s.float ? t('Out of the timing') : t('In the timing')} disabled={!write} onClick={() => patch({ float: !s.float })}>
-            {s.float ? <EyeOff size={13} /> : <Eye size={13} />} {t('In the timing')}
-          </button>
-          <div className="nr-stats">
-            <span>
-              {t('Read')}
-              <b>{fmt(speak)}</b>
-            </span>
-            <span>
-              {t('Clips')}
-              <b>{fmt(clips)}</b>
-            </span>
-            <span>
-              {t('Est.')}
-              <b className={!hold && s.plan && total > s.plan + 5 ? 'over' : undefined}>{fmt(total)}</b>
-            </span>
-          </div>
-        </div>
-      </div>
+      <StoryHead s={s} eds={eds} write={write} onHistory={() => setHist(true)} />
       <div
         className={`nr-script${drop ? ' drop' : ''}`}
         onDragEnd={() => setMoveAt(undefined)}
@@ -405,29 +274,6 @@ export function StoryView() {
         )}
       </div>
       {hist && <HistoryDialog story={s.id} title={s.slug || t('Untitled')} onClose={() => setHist(false)} />}
-      {pop === 'pres' && (
-        <PeoplePop
-          anchor={presRef.current}
-          groups={presGroups}
-          picked={s.presenter ? [s.presenter] : []}
-          free={!rdPresenters.length}
-          onPick={(n) => {
-            patch({ presenter: n === s.presenter ? '' : n });
-            setPop(null);
-          }}
-          onClose={() => setPop(null)}
-        />
-      )}
-      {pop === 'assign' && (
-        <PeoplePop
-          anchor={assignRef.current}
-          groups={[{ label: t('Directory'), list: assignList }]}
-          picked={assigned}
-          free
-          onPick={(n) => patch({ assignee: (assigned.includes(n) ? assigned.filter((x) => x !== n) : [...assigned, n]).join(', ') })}
-          onClose={() => setPop(null)}
-        />
-      )}
     </section>
   );
 }

@@ -2,7 +2,7 @@
 // Le choix de personnes (présentateurs, affectés) : une recherche, puis des groupes.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Plus, Search } from 'lucide-react';
+import { Check, Minus, Plus, Search } from 'lucide-react';
 import { t } from '@strata/ui';
 import { Avatar } from './parts';
 
@@ -109,6 +109,102 @@ export function PeoplePop({ anchor, groups, picked, onPick, onClose, free }: { a
           </button>
         )}
       </div>
+    </Pop>
+  );
+}
+
+/** Une durée choisie en minutes et secondes (+ / −, flèches, chiffres tapés) ; gardée en fermant,
+ *  sauf par Échap. */
+export function DurPick({ anchor, value, onCommit, onClose }: { anchor: HTMLElement | null; value: number; onCommit: (secs: number) => void; onClose: () => void }) {
+  const [v, setV] = useState(Math.max(0, Math.round(value)));
+  const [fo, setFo] = useState<0 | 1>(1);
+  const cur = useRef(v);
+  cur.current = v;
+  const cancel = useRef(false);
+  const typed = useRef('');
+  const commit = useRef(onCommit);
+  commit.current = onCommit;
+  useEffect(
+    () => () => {
+      if (!cancel.current && cur.current !== Math.round(value)) commit.current(cur.current);
+    },
+    // Une fois, à la fermeture.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const m = Math.floor(v / 60);
+  const sec = v % 60;
+  const set = (mm: number, ss: number) => setV(Math.max(0, Math.min(99, mm)) * 60 + Math.max(0, Math.min(59, ss)));
+  const bump = (col: 0 | 1, d: number) => {
+    typed.current = '';
+    setFo(col);
+    if (col === 0) set(m + d, sec);
+    else {
+      const n = Math.max(0, Math.min(99 * 60 + 59, v + d));
+      setV(n);
+    }
+  };
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const k = e.key;
+      if (k === 'Escape') {
+        cancel.current = true;
+        return;
+      }
+      let done = true;
+      if (k === 'Enter') close.current();
+      else if (k === 'ArrowUp') bumpRef.current(focus.current, 1);
+      else if (k === 'ArrowDown') bumpRef.current(focus.current, -1);
+      else if (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Tab' || k === ':') {
+        typed.current = '';
+        setFo((f) => (k === 'ArrowLeft' ? 0 : k === 'ArrowRight' ? 1 : f === 0 ? 1 : 0));
+      } else if (/^\d$/.test(k)) {
+        typed.current = (typed.current + k).slice(-2);
+        const n = Number(typed.current);
+        const c = cur.current;
+        if (focus.current === 0) setV(Math.min(99, n) * 60 + (c % 60));
+        else setV(Math.floor(c / 60) * 60 + Math.min(59, n));
+        if (focus.current === 0 && typed.current.length === 2) {
+          typed.current = '';
+          setFo(1);
+        }
+      } else if (k === 'Backspace') {
+        typed.current = '';
+        const c = cur.current;
+        setV(focus.current === 0 ? c % 60 : Math.floor(c / 60) * 60);
+      } else done = false;
+      if (done) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+    addEventListener('keydown', key, true);
+    return () => removeEventListener('keydown', key, true);
+  }, []);
+  const focus = useRef(fo);
+  focus.current = fo;
+  const bumpRef = useRef(bump);
+  bumpRef.current = bump;
+  const col = (c: 0 | 1, n: number) => (
+    <div className="dc">
+      <button type="button" title="+" onClick={() => bump(c, 1)}>
+        <Plus size={13} />
+      </button>
+      <b className={fo === c ? 'fo' : undefined} onClick={() => ((typed.current = ''), setFo(c))} onWheel={(e) => bump(c, e.deltaY < 0 ? 1 : -1)}>
+        {String(n).padStart(2, '0')}
+      </b>
+      <button type="button" title="−" onClick={() => bump(c, -1)}>
+        <Minus size={13} />
+      </button>
+    </div>
+  );
+  return (
+    <Pop anchor={anchor} align="right" width={128} className="dp" onClose={onClose}>
+      {col(0, m)}
+      <span className="dpc">:</span>
+      {col(1, sec)}
     </Pop>
   );
 }

@@ -858,6 +858,8 @@ mod tests {
             presenter: String::new(),
             plan: 90,
             text: "Bonjour".into(),
+            on_air: Vec::new(),
+            crew: Vec::new(),
         };
         assert_eq!(
             hub.apply(&marc, &r.id, vec![add.clone()]).unwrap_err().0,
@@ -1003,6 +1005,8 @@ mod tests {
                     presenter: String::new(),
                     plan: 0,
                     text: String::new(),
+                    on_air: Vec::new(),
+                    crew: Vec::new(),
                 }],
             )
             .unwrap();

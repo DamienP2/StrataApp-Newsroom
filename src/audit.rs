@@ -93,6 +93,17 @@ pub fn describe(op: &Op, doc: &Doc) -> Option<Entry> {
             json!({ "item": block_slug(story, block) }),
         ),
         Op::DeleteBlock { story, .. } => e(story, "text", Value::Null),
+        Op::RestoreBlock { story, block, .. } => match block.mos.as_ref() {
+            Some(m) => e(story, "item.add", json!({ "item": m.slug })),
+            None => e(story, "text", Value::Null),
+        },
+        Op::RestoreStory { story, .. } => Entry {
+            story: story.id.clone(),
+            slug: story.slug.clone(),
+            what: "story.add".into(),
+            detail: json!({ "brk": story.brk }),
+            ..Entry::default()
+        },
         Op::AddMos { story, xml, .. } => e(story, "item.add", json!({ "item": item_slug(xml) })),
         Op::ReplaceMos { story, xml, .. } => {
             e(story, "item.replace", json!({ "item": item_slug(xml) }))

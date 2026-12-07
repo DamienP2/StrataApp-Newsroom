@@ -67,6 +67,7 @@ pub struct Story {
     pub slug: String,
     /// Le type (CAM, SUJET, DUPLEX…), libre.
     pub kind: String,
+    /// Le présentateur : le premier de l'antenne qui présente (tiré de `on_air`).
     pub presenter: String,
     /// La durée prévue (s).
     pub plan: u32,
@@ -78,8 +79,13 @@ pub struct Story {
     pub brk: bool,
     /// En préparation : sous l'ordre de passage, ni minuté, ni à l'antenne, ni aux appareils MOS.
     pub prep: bool,
-    /// Le journaliste chargé du sujet (nom montré).
+    /// Ceux qui font le sujet, « A, B » (tiré de `crew`).
     pub assignee: String,
+    /// À l'antenne : présentateur, chroniqueurs, invités (un invité peut n'être pas dans
+    /// l'annuaire).
+    pub on_air: Vec<Person>,
+    /// L'équipe qui le prépare : journaliste, JRI, monteur…
+    pub crew: Vec<Person>,
     /// Durée tenue : le prévu fait foi dans le minutage (interview, duplex). Sans valeur : d'après
     /// le type du sujet (réglage « types à durée tenue »).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -90,7 +96,82 @@ pub struct Story {
     pub by: String,
 }
 
+/// Une personne d'un sujet : son nom, son rôle (`presenter`, `columnist`, `guest`,
+/// `journalist`, `camera`, `editor`, ou libre) et sa fiche de l'annuaire.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Person {
+    pub name: String,
+    pub role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact_id: Option<String>,
+}
+
+/// Les personnes d'un sujet au plus, par groupe.
+const MAX_PEOPLE: usize = 30;
+
+/// Une liste de personnes propre : noms et rôles bornés, sans vide ni doublon.
+fn clean_people(list: Vec<Person>) -> Vec<Person> {
+    let mut out: Vec<Person> = Vec::new();
+    for p in list {
+        let name = cut(p.name.trim(), MAX_FIELD);
+        if name.is_empty() || out.iter().any(|x| x.name == name) || out.len() >= MAX_PEOPLE {
+            continue;
+        }
+        out.push(Person {
+            name,
+            role: cut(p.role.trim(), 60),
+            contact_id: p
+                .contact_id
+                .map(|c| cut(c.trim(), 80))
+                .filter(|c| !c.is_empty()),
+        });
+    }
+    out
+}
+
 impl Story {
+    /// Un sujet d'avant (`presenter`, `assignee` seuls) relu avec ses groupes, puis
+    /// `presenter` et `assignee` tirés des groupes.
+    pub fn migrate_people(&mut self) {
+        if self.on_air.is_empty() && !self.presenter.trim().is_empty() {
+            self.on_air = vec![Person {
+                name: cut(self.presenter.trim(), MAX_FIELD),
+                role: "presenter".into(),
+                contact_id: None,
+            }];
+        }
+        if self.crew.is_empty() && !self.assignee.trim().is_empty() {
+            self.crew = clean_people(
+                self.assignee
+                    .split(',')
+                    .map(|n| Person {
+                        name: n.trim().to_string(),
+                        role: "journalist".into(),
+                        contact_id: None,
+                    })
+                    .collect(),
+            );
+        }
+        self.derive_people();
+    }
+
+    /// `presenter` et `assignee`, gardés pour ce qui les lit encore (grille, prompteur, export).
+    fn derive_people(&mut self) {
+        self.presenter = self
+            .on_air
+            .iter()
+            .find(|p| p.role == "presenter")
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
+        self.assignee = self
+            .crew
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+
     /// Compté dans le minutage et à l'antenne : ni pause, ni hors minutage, ni en préparation.
     pub fn timed(&self) -> bool {
         !self.brk && !self.float && !self.prep
@@ -124,6 +205,8 @@ pub struct StoryFields {
     pub prep: Option<bool>,
     pub assignee: Option<String>,
     pub hold: Option<bool>,
+    pub on_air: Option<Vec<Person>>,
+    pub crew: Option<Vec<Person>>,
 }
 
 /// Un changement demandé par quelqu'un.
@@ -148,6 +231,10 @@ pub enum Op {
         /// Le premier texte (une dépêche reprise, par exemple).
         #[serde(default)]
         text: String,
+        #[serde(default)]
+        on_air: Vec<Person>,
+        #[serde(default)]
+        crew: Vec<Person>,
     },
     PatchStory {
         id: String,
@@ -182,6 +269,19 @@ pub enum Op {
     DeleteBlock {
         story: String,
         block: String,
+    },
+    /// Un morceau retiré, remis tel quel (même identifiant) avant `before`, ou à la fin.
+    RestoreBlock {
+        story: String,
+        block: Block,
+        #[serde(default)]
+        before: Option<String>,
+    },
+    /// Un sujet retiré, remis tel quel avant `before`, ou à la fin.
+    RestoreStory {
+        story: Story,
+        #[serde(default)]
+        before: Option<String>,
     },
     MoveBlock {
         story: String,
@@ -311,6 +411,7 @@ impl Op {
         match self {
             Op::AddStory { .. }
             | Op::DeleteStory { .. }
+            | Op::RestoreStory { .. }
             | Op::MoveStory { .. }
             | Op::PatchRundown { .. }
             | Op::SendRoom { .. } => Need::Rundown,
@@ -508,6 +609,8 @@ impl Doc {
                 presenter,
                 plan,
                 text,
+                on_air,
+                crew,
             } => {
                 if self.stories.len() >= MAX_STORIES {
                     return Err("too many stories in this rundown".into());
@@ -531,9 +634,22 @@ impl Doc {
                     brk,
                     ..Story::default()
                 };
+                s.on_air = clean_people(on_air);
+                s.crew = clean_people(crew);
+                if s.on_air.is_empty() && !s.presenter.is_empty() {
+                    s.on_air.push(Person {
+                        name: s.presenter.clone(),
+                        role: "presenter".into(),
+                        contact_id: None,
+                    });
+                }
+                s.derive_people();
                 if brk {
                     s.kind.clear();
                     s.presenter.clear();
+                    s.on_air.clear();
+                    s.crew.clear();
+                    s.assignee.clear();
                     s.plan = 0;
                 } else {
                     s.blocks.push(Block {
@@ -567,8 +683,45 @@ impl Doc {
                 if let Some(v) = fields.kind {
                     s.kind = cut(v.trim(), MAX_FIELD);
                 }
+                // D'avant : un présentateur seul, à la tête de l'antenne.
                 if let Some(v) = fields.presenter {
-                    s.presenter = cut(v.trim(), MAX_FIELD);
+                    let v = cut(v.trim(), MAX_FIELD);
+                    s.on_air.retain(|p| p.role != "presenter" && p.name != v);
+                    if !v.is_empty() {
+                        s.on_air.insert(
+                            0,
+                            Person {
+                                name: v,
+                                role: "presenter".into(),
+                                contact_id: None,
+                            },
+                        );
+                    }
+                }
+                // D'avant : les noms de l'équipe, « A, B » (chacun garde son rôle).
+                if let Some(v) = fields.assignee {
+                    let old = std::mem::take(&mut s.crew);
+                    s.crew = clean_people(
+                        v.split(',')
+                            .map(|n| {
+                                let n = n.trim();
+                                old.iter().find(|p| p.name == n).cloned().unwrap_or(Person {
+                                    name: n.to_string(),
+                                    role: "journalist".into(),
+                                    contact_id: None,
+                                })
+                            })
+                            .collect(),
+                    );
+                }
+                if let Some(v) = fields.on_air {
+                    s.on_air = clean_people(v);
+                }
+                if let Some(v) = fields.crew {
+                    s.crew = clean_people(v);
+                }
+                if !s.brk {
+                    s.derive_people();
                 }
                 if let Some(v) = fields.plan {
                     s.plan = v.min(24 * 3600);
@@ -584,9 +737,6 @@ impl Doc {
                 }
                 if let Some(v) = fields.prep {
                     s.prep = v && !s.brk;
-                }
-                if let Some(v) = fields.assignee {
-                    s.assignee = cut(v.trim(), 600);
                 }
                 if let Some(v) = fields.hold {
                     s.hold = Some(v);
@@ -681,6 +831,63 @@ impl Doc {
                 }
                 touch(s);
                 ch.stories.push(story);
+            }
+            Op::RestoreBlock {
+                story,
+                mut block,
+                before,
+            } => {
+                let s = self.story_mut(&story)?;
+                if s.brk {
+                    return Err("a break has no text".into());
+                }
+                if s.blocks.len() >= MAX_BLOCKS {
+                    return Err("too many blocks in this story".into());
+                }
+                if block.id.trim().is_empty() || s.blocks.iter().any(|b| b.id == block.id) {
+                    return Err("this block is already there".into());
+                }
+                if block.kind == "mos" {
+                    if block.mos.is_none() {
+                        return Err("this item is empty".into());
+                    }
+                } else {
+                    block.kind = "text".into();
+                    block.mos = None;
+                }
+                block.cam = cut(&block.cam, MAX_FIELD);
+                block.text = cut(&block.text, MAX_TEXT);
+                let at = before
+                    .and_then(|x| s.blocks.iter().position(|b| b.id == x))
+                    .unwrap_or(s.blocks.len());
+                s.blocks.insert(at, block);
+                touch(s);
+                ch.stories.push(story);
+            }
+            Op::RestoreStory { mut story, before } => {
+                if self.stories.len() >= MAX_STORIES {
+                    return Err("too many stories in this rundown".into());
+                }
+                if story.id.trim().is_empty() || self.story(&story.id).is_some() {
+                    return Err("this story is already there".into());
+                }
+                if story.blocks.len() > MAX_BLOCKS {
+                    return Err("too many blocks in this story".into());
+                }
+                story.rundown = self.rundown.id.clone();
+                story.slug = cut(story.slug.trim(), MAX_SLUG);
+                if !STATUSES.contains(&story.status.as_str()) {
+                    story.status = "draft".into();
+                }
+                story.on_air = clean_people(std::mem::take(&mut story.on_air));
+                story.crew = clean_people(std::mem::take(&mut story.crew));
+                story.migrate_people();
+                touch(&mut story);
+                let id = story.id.clone();
+                self.stories.push(story);
+                self.place(&id, before.as_deref());
+                ch.rundown = true;
+                ch.stories.push(id);
             }
             Op::MoveBlock {
                 story,
@@ -1068,6 +1275,8 @@ mod tests {
                 presenter: String::new(),
                 plan: 30,
                 text: String::new(),
+                on_air: Vec::new(),
+                crew: Vec::new(),
             },
             "a",
         )
@@ -1377,6 +1586,8 @@ mod tests {
                 presenter: String::new(),
                 plan: 0,
                 text: String::new(),
+                on_air: Vec::new(),
+                crew: Vec::new(),
             },
             "Ada",
         )
@@ -1484,5 +1695,161 @@ mod tests {
         assert!(valid_day("2026-12-05"));
         assert!(!valid_day("2026-1-05"));
         assert!(!valid_day("2026/12/05"));
+    }
+
+    fn op(j: serde_json::Value) -> Op {
+        serde_json::from_value(j).unwrap()
+    }
+
+    #[test]
+    fn people_old_stories_and_groups() {
+        // Un sujet d'avant : son présentateur à l'antenne, ses affectés dans l'équipe.
+        let mut old: Story =
+            serde_json::from_str(r#"{"id":"s1","presenter":"Ada","assignee":"Léa, Max , ,Léa"}"#)
+                .unwrap();
+        old.migrate_people();
+        assert_eq!(old.on_air.len(), 1);
+        assert_eq!(
+            (old.on_air[0].name.as_str(), old.on_air[0].role.as_str()),
+            ("Ada", "presenter")
+        );
+        let crew: Vec<(&str, &str)> = old
+            .crew
+            .iter()
+            .map(|p| (p.name.as_str(), p.role.as_str()))
+            .collect();
+        assert_eq!(crew, [("Léa", "journalist"), ("Max", "journalist")]);
+        assert_eq!(
+            (old.presenter.as_str(), old.assignee.as_str()),
+            ("Ada", "Léa, Max")
+        );
+        let j = serde_json::to_value(&old).unwrap();
+        assert_eq!(j["onAir"][0]["role"], "presenter");
+        assert!(j["onAir"][0].get("contactId").is_none());
+
+        // Les groupes changés : `presenter` et `assignee` suivent.
+        let mut d = doc();
+        let s = add(&mut d, "A", None);
+        d.apply(
+            op(serde_json::json!({"op":"patchStory","id":s,"fields":{
+                "onAir":[{"name":"Lin","role":"guest"},{"name":" Ada ","role":"presenter","contactId":"p1"},{"name":"","role":"guest"}],
+                "crew":[{"name":"Léa","role":"camera"},{"name":"Léa","role":"editor"}]}})),
+            "a",
+        )
+        .unwrap();
+        let st = d.story(&s).unwrap();
+        assert_eq!(st.on_air.len(), 2);
+        assert_eq!(st.on_air[1].contact_id.as_deref(), Some("p1"));
+        assert_eq!(
+            (st.presenter.as_str(), st.assignee.as_str()),
+            ("Ada", "Léa")
+        );
+        // D'avant : un présentateur et des affectés écrits ; les rôles gardés.
+        d.apply(
+            op(serde_json::json!({"op":"patchStory","id":s,"fields":{"presenter":"Max","assignee":"Léa, Tom"}})),
+            "a",
+        )
+        .unwrap();
+        let st = d.story(&s).unwrap();
+        let on: Vec<&str> = st.on_air.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(on, ["Max", "Lin"]);
+        let crew: Vec<(&str, &str)> = st
+            .crew
+            .iter()
+            .map(|p| (p.name.as_str(), p.role.as_str()))
+            .collect();
+        assert_eq!(crew, [("Léa", "camera"), ("Tom", "journalist")]);
+        assert_eq!(
+            (st.presenter.as_str(), st.assignee.as_str()),
+            ("Max", "Léa, Tom")
+        );
+        // Un nouveau sujet avec un présentateur : à l'antenne.
+        d.apply(
+            op(serde_json::json!({"op":"addStory","slug":"B","presenter":"Ada"})),
+            "a",
+        )
+        .unwrap();
+        let b = d.ordered().last().unwrap().on_air.clone();
+        assert_eq!(b[0].name, "Ada");
+    }
+
+    #[test]
+    fn a_deleted_block_comes_back_in_its_place() {
+        let mut d = doc();
+        let s = add(&mut d, "A", None);
+        let first = d.story(&s).unwrap().blocks[0].id.clone();
+        for t in ["deux", "trois"] {
+            d.apply(
+                op(serde_json::json!({"op":"addBlock","story":s,"text":t})),
+                "a",
+            )
+            .unwrap();
+        }
+        let blocks = d.story(&s).unwrap().blocks.clone();
+        let mid = blocks[1].clone();
+        d.apply(
+            op(serde_json::json!({"op":"deleteBlock","story":s,"block":mid.id})),
+            "a",
+        )
+        .unwrap();
+        assert_eq!(d.story(&s).unwrap().blocks.len(), 2);
+        let back = op(
+            serde_json::json!({"op":"restoreBlock","story":s,"block":mid,"before":blocks[2].id}),
+        );
+        d.apply(back.clone(), "a").unwrap();
+        assert_eq!(d.story(&s).unwrap().blocks, blocks);
+        // Pas deux fois.
+        assert!(d.apply(back, "a").is_err());
+        // Un élément remis à la fin (la suite n'est plus là).
+        d.apply(
+            op(serde_json::json!({"op":"addElement","story":s,"kind":"VIDEO","slug":"ITW","secs":20})),
+            "a",
+        )
+        .unwrap();
+        let el = d.story(&s).unwrap().blocks[3].clone();
+        d.apply(
+            op(serde_json::json!({"op":"deleteBlock","story":s,"block":el.id})),
+            "a",
+        )
+        .unwrap();
+        d.apply(
+            op(serde_json::json!({"op":"restoreBlock","story":s,"block":el,"before":"gone"})),
+            "a",
+        )
+        .unwrap();
+        let now = &d.story(&s).unwrap().blocks;
+        assert_eq!(now.last().unwrap(), &el);
+        assert_eq!(now[0].id, first);
+        // Un élément sans son contenu ne revient pas.
+        let empty = Block {
+            id: "bx".into(),
+            kind: "mos".into(),
+            ..Block::default()
+        };
+        assert!(d
+            .apply(
+                op(serde_json::json!({"op":"restoreBlock","story":s,"block":empty})),
+                "a"
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn a_deleted_story_comes_back_in_its_place() {
+        let mut d = doc();
+        let a = add(&mut d, "A", None);
+        let b = add(&mut d, "B", None);
+        add(&mut d, "C", None);
+        let st = d.story(&b).unwrap().clone();
+        d.apply(Op::DeleteStory { id: b.clone() }, "a").unwrap();
+        assert_eq!(slugs(&d), ["A", "C"]);
+        let c = d.rundown.order[1].clone();
+        let back = op(serde_json::json!({"op":"restoreStory","story":st,"before":c}));
+        assert_eq!(back.need(), Need::Rundown);
+        d.apply(back.clone(), "a").unwrap();
+        assert_eq!(slugs(&d), ["A", "B", "C"]);
+        assert_eq!(d.story(&b).unwrap().blocks, st.blocks);
+        assert!(d.apply(back, "a").is_err());
+        assert_eq!(d.story(&a).unwrap().slug, "A");
     }
 }

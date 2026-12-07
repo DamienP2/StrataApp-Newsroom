@@ -137,6 +137,17 @@ export function colorOf(id: string): string {
   return COLORS[Math.abs(h) % COLORS.length];
 }
 
+/** « Claire Dumont » → « C. Dumont » ; « Jean-Pierre Le Floch » → « J.-P. Le Floch ». */
+export function abbr(name: string): string {
+  const p = name.trim().split(/\s+/);
+  if (p.length < 2) return name.trim();
+  const first = p[0]
+    .split('-')
+    .map((x) => (x ? `${x[0].toUpperCase()}.` : ''))
+    .join('-');
+  return `${first} ${p.slice(1).join(' ')}`;
+}
+
 export function initials(name: string): string {
   const p = name.trim().split(/[\s._-]+/).filter(Boolean);
   return ((p[0]?.[0] ?? '?') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();

@@ -133,7 +133,10 @@ impl Store {
         let mut stories = Vec::new();
         for j in rows {
             match serde_json::from_str::<Story>(&j.map_err(err)?) {
-                Ok(s) => stories.push(s),
+                Ok(mut s) => {
+                    s.migrate_people();
+                    stories.push(s);
+                }
                 Err(e) => tracing::warn!("story of {id} unreadable: {e}"),
             }
         }

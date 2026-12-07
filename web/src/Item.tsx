@@ -3,17 +3,19 @@
 // son fichier et d'où il vient, ses réglages (lecteur et fin d'une vidéo, champs d'un Graphics,
 // source d'un direct) ; à droite sa durée et son état, puis Modifier et Retirer.
 import { useEffect, useRef, useState } from 'react';
-import { Box, ChevronDown, ExternalLink, File, Film, Pencil, Play, Plus, RotateCcw, Scissors, Trash2, Video, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Box, ChevronDown, ExternalLink, File, Film, Pencil, Play, Plus, Trash2, Video } from 'lucide-react';
 import { openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
-import { EL, GraphicTest, clock, editElement, parseClock, players, usePeaks } from './Elements';
+import { EL, GraphicTest, editElement, players, usePeaks } from './Elements';
+import { VideoEditor } from './Editor';
 import { send, useLive, type Block, type ElementKind, type MosItem, type Story } from './live';
 import { loadSources, mediaUrl, SourceThumb, useSources } from './Media';
 import { AIR_ENDS, airEnd, channelName, deviceName, editItem, editItemXml, elKind, extractUrl, gfxTiming, graphic, graphicPreview, itemXml, pluginFor, srcOf, SRC_LABEL, useMos, withField } from './mos';
 import { itemState } from './parts';
 import { pluginIcon } from './Plugins';
-import { Pop } from './Pop';
-import { fmt, mosSecs, parseDur } from './time';
+import { DurPick } from './Pop';
+import { fmt, mosSecs } from './time';
 
 /** Le genre d'un élément ; un ancien élément sans genre avec une copie vidéo est une vidéo. */
 export const kindOf = (m: MosItem) => elKind(m.objId, m.kind) || (m.proxy ? 'VIDEO' : '');
@@ -70,16 +72,16 @@ function Pick({ value, label, title, options, onPick, disabled }: { value: strin
   );
 }
 
-/** La fin d'une vidéo dans Air. */
+/** La fin d'une vidéo dans Air : les cinq modes, celui choisi allumé. */
 function Ends({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
   return (
-    <div className="nr-seg sm" title={t('End')}>
+    <span className="nr-ams" title={t('End')}>
       {AIR_ENDS.map((x) => (
-        <button key={x} type="button" className={value === x ? 'on' : ''} disabled={disabled} onClick={() => value !== x && onChange(x)}>
+        <button key={x} type="button" className={`at m-${x.toLowerCase()}${value === x ? ' on' : ''}`} disabled={disabled} onClick={() => value !== x && onChange(x)}>
           {x}
         </button>
       ))}
-    </div>
+    </span>
   );
 }
 
@@ -99,109 +101,63 @@ function Wave({ url, Icon }: { url: string | null; Icon: typeof Film }) {
   );
 }
 
-/** Les points d'entrée et de sortie d'une vidéo ou d'un son : la ligne du fichier, ses poignées,
- *  les deux temps, la durée ; « Fichier entier » les efface. */
-function TrimPop({ anchor, s, b, onClose }: { anchor: HTMLElement | null; s: Story; b: Block; onClose: () => void }) {
-  const m = b.mos!;
-  const tb = m.tb || 25;
-  const len = m.dur / tb;
-  const a0 = (m.edStart ?? 0) / tb;
-  const z0 = m.edDur ? ((m.edStart ?? 0) + m.edDur) / tb : len;
-  const [inAt, setIn] = useState(a0);
-  const [outAt, setOut] = useState(z0);
-  useEffect(() => {
-    setIn(a0);
-    setOut(z0);
-  }, [a0, z0]);
-  const cur = useRef({ inAt, outAt });
-  cur.current = { inAt, outAt };
-  const bar = useRef<HTMLDivElement>(null);
-  const thumb = mediaUrl(m, m.thumb);
-  const commit = (a: number, z: number) => {
-    const full = a <= 0.05 && z >= len - 0.05;
-    const edStart = full ? 0 : Math.round(a * tb);
-    const edDur = full ? 0 : Math.max(1, Math.round((z - a) * tb));
-    if (edStart === (m.edStart ?? 0) && edDur === (m.edDur ?? 0)) return;
-    void send([{ op: 'trimMos', story: s.id, block: b.id, edStart, edDur }]);
-  };
-  const at = (x: number) => {
-    const r = bar.current!.getBoundingClientRect();
-    return Math.min(len, Math.max(0, ((x - r.left) / r.width) * len));
-  };
-  const drag = (which: 'in' | 'out') => (e: React.PointerEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const move = (ev: PointerEvent) => {
-      const v = at(ev.clientX);
-      if (which === 'in') setIn(Math.min(v, cur.current.outAt - 0.2));
-      else setOut(Math.max(v, cur.current.inAt + 0.2));
-    };
-    const up = () => {
-      removeEventListener('pointermove', move);
-      removeEventListener('pointerup', up);
-      commit(cur.current.inAt, cur.current.outAt);
-    };
-    addEventListener('pointermove', move);
-    addEventListener('pointerup', up);
-  };
-  const pct = (x: number) => `${len > 0 ? Math.min(100, Math.max(0, (x / len) * 100)) : 0}%`;
-  const field = (v: number, set: (x: number) => void) => (
-    <input
-      key={v}
-      className="mono"
-      defaultValue={clock(v)}
-      onBlur={(e) => {
-        const x = parseClock(e.target.value);
-        if (x === null) return void (e.target.value = clock(v));
-        set(x);
-      }}
-      onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), (e.target as HTMLInputElement).blur())}
-    />
-  );
+/** Une durée réglée à la fenêtre des minutes et secondes. */
+function DurButton({ value, title, write, onCommit }: { value: number; title: string; write: boolean; onCommit: (v: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
   return (
-    <Pop anchor={anchor} align="right" width={330} onClose={onClose} className="pad">
-      <div ref={bar} className="nr-tl2" style={thumb ? { backgroundImage: `url("${thumb}")` } : undefined}>
-        <span className="cut" style={{ left: 0, width: pct(inAt) }} />
-        <span className="cut" style={{ left: pct(outAt), right: 0 }} />
-        <span className="h" style={{ left: pct(inAt) }} title={t('In')} onPointerDown={drag('in')} />
-        <span className="h" style={{ left: pct(outAt) }} title={t('Out')} onPointerDown={drag('out')} />
+    <>
+      <button ref={ref} type="button" className={`dpk${open ? ' open' : ''}`} title={title} disabled={!write} onClick={() => setOpen(!open)}>
+        {value > 0 ? fmt(value) : '—'}
+      </button>
+      {open && <DurPick anchor={ref.current} value={value} onCommit={onCommit} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+/** Retirer un élément : confirmé, avec sa vignette, son titre, sa durée et son fichier. */
+function RemoveConfirm({ thumb, thumbCls, title, info, onYes, onClose }: { thumb: React.ReactNode; thumbCls: string; title: string; info: string; onYes: () => void; onClose: () => void }) {
+  const yes = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    yes.current?.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        onClose();
+      }
+    };
+    addEventListener('keydown', key, true);
+    return () => removeEventListener('keydown', key, true);
+  }, [onClose]);
+  return createPortal(
+    <div className="nr-ovl" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="nr-cf" role="dialog" aria-label={t('Remove')}>
+        <div className="r">
+          <span className={`nr-cfth${thumbCls}`}>{thumb}</span>
+          <div>
+            <b>{t('Remove “{name}”?', { name: title })}</b>
+            {info && <small className="mono">{info}</small>}
+          </div>
+        </div>
+        <div className="f">
+          <button type="button" className="st-btn" onClick={onClose}>
+            {t('Cancel')}
+          </button>
+          <button
+            ref={yes}
+            type="button"
+            className="st-btn danger-solid"
+            onClick={() => {
+              onClose();
+              onYes();
+            }}
+          >
+            {t('Remove')}
+          </button>
+        </div>
       </div>
-      <div className="nr-tlsc mono">
-        <span>0:00</span>
-        <span>{fmt(len)}</span>
-      </div>
-      <div className="nr-tlf">
-        <label>
-          {t('In')}
-          {field(inAt, (x) => {
-            const v = Math.max(0, Math.min(x, outAt - 0.2));
-            setIn(v);
-            commit(v, outAt);
-          })}
-        </label>
-        <label>
-          {t('Out')}
-          {field(outAt, (x) => {
-            const v = Math.min(len, Math.max(x, inAt + 0.2));
-            setOut(v);
-            commit(inAt, v);
-          })}
-        </label>
-        <b className="mono">{fmt(Math.max(0, outAt - inAt))}</b>
-        <button
-          type="button"
-          className="st-icon-btn ghost"
-          title={t('Full file')}
-          onClick={() => {
-            setIn(0);
-            setOut(len);
-            commit(0, len);
-          }}
-        >
-          <RotateCcw size={14} />
-        </button>
-      </div>
-    </Pop>
+    </div>,
+    document.body,
   );
 }
 
@@ -225,17 +181,19 @@ export function ItemBlock({ s, b, write }: { s: Story; b: Block; write: boolean 
   const timing = k === 'CG' && !todo ? gfxTiming(m) : null;
   const [signal, setSignal] = useState(true);
   const [testing, setTesting] = useState(false);
-  const [trim, setTrim] = useState(false);
   const [broken, setBroken] = useState<string | null>(null);
-  const trimRef = useRef<HTMLButtonElement>(null);
+  const [asking, setAsking] = useState(false);
+  const [editing, setEditing] = useState(false);
   useEffect(() => {
     if (k === 'LIVE') loadSources();
   }, [k]);
   // Ce qui le rouvre : la fenêtre de choix (à fournir, direct), sa fenêtre (un élément d'un plugin
   // Strata), ou son plugin HTML5.
+  // Une vidéo d'un appareil : la fenêtre de montage, comme dans Air.
   const own = !!k || !!plugin?.app;
-  const edit = write ? (todo || direct || own ? () => editElement(s.id, b) : plugin ? () => editItem(s.id, b) : undefined) : undefined;
-  const remove = () => void send([{ op: 'deleteBlock', story: s.id, block: b.id }]);
+  const video = k === 'VIDEO' && !todo && !!m.mosId;
+  const edit = write ? (video ? () => setEditing(true) : todo || direct || own ? () => editElement(s.id, b) : plugin ? () => editItem(s.id, b) : undefined) : undefined;
+  const remove = () => setAsking(true);
   // Sans appareil (à fournir, direct) : son titre, sa durée, sa source, son lecteur et sa fin.
   const setEl = (c: { slug?: string; secs?: number; source?: string; channel?: string; end?: string }) =>
     void send([{ op: 'setElement', story: s.id, block: b.id, slug: c.slug ?? m.slug, secs: c.secs ?? secs, source: c.source ?? m.source ?? '', channel: c.channel ?? m.channel, end: c.end ?? airEnd(m.metadata) }]);
@@ -374,29 +332,11 @@ export function ItemBlock({ s, b, write }: { s: Story; b: Block; write: boolean 
 
   // Sa durée : prévue (à fournir, direct), tenue (Graphics), sinon celle du fichier.
   let dur: React.ReactNode;
-  const durInput = (value: number, title: string, commit: (v: number) => void, empty = '') => (
-    <Inline
-      className="mono"
-      value={value > 0 ? fmt(value) : empty}
-      placeholder="—"
-      title={title}
-      readOnly={!write}
-      onCommit={(v) => {
-        const d = v.trim() ? parseDur(v) : 0;
-        if (d !== null) commit(d);
-      }}
-    />
-  );
-  if (todo || direct) dur = durInput(secs, t('Planned duration'), (d) => setEl({ secs: d }));
-  else if (k === 'CG' && timing) dur = durInput(timing.hold, t('Held'), (d) => setItem(editItemXml(itemXml(b), { hold: d })));
+  if (todo || direct) dur = <DurButton value={secs} title={t('Planned duration')} write={write} onCommit={(d) => setEl({ secs: d })} />;
+  else if (k === 'CG' && timing) dur = <DurButton value={timing.hold} title={t('Held')} write={write} onCommit={(d) => setItem(editItemXml(itemXml(b), { hold: d }))} />;
   else
     dur = (
       <span className="ro" title={t('Duration')}>
-        {(k === 'VIDEO' || k === 'AUDIO') && write && m.dur > 0 && (
-          <button ref={trimRef} type="button" className={trim ? 'open' : ''} title={`${t('In')} / ${t('Out')}`} onClick={() => setTrim(!trim)}>
-            <Scissors size={13} />
-          </button>
-        )}
         {secs > 0 ? fmt(secs) : '—'}
       </span>
     );
@@ -441,11 +381,21 @@ export function ItemBlock({ s, b, write }: { s: Story; b: Block; write: boolean 
         )}
         {canDelete && (
           <button type="button" className="st-icon-btn ghost" title={t('Remove')} onClick={remove}>
-            <X size={14} />
+            <Trash2 size={13} />
           </button>
         )}
       </div>
-      {trim && <TrimPop anchor={trimRef.current} s={s} b={b} onClose={() => setTrim(false)} />}
+      {asking && (
+        <RemoveConfirm
+          thumb={thumb}
+          thumbCls={thumbCls}
+          title={m.slug || (E ? t(E.label) : m.objId)}
+          info={[secs > 0 ? fmt(secs) : '', todo || direct ? '' : fileName(m)].filter(Boolean).join(' · ')}
+          onYes={() => void send([{ op: 'deleteBlock', story: s.id, block: b.id }])}
+          onClose={() => setAsking(false)}
+        />
+      )}
+      {editing && <VideoEditor s={s} b={b} onClose={() => setEditing(false)} />}
       {testing && g && <GraphicTest title={m.slug || m.objId} g={g} onClose={() => setTesting(false)} />}
     </div>
   );

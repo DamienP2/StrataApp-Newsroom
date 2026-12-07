@@ -176,12 +176,7 @@ async fn reserve(
         .hub
         .story(&id, &b.story)
         .map(|st| {
-            let who: Vec<&str> = st
-                .assignee
-                .split(',')
-                .map(str::trim)
-                .filter(|x| !x.is_empty())
-                .collect();
+            let who: Vec<&str> = st.crew.iter().map(|p| p.name.as_str()).collect();
             json!({ "story": st.slug, "for": who }).to_string()
         })
         .unwrap_or_default();

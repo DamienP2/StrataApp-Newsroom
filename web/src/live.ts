@@ -70,6 +70,14 @@ export interface Block {
   mos?: MosItem;
 }
 
+/** Une personne d'un sujet : son nom, son rôle (`presenter`, `columnist`, `guest`, `journalist`,
+ *  `camera`, `editor`, `crew`, ou libre) et sa fiche de l'annuaire. */
+export interface StoryPerson {
+  name: string;
+  role: string;
+  contactId?: string;
+}
+
 export interface Story {
   id: string;
   rundown: string;
@@ -82,8 +90,12 @@ export interface Story {
   brk: boolean;
   /** En préparation : sous l'ordre de passage, ni minuté ni à l'antenne. */
   prep?: boolean;
-  /** Le journaliste chargé du sujet. */
+  /** Ceux qui font le sujet, « A, B » (tiré de `crew`). */
   assignee?: string;
+  /** À l'antenne : présentateur, chroniqueurs, invités. */
+  onAir?: StoryPerson[];
+  /** L'équipe qui le prépare : journaliste, JRI, monteur… */
+  crew?: StoryPerson[];
   /** Durée tenue (sans valeur : d'après le type). */
   hold?: boolean;
   blocks: Block[];
@@ -143,9 +155,11 @@ export interface Person {
 
 /** Un changement (voir src/model.rs). */
 export type Op =
-  | { op: 'addStory'; after?: string | null; brk?: boolean; slug?: string; kind?: string; presenter?: string; plan?: number; text?: string }
-  | { op: 'patchStory'; id: string; fields: Partial<Pick<Story, 'slug' | 'kind' | 'presenter' | 'plan' | 'status' | 'float' | 'prep' | 'assignee' | 'hold'>> }
+  | { op: 'addStory'; after?: string | null; brk?: boolean; slug?: string; kind?: string; presenter?: string; plan?: number; text?: string; onAir?: StoryPerson[]; crew?: StoryPerson[] }
+  | { op: 'patchStory'; id: string; fields: Partial<Pick<Story, 'slug' | 'kind' | 'presenter' | 'plan' | 'status' | 'float' | 'prep' | 'assignee' | 'hold' | 'onAir' | 'crew'>> }
   | { op: 'deleteStory'; id: string }
+  | { op: 'restoreStory'; story: Story; before?: string | null }
+  | { op: 'restoreBlock'; story: string; block: Block; before?: string | null }
   | { op: 'moveStory'; id: string; before?: string | null }
   | { op: 'addBlock'; story: string; after?: string | null; cam?: string; text?: string }
   | { op: 'setBlock'; story: string; block: string; text?: string; cam?: string }
@@ -219,7 +233,7 @@ function flush(key: string) {
   clearTimeout(timers.get(key));
   timers.delete(key);
   pending.delete(key);
-  if (f) void send([f()]);
+  if (f) void send([f()], { record: false });
 }
 
 /** Un changement qui part 300 ms après la dernière frappe (le dernier l'emporte). */
@@ -260,11 +274,21 @@ function keepMine(fresh: Story, mine: Story | undefined): Story {
 
 // ---------- Le serveur ----------
 
-export async function send(ops: Op[]): Promise<{ rev: number; created: string[] } | null> {
+/** Ce que la dernière action de cette personne défait : posé par `undo.ts`. */
+let recorder: ((ops: Op[], before: { rd: Rundown; stories: Story[] }, created: string[]) => void) | null = null;
+export const setRecorder = (f: typeof recorder) => {
+  recorder = f;
+};
+
+/** Envoie des changements ; `record: false` : hors de « Annuler » (frappe, annuler lui-même). */
+export async function send(ops: Op[], opts: { record?: boolean } = {}): Promise<{ rev: number; created: string[] } | null> {
   const rd = get().rd;
   if (!rd) return null;
+  const before = { rd, stories: get().stories };
   try {
-    return await api<{ rev: number; created: string[] }>('POST', `/api/rundowns/${rd.id}/ops`, { ops });
+    const r = await api<{ rev: number; created: string[] }>('POST', `/api/rundowns/${rd.id}/ops`, { ops });
+    if (opts.record !== false) recorder?.(ops, before, r?.created ?? []);
+    return r;
   } catch (e) {
     const msg = e instanceof ApiError && e.status === 409 ? e.message : e instanceof ApiError && e.status === 403 ? t('Not allowed') : t('The change was not saved');
     toast(msg, 'error');

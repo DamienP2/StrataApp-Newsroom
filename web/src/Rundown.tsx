@@ -492,7 +492,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Pick
   };
   const duplicate = async (s: Story) => {
     const text = s.blocks.map((b) => b.text).join('\n\n');
-    const r = await send([{ op: 'addStory', after: s.id, slug: s.slug, kind: s.kind, presenter: s.presenter, plan: s.plan, text }]);
+    const r = await send([{ op: 'addStory', after: s.id, slug: s.slug, kind: s.kind, presenter: s.presenter, plan: s.plan, text, onAir: s.onAir, crew: s.crew }]);
     if (r?.created[0]) select(r.created[0]);
   };
   const renameBreak = async (s: Story) => {

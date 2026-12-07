@@ -23,7 +23,6 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
-  UserRound,
   X,
 } from 'lucide-react';
 import { Badge, confirmDialog, locale, openContextMenu, t, type MenuEntry } from '@strata/ui';
@@ -39,7 +38,7 @@ import { CopyDialog, RundownDialog, exportXml, timed } from './Rundown';
 import { SendButton } from './Send';
 import { ShowLogo } from './Shows';
 import { useShow } from './shows';
-import { dayLabel, daySecs, dur3, est, hm, hms, onAir, parseHm, today } from './time';
+import { abbr, dayLabel, daySecs, dur3, est, hm, hms, onAir, parseHm, today } from './time';
 
 export interface DeskView {
   todoOnly: boolean;
@@ -328,11 +327,10 @@ export function RundownHead({ view }: { view: DeskView }) {
           {build && !sent && <ChevronDown size={13} className="cv" />}
         </button>
         <div ref={presRef} className={`nr-grp${pres ? ' open' : ''}${presenters.length > 2 ? ' many' : ''}`} title={t('Presenters')}>
-          <UserRound size={13} />
           {presenters.map((n) => (
             <span key={n} className="nr-pp" title={n}>
               <Avatar id={n} name={n} size={20} />
-              <span className="nm">{n}</span>
+              <span className="nm">{abbr(n)}</span>
               {build && (
                 <button type="button" className="x" title={t('Remove')} onClick={() => setPresenters(presenters.filter((x) => x !== n))}>
                   <X size={12} />

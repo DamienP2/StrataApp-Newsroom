@@ -66,8 +66,11 @@ export function says(e: Entry): string {
       if ('slug' in d) out.push(`${t('Title')} : ${d.slug}`);
       if ('status' in d) out.push(`${t('Status')} : ${t(STATUS_LABEL[d.status as keyof typeof STATUS_LABEL] ?? String(d.status))}`);
       if ('kind' in d) out.push(`${t('Type')} : ${d.kind}`);
-      if ('presenter' in d) out.push(`${t('Presenter')} : ${d.presenter || '—'}`);
-      if ('assignee' in d) out.push(`${t('Assigned')} : ${d.assignee || '—'}`);
+      if ('presenter' in d && !('onAir' in d)) out.push(`${t('Presenter')} : ${d.presenter || '—'}`);
+      if ('assignee' in d && !('crew' in d)) out.push(`${t('Assigned')} : ${d.assignee || '—'}`);
+      const who = (v: unknown) => (Array.isArray(v) ? v.map((p) => (p as { name?: string }).name).filter(Boolean).join(', ') : '') || '—';
+      if ('onAir' in d) out.push(`${t('On-air people')} : ${who(d.onAir)}`);
+      if ('crew' in d) out.push(`${t('Team')} : ${who(d.crew)}`);
       if ('plan' in d) out.push(`${t('Planned')} : ${fmt(Number(d.plan))}`);
       if ('float' in d) out.push(d.float ? t('Left out of the timing') : t('Counted in the timing'));
       if ('hold' in d) out.push(d.hold ? t('Held duration') : t('Measured duration'));

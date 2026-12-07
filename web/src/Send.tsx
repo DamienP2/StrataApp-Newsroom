@@ -2,7 +2,7 @@
 // comme l'envoi), puis le journal des changements partis depuis (chaque changement suit tout seul).
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, Box, RefreshCw, Send as SendIcon, Server, X } from 'lucide-react';
+import { Ban, Box, ChevronDown, List, RefreshCw, Send as SendIcon, Server, X } from 'lucide-react';
 import { Modal, locale, t, toast } from '@strata/ui';
 import { api } from './api';
 import { can, roomNames, send, useLive, type Rundown, type Story } from './live';
@@ -26,6 +26,11 @@ interface PItem {
   kind: string;
   secs: number;
   todo: boolean;
+  storySlug: string;
+  channel: string;
+  channelName: string;
+  end: string;
+  playlist: string;
 }
 
 interface PTarget {
@@ -35,6 +40,7 @@ interface PTarget {
   plugin: boolean;
   icon: string;
   ok: boolean;
+  defaultChannel: string;
   items: PItem[];
 }
 
@@ -48,15 +54,114 @@ interface Preview {
   left: PItem[];
 }
 
-const Row = ({ i, end }: { i: PItem; end: React.ReactNode }) => (
-  <div className="rw">
-    <span className="p">{i.page}</span>
-    <span className="s">{i.slug || i.objId || t('Untitled')}</span>
-    {end}
-  </div>
-);
+/** L'objet en court : sans le plugin devant (`graphics:jt/titre` → `jt/titre`). */
+const shortObj = (o: string) => (/^[a-z][a-z0-9_-]*:/.test(o) ? o.slice(o.indexOf(':') + 1) : o);
 
-/** Le récapitulatif avant l'envoi, en lecture seule : par appareil, ce qui part ; puis ce qui ne part pas. */
+/** Les lignes d'éléments : la page et le sujet une fois par sujet. */
+function Rows({ items, why }: { items: PItem[]; why?: (i: PItem) => string }) {
+  return (
+    <>
+      {items.map((i, n) => {
+        const same = n > 0 && items[n - 1].story === i.story;
+        const k = elKind(i.objId, i.kind) || i.kind;
+        const Icon = EL[k as keyof typeof EL]?.Icon ?? Box;
+        const title = i.slug || shortObj(i.objId) || t('Untitled');
+        return (
+          <div key={i.block} className={`rw${same ? ' same' : ''}`}>
+            <span className="p">{same ? '' : i.page}</span>
+            <span className="s" title={i.storySlug}>
+              {same ? '' : i.storySlug}
+            </span>
+            <span className={`k k-${k}`}>
+              <Icon size={13} />
+            </span>
+            <span className="t" title={title}>
+              {title}
+            </span>
+            {why ? (
+              <span className="why">{why(i)}</span>
+            ) : i.todo ? (
+              <span className="st-badge warn">{t('not supplied')}</span>
+            ) : (
+              <span className="o" title={i.objId}>
+                {shortObj(i.objId)}
+              </span>
+            )}
+            <span className="d">{i.secs > 0 ? fmt(i.secs) : ''}</span>
+            {i.end && !why ? <span className="e">{i.end}</span> : <span />}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** Un canal d'une destination : son nom, défaut ou playlists, ses éléments. */
+function Chan({ g, name, items }: { g: PTarget; name: string; items: PItem[] }) {
+  const [open, setOpen] = useState(true);
+  const ch = items[0]?.channel ?? '';
+  const gfx = items.some((i) => i.objId.startsWith('graphics:'));
+  const lists = new Set(items.filter((i) => i.objId.startsWith('graphics:')).map((i) => i.playlist)).size;
+  return (
+    <div className={`ch${open ? '' : ' shut'}`}>
+      <button type="button" className="chh" onClick={() => setOpen(!open)}>
+        <ChevronDown size={13} />
+        <b>{name || '—'}</b>
+        {!!ch && ch === g.defaultChannel && <span className="tg">{t('default')}</span>}
+        {gfx && (
+          <span className="tg">
+            <List size={11} />
+            {lists > 1 ? t('{n} playlists', { n: lists }) : t('{n} playlist', { n: lists })}
+          </span>
+        )}
+        <span className="c">{items.length}</span>
+      </button>
+      {open && <Rows items={items} />}
+    </div>
+  );
+}
+
+/** Les éléments d'une destination, par canal (dans l'ordre où ils viennent). */
+function byChannel(items: PItem[]): [string, PItem[]][] {
+  const out = new Map<string, PItem[]>();
+  for (const i of items) out.set(i.channel, [...(out.get(i.channel) ?? []), i]);
+  return [...out.entries()];
+}
+
+function Dest({ g }: { g: PTarget }) {
+  const Icon = g.plugin ? pluginIcon(g.icon) : Server;
+  const ends = g.items.some((i) => i.end);
+  return (
+    <section className="dst">
+      <div className="dh">
+        <Icon size={14} />
+        <b>{g.name}</b>
+        <small>{g.plugin ? t('Plugin') : 'MOS'}</small>
+        <span className="mid">{g.mosId.toUpperCase()}</span>
+        <i className={`st-dot ${g.ok ? 'ok' : 'off'}`} />
+        <span className="c">{g.items.length}</span>
+      </div>
+      <div className="cols">
+        <span>{t('Page')}</span>
+        <span>{t('Story')}</span>
+        <span />
+        <span>{t('Item')}</span>
+        <span>{t('Object')}</span>
+        <span className="r">{t('Duration')}</span>
+        <span>{ends ? t('End') : ''}</span>
+      </div>
+      {byChannel(g.items).map(([ch, items]) => (
+        <Chan key={ch || '-'} g={g} name={items[0].channelName || ch} items={items} />
+      ))}
+    </section>
+  );
+}
+
+/** Pourquoi un élément ne part pas. */
+const whyLeft = (i: PItem) => (elKind(i.objId, i.kind) === 'LIVE' || i.kind === 'LIVE' ? t('Live') : i.todo ? t('To supply') : t('No device'));
+
+/** Le récapitulatif avant l'envoi, en lecture seule : par destination et par canal, ce qui part ;
+ *  puis ce qui ne part pas. */
 function SendModal({ rd, room, onClose }: { rd: Rundown; room: string; onClose: () => void }) {
   const [p, setP] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -76,9 +181,27 @@ function SendModal({ rd, room, onClose }: { rd: Rundown; room: string; onClose: 
     setBusy(false);
     if (r) onClose();
   };
-  // Les plugins un peu plus larges que les appareils et que ce qui ne part pas.
-  const widths = [...(p?.targets ?? []).map((g) => (g.plugin ? 1.2 : 0.9)), ...(p?.left.length ? [0.9] : [])];
-  const grid = widths.length > 4 ? 'repeat(4, minmax(0, 1fr))' : widths.length ? widths.map((w) => `minmax(0, ${w}fr)`).join(' ') : '1fr';
+  // Deux colonnes, chaque section dans la plus courte.
+  const cols: React.ReactNode[][] = [[], []];
+  const h = [0, 0];
+  const put = (node: React.ReactNode, rows: number) => {
+    const c = h[0] <= h[1] ? 0 : 1;
+    cols[c].push(node);
+    h[c] += rows;
+  };
+  for (const g of p?.targets ?? []) put(<Dest key={g.key} g={g} />, 3 + g.items.length + byChannel(g.items).length);
+  if (p?.left.length)
+    put(
+      <section key="left" className="dst off">
+        <div className="dh">
+          <Ban size={14} />
+          <b>{t('Not sent')}</b>
+          <span className="c">{p.left.length}</span>
+        </div>
+        <Rows items={p.left} why={whyLeft} />
+      </section>,
+      1 + p.left.length,
+    );
   return createPortal(
     <div className="nr-ovl" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="nr-mdl" role="dialog" aria-label={t('Send to {room}', { room })}>
@@ -94,53 +217,33 @@ function SendModal({ rd, room, onClose }: { rd: Rundown; room: string; onClose: 
               {t('Items')}
               <b>{p?.items ?? '–'}</b>
             </span>
+            {!!p?.targets.length && <i className="vs" />}
+            {p?.targets.map((g) => {
+              const Icon = g.plugin ? pluginIcon(g.icon) : Server;
+              return (
+                <span key={g.key} className="dc" title={g.name}>
+                  <Icon size={14} />
+                  <b>{g.items.length}</b>
+                </span>
+              );
+            })}
+            {!!p?.left.length && (
+              <>
+                <i className="vs" />
+                <span className="dc off" title={t('Not sent')}>
+                  <Ban size={14} />
+                  <b>{p.left.length}</b>
+                </span>
+              </>
+            )}
           </div>
           <button type="button" className="nr-ib" title={t('Close')} onClick={onClose}>
             <X size={16} />
           </button>
         </div>
-        <div className="nr-mdl-b" style={{ gridTemplateColumns: grid }}>
-          {p?.targets.map((g) => {
-            const Icon = g.plugin ? pluginIcon(g.icon) : Server;
-            return (
-              <div key={g.key} className="nr-tg2">
-                <div className="th2">
-                  <Icon size={14} />
-                  <span className="nm">{g.name}</span>
-                  <small>{g.plugin ? t('Plugin') : 'MOS'}</small>
-                  <i className={`st-dot ${g.ok ? 'ok' : 'off'}`} />
-                  <span className="c">{g.items.length}</span>
-                </div>
-                {g.items.map((i) => (
-                  <Row key={i.block} i={i} end={i.todo ? <span className="st-badge warn">{t('not supplied')}</span> : <span className="d">{i.secs > 0 ? fmt(i.secs) : ''}</span>} />
-                ))}
-              </div>
-            );
-          })}
-          {!!p?.left.length && (
-            <div className="nr-tg2 off">
-              <div className="th2">
-                <Ban size={14} />
-                <span className="nm">{t('Not sent')}</span>
-                <span className="c">{p.left.length}</span>
-              </div>
-              {p.left.map((i) => {
-                const k = elKind(i.objId, i.kind);
-                const Icon = EL[k as keyof typeof EL]?.Icon ?? Box;
-                return (
-                  <Row
-                    key={i.block}
-                    i={i}
-                    end={
-                      <span className={`k k-${k}`}>
-                        <Icon size={13} />
-                      </span>
-                    }
-                  />
-                );
-              })}
-            </div>
-          )}
+        <div className="nr-mdl-b">
+          <div className="colm">{cols[0]}</div>
+          <div className="colm">{cols[1]}</div>
         </div>
         <div className="nr-mdl-f">
           <button type="button" className="st-btn" onClick={onClose}>
