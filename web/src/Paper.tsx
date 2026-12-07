@@ -53,6 +53,11 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
   const rate = useLive((s) => s.settings.readRate);
   const sources = useSources((x) => x.sources);
   useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose]);
+  useEffect(() => {
     if (stories.some((s) => s.blocks.some((b) => b.mos?.source))) loadSources();
   }, [stories]);
   const live = (k?: string) => (k ? (sources.find((x) => x.key === k)?.label ?? k) : '');
@@ -149,10 +154,10 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
                 <dd>{rd.room}</dd>
               </>
             )}
-            {(show?.presenters.length || rd.presenter) && (
+            {!!(rd.presenters?.length || show?.presenters.length) && (
               <>
                 <dt>{t('Presenters')}</dt>
-                <dd>{show?.presenters.length ? show.presenters.join(', ') : rd.presenter}</dd>
+                <dd>{(rd.presenters?.length ? rd.presenters : (show?.presenters ?? [])).join(', ')}</dd>
               </>
             )}
           </dl>

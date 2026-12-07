@@ -33,8 +33,10 @@ pub struct Rundown {
     pub air: Option<Air>,
     /// Un modèle (une trame à reprendre, sans jour) : jamais à l'antenne ni aux appareils MOS.
     pub template: bool,
-    /// Le présentateur donné aux nouveaux sujets.
-    pub presenter: String,
+    /// Les présentateurs de l'édition ; le premier est donné aux nouveaux sujets. Un ancien
+    /// conducteur n'en avait qu'un (`presenter`) : relu comme une liste d'un.
+    #[serde(alias = "presenter", deserialize_with = "one_or_many")]
+    pub presenters: Vec<String>,
     /// La régie qui le produit (son nom dans les réglages ; « » : aucune).
     pub room: String,
     /// L'émission dont il est l'édition (son identifiant ; « » : aucune).
@@ -261,8 +263,9 @@ pub enum Op {
         end: Option<u32>,
         #[serde(default)]
         mos: Option<bool>,
-        #[serde(default)]
-        presenter: Option<String>,
+        /// Les présentateurs (`presenter`, d'avant : un seul).
+        #[serde(default, alias = "presenter", deserialize_with = "opt_one_or_many")]
+        presenters: Option<Vec<String>>,
         #[serde(default)]
         room: Option<String>,
         #[serde(default)]
@@ -356,6 +359,53 @@ pub const MAX_STORIES: usize = 1000;
 
 fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
+}
+
+/// Les présentateurs d'un conducteur au plus.
+pub const MAX_PRESENTERS: usize = 20;
+
+/// Une liste de noms propre : sans vide ni doublon, bornée.
+pub fn clean_names(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for n in list {
+        let n = cut(n.trim(), MAX_FIELD);
+        if !n.is_empty() && !out.contains(&n) && out.len() < MAX_PRESENTERS {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// Un nom seul (« Ada », « » : personne) ou une liste de noms.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OneOrMany {
+    One(String),
+    Many(Vec<String>),
+    Nothing(()),
+}
+
+impl OneOrMany {
+    fn names(self) -> Vec<String> {
+        match self {
+            OneOrMany::One(s) => clean_names(&[s]),
+            OneOrMany::Many(l) => clean_names(&l),
+            OneOrMany::Nothing(()) => Vec::new(),
+        }
+    }
+}
+
+pub fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(OneOrMany::deserialize(d)?.names())
+}
+
+fn opt_one_or_many<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    Ok(match OneOrMany::deserialize(d)? {
+        OneOrMany::Nothing(()) => None,
+        v => Some(v.names()),
+    })
 }
 
 /// Un conducteur chargé : lui et ses sujets.
@@ -460,7 +510,7 @@ impl Doc {
                     kind: cut(kind.trim(), MAX_FIELD),
                     presenter: cut(
                         if presenter.trim().is_empty() {
-                            self.rundown.presenter.as_str()
+                            self.rundown.presenters.first().map_or("", |p| p.as_str())
                         } else {
                             presenter.trim()
                         },
@@ -802,6 +852,16 @@ impl Doc {
                         .map(|m| m.channel.clone())
                         .unwrap_or_default();
                 }
+                // Le même objet du même appareil (titre, points, champs changés) garde son état
+                // jusqu'à ce que l'appareil en dise un autre.
+                if let Some(old) = b.mos.as_ref().filter(|o| {
+                    item.status.is_empty()
+                        && !o.mos_id.is_empty()
+                        && o.mos_id == item.mos_id
+                        && o.obj_id == item.obj_id
+                }) {
+                    item.status = old.status.clone();
+                }
                 // Son genre aussi (une vidéo à fournir reste une vidéo).
                 if item.kind.is_empty() {
                     item.kind = b.mos.as_ref().map(|m| m.kind.clone()).unwrap_or_default();
@@ -826,7 +886,7 @@ impl Doc {
                 start,
                 end,
                 mos,
-                presenter,
+                presenters,
                 room,
                 show,
             } => {
@@ -837,8 +897,8 @@ impl Doc {
                 if let Some(v) = room {
                     r.room = cut(v.trim(), 60);
                 }
-                if let Some(v) = presenter {
-                    r.presenter = cut(v.trim(), MAX_FIELD);
+                if let Some(v) = presenters {
+                    r.presenters = clean_names(&v);
                 }
                 if let Some(v) = name {
                     let v = cut(v.trim(), MAX_FIELD);
@@ -1223,6 +1283,32 @@ mod tests {
         .unwrap();
         let m = d.story(&s).unwrap().blocks[1].mos.clone().unwrap();
         assert_eq!((m.kind.as_str(), m.metadata.len()), ("VIDEO", 1));
+        // Son titre changé ici : son état reste ; un autre objet n'a pas encore d'état.
+        let bid = d.story(&s).unwrap().blocks[1].id.clone();
+        let replace = |d: &mut Doc, xml: &str| {
+            d.apply(
+                Op::ReplaceMos {
+                    story: s.clone(),
+                    block: bid.clone(),
+                    xml: xml.into(),
+                    kind: String::new(),
+                },
+                "a",
+            )
+            .unwrap();
+            d.story(&s).unwrap().blocks[1].mos.clone().unwrap()
+        };
+        d.stories[0].blocks[1].mos.as_mut().unwrap().status = "READY".into();
+        let m = replace(
+            &mut d,
+            "<item><itemSlug>ITW</itemSlug><objID>mam-1</objID><mosID>strata.mos</mosID></item>",
+        );
+        assert_eq!((m.slug.as_str(), m.status.as_str()), ("ITW", "READY"));
+        let m = replace(
+            &mut d,
+            "<item><objID>mam-9</objID><mosID>strata.mos</mosID></item>",
+        );
+        assert_eq!(m.status, "");
         let c = d
             .apply(
                 Op::AddMos {
@@ -1259,7 +1345,7 @@ mod tests {
                 start: None,
                 end: None,
                 mos: Some(true),
-                presenter: None,
+                presenters: None,
                 room: None,
                 show: None,
             },
@@ -1316,7 +1402,7 @@ mod tests {
                 start: None,
                 end: None,
                 mos: Some(false),
-                presenter: None,
+                presenters: None,
                 room: None,
                 show: None,
             },
@@ -1326,6 +1412,65 @@ mod tests {
         assert!(!d.rundown.mos && d.rundown.sent_at == 0);
         d.rundown.template = true;
         assert!(d.apply(room("Régie B"), "a").is_err());
+    }
+
+    #[test]
+    fn presenters_old_and_new() {
+        // Un ancien conducteur : un seul présentateur, relu comme une liste d'un.
+        let old: Rundown =
+            serde_json::from_str(r#"{"id":"r1","name":"JT","presenter":"Ada Lovelace"}"#).unwrap();
+        assert_eq!(old.presenters, vec!["Ada Lovelace".to_string()]);
+        let none: Rundown = serde_json::from_str(r#"{"id":"r1","presenter":""}"#).unwrap();
+        assert!(none.presenters.is_empty());
+        let missing: Rundown = serde_json::from_str(r#"{"id":"r1"}"#).unwrap();
+        assert!(missing.presenters.is_empty());
+        let null: Rundown = serde_json::from_str(r#"{"id":"r1","presenter":null}"#).unwrap();
+        assert!(null.presenters.is_empty());
+        // Le nouveau : une liste, nettoyée ; écrite sous son nouveau nom seulement.
+        let new: Rundown =
+            serde_json::from_str(r#"{"id":"r1","presenters":[" Ada ","","Lin","Ada"]}"#).unwrap();
+        assert_eq!(new.presenters, vec!["Ada".to_string(), "Lin".to_string()]);
+        let j = serde_json::to_value(&new).unwrap();
+        assert_eq!(j["presenters"], serde_json::json!(["Ada", "Lin"]));
+        assert!(j.get("presenter").is_none());
+        let back: Rundown = serde_json::from_value(j).unwrap();
+        assert_eq!(back.presenters, new.presenters);
+    }
+
+    #[test]
+    fn presenters_changed_and_given_to_new_stories() {
+        let mut d = doc();
+        let patch = |json: &str| serde_json::from_str::<Op>(json).unwrap();
+        d.apply(
+            patch(r#"{"op":"patchRundown","presenters":["Ada","Lin","Ada",""]}"#),
+            "a",
+        )
+        .unwrap();
+        assert_eq!(d.rundown.presenters, vec!["Ada", "Lin"]);
+        // Le premier va aux nouveaux sujets ; un présentateur donné l'emporte.
+        let s = add(&mut d, "A", None);
+        assert_eq!(d.story(&s).unwrap().presenter, "Ada");
+        // L'ancienne forme (un seul) remplace la liste.
+        d.apply(patch(r#"{"op":"patchRundown","presenter":"Lin"}"#), "a")
+            .unwrap();
+        assert_eq!(d.rundown.presenters, vec!["Lin"]);
+        // Sans le champ, la liste reste ; vide, elle se vide.
+        d.apply(patch(r#"{"op":"patchRundown","name":"JT 2"}"#), "a")
+            .unwrap();
+        assert_eq!(d.rundown.presenters, vec!["Lin"]);
+        d.apply(patch(r#"{"op":"patchRundown","presenters":[]}"#), "a")
+            .unwrap();
+        assert!(d.rundown.presenters.is_empty());
+        let s = add(&mut d, "B", None);
+        assert_eq!(d.story(&s).unwrap().presenter, "");
+        // Au plus vingt.
+        let many: Vec<String> = (0..30).map(|i| format!("P{i}")).collect();
+        d.apply(
+            patch(&serde_json::json!({ "op": "patchRundown", "presenters": many }).to_string()),
+            "a",
+        )
+        .unwrap();
+        assert_eq!(d.rundown.presenters.len(), MAX_PRESENTERS);
     }
 
     #[test]

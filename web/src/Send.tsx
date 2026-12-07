@@ -64,7 +64,7 @@ function SendModal({ rd, stories, onClose }: { rd: Rundown; stories: Story[]; on
             {t('Cancel')}
           </button>
           <button type="submit" className="st-btn primary" disabled={busy || waiting.length > 0}>
-            <SendIcon size={14} /> {t('Send')}
+            <SendIcon size={14} /> <span className="lb">{t('Send')}</span>
           </button>
         </>
       }
@@ -237,7 +237,7 @@ function RoomModal({ rd, onClose }: { rd: Rundown; onClose: () => void }) {
   );
 }
 
-/** Le bouton du conducteur : « Envoyer vers la régie », puis la régie, l'heure et les sujets changés. */
+/** Le bouton du conducteur : « Envoyer vers la régie », puis l'heure de l'envoi et les sujets changés. */
 export function SendButton({ rd, stories }: { rd: Rundown; stories: Story[] }) {
   const [open, setOpen] = useState(false);
   const sent = !!(rd.mos && rd.sentAt);
@@ -245,15 +245,19 @@ export function SendButton({ rd, stories }: { rd: Rundown; stories: Story[] }) {
   if (!sent && !can('newsroom.rundown')) return null;
   return (
     <>
-      <button type="button" className="nr-send" onClick={() => setOpen(true)}>
+      <button type="button" className="nr-snd" title={sent ? `${t('In the control room')}${rd.room ? ` · ${rd.room}` : ''}` : t('Send to the control room')} onClick={() => setOpen(true)}>
         {sent ? (
           <>
-            <span className="st-dot ok" /> {rd.room || t('Control room')} <small>{clock(rd.sentAt!)}</small>
-            {n > 0 && <span className="n">{n}</span>}
+            {t('Sent')} <small>{clock(rd.sentAt!)}</small>
+            {n > 0 && (
+              <span className="n" title={t('Changed since sending')}>
+                <RefreshCw size={11} /> {n}
+              </span>
+            )}
           </>
         ) : (
           <>
-            <SendIcon size={14} /> {t('Send to the control room')}
+            <SendIcon size={14} /> <span className="lb">{t('Send')}</span>
           </>
         )}
       </button>

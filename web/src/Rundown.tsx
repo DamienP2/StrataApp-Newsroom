@@ -2,15 +2,11 @@
 // droit pour le reste) et qui est dans chaque sujet.
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  AlertTriangle,
   Box,
   Check,
   ChevronDown,
-  CircleDot,
-  Clock,
   Copy,
   CopyPlus,
-  Download,
   Eye,
   EyeOff,
   Film,
@@ -22,40 +18,31 @@ import {
   ListOrdered,
   Lock,
   Mic,
-  MoreVertical,
   Pencil,
   Plus,
-  Printer,
   RefreshCw,
   Timer,
   Radio,
   Repeat,
   Settings2,
   SkipForward,
-  SlidersHorizontal,
-  Square,
   Trash2,
-  UserRound,
   Video,
   type LucideIcon,
 } from 'lucide-react';
-import { Badge, Dropdown, Empty, Modal, confirmDialog, locale, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
+import { Dropdown, Empty, Modal, confirmDialog, locale, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { HistoryDialog } from './History';
 import { can, loadList, open, roomNames, select, send, useLive, type Block, type Op, type Rundown, type Story } from './live';
 import { dropItem, elKind, isItem } from './mos';
-import { Avatar, StatusBadge, gapCls, itemState, useServerNow } from './parts';
+import { Avatar, StatusBadge, itemState, useServerNow } from './parts';
 import { usePref } from './prefs';
-import { MediaList } from './Media';
-import { Paper } from './Paper';
-import { PersonPick } from './pick';
-import { SendButton } from './Send';
-import { ShowLogo } from './Shows';
-import { showOf, useShow, useShows } from './shows';
-import { actual, clipSecs, dayLabel, daySecs, est, fmt, held, hm, hms, mosSecs, onAir, pages, parseDur, parseHm, speakSecs, today } from './time';
+import { hasPending, type DeskView } from './Head';
+import { showOf, useShows } from './shows';
+import { actual, clipSecs, dayLabel, est, fmt, held, hm, hms, mosSecs, onAir, pages, parseDur, parseHm, speakSecs, today } from './time';
 
 /** Ce qui compte dans le minutage : les sujets à l'antenne et les pauses minutées. */
-const timed = (s: Story) => onAir(s) || (s.brk && !s.prep && s.plan > 0);
+export const timed = (s: Story) => onAir(s) || (s.brk && !s.prep && s.plan > 0);
 
 /** Ce qu'une case de la ligne reçoit. */
 interface Cell {
@@ -74,9 +61,6 @@ interface Cell {
 
 const EL_ICON: Record<string, LucideIcon> = { VIDEO: Film, CG: Layers, LIVE: Radio, AUDIO: Mic };
 
-/** Un élément pas prêt : à fournir, ou que son appareil dit pas prêt ou en erreur. */
-const pending = (b: Block) => !!b.mos && (!b.mos.mosId || ['NOT READY', 'ERROR'].includes(b.mos.status.toUpperCase()));
-const hasPending = (s: Story) => s.blocks.some(pending);
 
 /** Les éléments d'un sujet en icônes : la consigne caméra, puis chaque élément (à fournir en pâle)
  *  avec l'état dit par son appareil. */
@@ -164,7 +148,7 @@ const COLS: { id: string; label: string; w: string; px: number; drop?: number; t
 const DEFAULT_COLS = ['page', 'items', 'kind', 'presenter', 'plan', 'total', 'time'];
 
 /** Recopier des sujets à la fin d'un autre conducteur. */
-function CopyDialog({ ids, onClose }: { ids: string[]; onClose: () => void }) {
+export function CopyDialog({ ids, onClose }: { ids: string[]; onClose: () => void }) {
   const rd = useLive((s) => s.rd);
   const list = useLive((s) => s.list).filter((r) => r.id !== rd?.id);
   const [to, setTo] = useState(list.find((r) => !r.template)?.id ?? list[0]?.id ?? '');
@@ -267,7 +251,7 @@ export function RundownDialog({ edit, template: asTemplate, from: from0, show: s
       if (edit) {
         await send([{ op: 'patchRundown', name: name.trim(), ...(template ? {} : { day }), start: s!, end: endSec, ...(room !== (edit.room ?? '') ? { room } : {}), ...(show !== (edit.show ?? '') ? { show } : {}) }]);
       } else {
-        const r = await api<Rundown>('POST', '/api/rundowns', { name: name.trim(), day: template ? '' : day, start: s, end: endSec, from: from || null, template, room, show, presenter: showOf(show)?.presenters[0] ?? '' });
+        const r = await api<Rundown>('POST', '/api/rundowns', { name: name.trim(), day: template ? '' : day, start: s, end: endSec, from: from || null, template, room, show, presenters: showOf(show)?.presenters.slice(0, 1) ?? [] });
         await loadList();
         await open(r.id);
       }
@@ -342,36 +326,6 @@ export function RundownDialog({ edit, template: asTemplate, from: from0, show: s
   );
 }
 
-/** Le choix du conducteur (les sept derniers jours et la suite). */
-/** À l'antenne, la fin et l'écart d'après l'heure : le reste du sujet en cours puis les suivants. */
-function LiveEnd({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: number }) {
-  const now = useServerNow(1000);
-  const air = rd.air!;
-  const live = stories.filter(onAir);
-  const i = live.findIndex((x) => x.id === air.story);
-  const cur = live[i];
-  const after = stories.filter(timed);
-  const j = after.findIndex((x) => x.id === air.story);
-  void live;
-  void i;
-  const rest = Math.max(0, (cur ? est(cur, rate) : 0) - (now - air.since) / 1000) + after.slice(j + 1).reduce((n, s) => n + est(s, rate), 0);
-  let end = daySecs(now) + rest;
-  if (end < rd.start - 43200) end += 86400;
-  const diff = end - rd.end;
-  return (
-    <>
-      <div>
-        {t('Over/under')}
-        <b className={gapCls(diff)}>{fmt(diff, true)}</b>
-      </div>
-      <div>
-        {t('Ends')}
-        <b>{hms(end)}</b>
-      </div>
-    </>
-  );
-}
-
 /** Le bandeau de l'antenne : le sujet en cours, son temps restant, le suivant. */
 function OnAirBar({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: number }) {
   const now = useServerNow();
@@ -401,93 +355,23 @@ function OnAirBar({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: 
   );
 }
 
-function Picker({ onNew, onEdit, onTemplate }: { onNew: () => void; onEdit: () => void; onTemplate: (from?: string) => void }) {
-  const rd = useLive((s) => s.rd);
-  const show = useShow();
-  const shows = useShows((s) => s.list);
-  const all = useLive((s) => s.list);
-  const rooms = roomNames(useLive((s) => s.settings));
-  // Sa régie : seuls ses conducteurs (et ceux sans régie) sont proposés.
-  const [mine, setMine] = usePref<string>('room', '');
-  const room = rooms.includes(mine) ? mine : '';
-  const list = all.filter((r) => !room || !r.room || r.room === room);
-  const menu = (e: React.MouseEvent) => {
-    const entries: MenuEntry[] = [];
-    if (rooms.length > 1) {
-      entries.push({ note: t('Control room') });
-      for (const r of ['', ...rooms]) entries.push({ label: r || t('All'), icon: r === room ? <Check size={14} /> : <span style={{ width: 14 }} />, onClick: () => setMine(r) });
-    }
-    let day = '';
-    for (const r of list.filter((x) => !x.template)) {
-      if (r.day !== day) {
-        day = r.day;
-        entries.push({ note: dayLabel(r.day, locale()) });
-      }
-      const sh = shows.find((x) => x.id === r.show);
-      entries.push({ label: r.name, icon: sh ? <ShowLogo show={sh} size={16} /> : undefined, side: `${r.room && !room ? `${r.room} · ` : ''}${hm(r.start)} – ${hm(r.end)}`, onClick: () => void open(r.id) });
-    }
-    const templates = list.filter((x) => x.template);
-    if (templates.length) {
-      entries.push({ note: t('Templates') });
-      for (const r of templates) entries.push({ label: r.name, icon: <LayoutTemplate size={14} />, side: `${hm(r.start)} – ${hm(r.end)}`, onClick: () => void open(r.id) });
-    }
-    if (can('newsroom.manage') || (rd && can('newsroom.rundown'))) entries.push('sep');
-    if (can('newsroom.manage')) entries.push({ label: t('New rundown'), icon: <Plus size={14} />, onClick: onNew });
-    if (can('newsroom.manage')) entries.push({ label: t('New template'), icon: <LayoutTemplate size={14} />, onClick: () => onTemplate() });
-    if (rd && !rd.template && can('newsroom.manage')) entries.push({ label: t('Save as a template'), icon: <Copy size={14} />, onClick: () => onTemplate(rd.id) });
-    if (rd && can('newsroom.rundown')) entries.push({ label: t('Name and times'), icon: <Clock size={14} />, onClick: onEdit });
-    if (rd && can('newsroom.manage'))
-      entries.push({
-        label: rd.template ? t('Delete this template') : t('Delete this rundown'),
-        icon: <Trash2 size={14} />,
-        danger: true,
-        onClick: async () => {
-          if (!(await confirmDialog({ title: t('Delete {name}?', { name: rd.name }), confirm: t('Delete'), danger: true }))) return;
-          await api('DELETE', `/api/rundowns/${rd.id}`).catch(() => undefined);
-          await open(null);
-        },
-      });
-    if (!entries.length) entries.push({ note: t('No rundown') });
-    const r = e.currentTarget.getBoundingClientRect();
-    openContextMenu({ clientX: r.left, clientY: r.bottom + 4 }, entries);
-  };
-  return (
-    <button type="button" className="nr-rdsel" onClick={menu}>
-      {show ? <ShowLogo show={show} /> : <ListOrdered size={15} />}
-      {rd ? rd.name : t('Rundowns')}
-      {rd && (
-        <small>
-          {hm(rd.start)} – {hm(rd.end)}
-        </small>
-      )}
-      <ChevronDown size={14} />
-    </button>
-  );
-}
-
-export function RundownView({ width: fixed }: { width?: number }) {
+export function RundownView({ width: fixed, view }: { width?: number; view: Pick<DeskView, 'todoOnly' | 'size' | 'follow'> }) {
   const rd = useLive((s) => s.rd);
   const stories = useLive((s) => s.stories);
   const people = useLive((s) => s.people);
   const me = useLive((s) => s.me);
   const sel = useLive((s) => s.sel);
   const rate = useLive((s) => s.settings.readRate);
-  const [dialog, setDialog] = useState<null | { kind: 'new' | 'edit' | 'template'; from?: string }>(null);
+  const [dialog, setDialog] = useState(false);
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [into, setInto] = useState<string | null>(null);
   const [copy, setCopy] = useState<string[] | null>(null);
   const [hist, setHist] = useState<{ story?: string; title: string } | null>(null);
-  const [media, setMedia] = useState(false);
-  const [pres, setPres] = useState(false);
-  const [paper, setPaper] = useState(false);
   const [brkEdit, setBrkEdit] = useState<string | null>(null);
   const [shown, setShown] = usePref<string[]>('cols', DEFAULT_COLS);
   const [prepOpen, setPrepOpen] = usePref<boolean>('prepOpen', true);
-  const [size, setSize] = usePref<'' | 'l' | 'xl'>('textSize', '');
-  const [follow, setFollow] = usePref<boolean>('followAir', true);
-  /** N'afficher que les sujets dont un élément n'est pas prêt. */
-  const [todoOnly, setTodoOnly] = useState(false);
+  const { size, follow, todoOnly } = view;
   // La largeur du tableau : les colonnes les moins utiles s'effacent quand la place manque.
   const table = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -506,17 +390,6 @@ export function RundownView({ width: fixed }: { width?: number }) {
   }, [follow, airStory]);
   const write = can('newsroom.write');
   const build = can('newsroom.rundown');
-  const roomList = roomNames(useLive((x) => x.settings));
-  // La régie du conducteur, choisie d'un clic sur sa pastille.
-  const roomMenu = (e: React.MouseEvent) => {
-    const items: MenuEntry[] = ['', ...new Set([...roomList, rd?.room ?? ''].filter(Boolean))].map((r) => ({
-      label: r || '—',
-      icon: (rd?.room ?? '') === r ? <Check size={14} /> : <span style={{ width: 14 }} />,
-      onClick: () => void send([{ op: 'patchRundown', room: r }]),
-    }));
-    const r = e.currentTarget.getBoundingClientRect();
-    openContextMenu({ clientX: r.left, clientY: r.bottom + 4 }, items);
-  };
   // Flèches haut / bas : sujet précédent / suivant (hors champs de texte).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -533,24 +406,19 @@ export function RundownView({ width: fixed }: { width?: number }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  const dialogs = dialog && <RundownDialog edit={dialog.kind === 'edit' ? (rd ?? undefined) : undefined} template={dialog.kind === 'template'} from={dialog.from} onClose={() => setDialog(null)} />;
-  const picker = <Picker onNew={() => setDialog({ kind: 'new' })} onEdit={() => setDialog({ kind: 'edit' })} onTemplate={(from) => setDialog({ kind: 'template', from })} />;
   if (!rd)
     return (
       <section className="nr-rd" style={fixed ? { width: fixed, flex: 'none' } : undefined}>
-        <div className="nr-rdhead">
-          {picker}
-        </div>
         <div className="nr-empty">
           <Empty icon={ListOrdered} text={t('No rundown open')}>
             {can('newsroom.manage') && (
-              <button type="button" className="st-btn primary" onClick={() => setDialog({ kind: 'new' })}>
+              <button type="button" className="st-btn primary" onClick={() => setDialog(true)}>
                 <Plus size={14} /> {t('New rundown')}
               </button>
             )}
           </Empty>
         </div>
-        {dialogs}
+        {dialog && <RundownDialog onClose={() => setDialog(false)} />}
       </section>
     );
   const ready = stories.filter((x) => !x.prep);
@@ -558,13 +426,10 @@ export function RundownView({ width: fixed }: { width?: number }) {
   const pg = pages(ready);
   const live = stories.filter(onAir);
   const counted = ready.filter(timed);
-  const planned = counted.reduce((n, s) => n + s.plan, 0);
   const total = counted.reduce((n, s) => n + est(s, rate), 0);
   const chg = new Set(rd.mos && rd.sentAt ? stories.filter((x) => !x.prep && x.updated > rd.sentAt!).map((x) => x.id) : []);
-  const diff = total - (rd.end - rd.start);
   const airIdx = rd.air ? live.findIndex((s) => s.id === rd.air!.story) : -1;
   const nextId = airIdx > -1 ? live[airIdx + 1]?.id : undefined;
-  const todoCount = ready.filter((x) => !x.brk && hasPending(x)).length;
   const keep = (x: Story) => !todoOnly || (!x.brk && hasPending(x));
   // La durée de chaque partie, dite sur la pause qui la ferme.
   const parts = new Map<string, number>();
@@ -772,7 +637,7 @@ export function RundownView({ width: fixed }: { width?: number }) {
     const eds = others(s.id);
     const li = live.indexOf(s);
     const airCls = !rd.air ? '' : s.id === rd.air.story ? ' air' : s.id === nextId ? ' next' : li > -1 && li < airIdx ? ' done' : '';
-    const ctx: Cell = { s, rate, pg: s.float || s.prep ? '—' : (pg.get(s.id) ?? ''), tm: s.float || s.prep ? undefined : tm, eds, build, dp: rd.presenter ?? '', chg: chg.has(s.id) };
+    const ctx: Cell = { s, rate, pg: s.float || s.prep ? '—' : (pg.get(s.id) ?? ''), tm: s.float || s.prep ? undefined : tm, eds, build, dp: rd.presenters?.[0] ?? '', chg: chg.has(s.id) };
     return (
       <div
         key={s.id}
@@ -788,95 +653,8 @@ export function RundownView({ width: fixed }: { width?: number }) {
       </div>
     );
   };
-  const more = (e: React.MouseEvent) => {
-    const items: MenuEntry[] = [];
-    if (build)
-      items.push({
-        label: t('Default presenter'),
-        icon: <UserRound size={14} />,
-        side: rd.presenter || undefined,
-        onClick: () => setPres(true),
-      });
-    if (can('newsroom.manage')) items.push({ label: t('Duplicate'), icon: <Copy size={14} />, onClick: () => setDialog({ kind: 'new', from: rd.id }) });
-    if (build && ready.some((x) => !x.brk)) items.push({ label: t('Copy the stories to…'), icon: <CopyPlus size={14} />, onClick: () => setCopy(ready.filter((x) => !x.brk).map((x) => x.id)) });
-    items.push({ label: t('History'), icon: <HistoryIcon size={14} />, onClick: () => setHist({ title: rd.name }) });
-    items.push({ label: t('Media'), icon: <Film size={14} />, onClick: () => setMedia(true) });
-    items.push({ label: t('Export XML'), icon: <Download size={14} />, onClick: () => exportXml(rd, stories) });
-    items.push({ label: t('Follow the air'), icon: follow ? <Check size={14} /> : <span style={{ width: 14 }} />, onClick: () => setFollow(!follow) });
-    items.push('sep', { note: t('Text size') });
-    for (const [v, l] of [['', 'Normal'], ['l', 'Large'], ['xl', 'Very large']] as const)
-      items.push({ label: t(l), icon: size === v ? <Check size={14} /> : <span style={{ width: 14 }} />, onClick: () => setSize(v) });
-    const r = e.currentTarget.getBoundingClientRect();
-    openContextMenu({ clientX: r.right - 220, clientY: r.bottom + 4 }, items);
-  };
   return (
     <section className="nr-rd" style={fixed ? { width: fixed, flex: 'none' } : undefined}>
-      <div className="nr-rdhead">
-        {picker}
-        <b className="nr-print">
-          {rd.name}
-          {!rd.template && ` · ${dayLabel(rd.day, locale())} · ${hm(rd.start)} – ${hm(rd.end)}`}
-        </b>
-        {rd.template && <Badge>{t('TEMPLATE')}</Badge>}
-        {!rd.template && can('newsroom.air') && (
-          <button type="button" className={`st-btn small${rd.air ? ' danger-solid' : ''}`} onClick={() => void send([{ op: rd.air ? 'airStop' : 'airStart' }])}>
-            {rd.air ? <Square size={13} /> : <CircleDot size={13} />} {rd.air ? t('End of broadcast') : t('Go on air')}
-          </button>
-        )}
-        {!rd.template && <SendButton rd={rd} stories={stories} />}
-        <button type="button" className="nr-chip" title={t('Print')} onClick={() => setPaper(true)}>
-          <Printer size={13} /> PDF
-        </button>
-        {!(rd.mos && rd.sentAt) &&
-          (build ? (
-            <button type="button" className="nr-chip who" title={t('Control room')} onClick={roomMenu}>
-              <SlidersHorizontal size={12} /> {rd.room || t('Control room')}
-            </button>
-          ) : (
-            rd.room && (
-              <span className="nr-chip who" title={t('Control room')}>
-                <SlidersHorizontal size={12} /> {rd.room}
-              </span>
-            )
-          ))}
-        {rd.presenter && (
-          <span className="nr-chip who" title={t('Default presenter')}>
-            <UserRound size={12} /> <span>{rd.presenter}</span>
-          </span>
-        )}
-        {(todoCount > 0 || todoOnly) && (
-          <button type="button" className={`nr-chip${todoOnly ? ' on' : ''}`} title={t('Items not ready')} onClick={() => setTodoOnly(!todoOnly)}>
-            <AlertTriangle size={12} /> {todoCount}
-          </button>
-        )}
-        <button type="button" className="st-icon-btn ghost nr-more" title={t('More')} onClick={more}>
-          <MoreVertical size={16} />
-        </button>
-        <div className="nr-timing">
-          <div>
-            {t('Planned')}
-            <b>{fmt(planned)}</b>
-          </div>
-          <div>
-            {t('Estimated')}
-            <b>{fmt(total)}</b>
-          </div>
-          {rd.air ? (
-            <LiveEnd rd={rd} stories={stories} rate={rate} />
-          ) : (
-            <>
-              <div>
-                {t('Over/under')}
-                <b className={gapCls(diff)}>{fmt(diff, true)}</b>
-              </div>
-              <div>
-                {t('Ends')}
-                <b>{hms(rd.start + total)}</b>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
       {rd.air && <OnAirBar rd={rd} stories={stories} rate={rate} />}
       <div ref={table} className={`nr-table${size ? ` big-${size}` : ''}`}>
         <div className="nr-row h" style={grid}>
@@ -931,23 +709,6 @@ export function RundownView({ width: fixed }: { width?: number }) {
       </div>
       {copy && <CopyDialog ids={copy} onClose={() => setCopy(null)} />}
       {hist && <HistoryDialog story={hist.story} title={hist.title} onClose={() => setHist(null)} />}
-      {paper && <Paper rd={rd} stories={stories} onClose={() => setPaper(false)} />}
-      {pres && (
-        <Modal title={t('Default presenter')} icon={<UserRound size={16} />} onClose={() => setPres(false)}>
-          <div className="mk-modal-body">
-            <PersonPick
-              value={rd.presenter ?? ''}
-              prefer="presenter"
-              onChange={(v) => {
-                void send([{ op: 'patchRundown', presenter: v }]);
-                setPres(false);
-              }}
-            />
-          </div>
-        </Modal>
-      )}
-      {media && <MediaList stories={stories.filter((x) => !x.prep)} onClose={() => setMedia(false)} />}
-      {dialogs}
     </section>
   );
 }
@@ -955,7 +716,7 @@ export function RundownView({ width: fixed }: { width?: number }) {
 const xesc = (v: unknown) => String(v ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]!);
 
 /** Le conducteur en XML (sujets dans l'ordre, texte, éléments), téléchargé. */
-function exportXml(rd: Rundown, stories: Story[]) {
+export function exportXml(rd: Rundown, stories: Story[]) {
   const attrs = (o: Record<string, unknown>) =>
     Object.entries(o)
       .filter(([, v]) => v !== undefined && v !== '' && v !== false)
@@ -965,11 +726,11 @@ function exportXml(rd: Rundown, stories: Story[]) {
     if (!b.mos) return `      <text${attrs({ cam: b.cam })}>${xesc(b.text)}</text>`;
     const m = b.mos;
     const meta = m.metadata.map((x) => `<mosExternalMetadata${attrs({ scope: x.scope, schema: x.schema })}>${x.payload}</mosExternalMetadata>`).join('');
-    return `      <item${attrs({ kind: m.kind, mosId: m.mosId, objId: m.objId, slug: m.slug, channel: m.channel, dur: m.dur, tb: m.tb, status: m.status })}>${meta}</item>`;
+    return `      <item${attrs({ kind: m.kind, mosId: m.mosId, objId: m.objId, slug: m.slug, channel: m.channel, dur: m.dur, tb: m.tb, edStart: m.edStart, edDur: m.edDur, status: m.status })}>${meta}</item>`;
   };
   const story = (s: Story) =>
     `    <story${attrs({ id: s.id, slug: s.slug, kind: s.kind, presenter: s.presenter, assignee: s.assignee, status: s.status, plan: s.plan, float: s.float, break: s.brk, prep: s.prep })}>\n${s.blocks.map(block).join('\n')}\n    </story>`;
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<rundown${attrs({ id: rd.id, name: rd.name, day: rd.day, start: rd.start, end: rd.end })}>\n${stories.map(story).join('\n')}\n</rundown>\n`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<rundown${attrs({ id: rd.id, name: rd.name, day: rd.day, start: rd.start, end: rd.end, room: rd.room, presenters: (rd.presenters ?? []).join(', ') })}>\n${stories.map(story).join('\n')}\n</rundown>\n`;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([xml], { type: 'application/xml' }));
   a.download = `${rd.name.replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${rd.day}.xml`;

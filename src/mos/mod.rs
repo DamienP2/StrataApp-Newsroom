@@ -1602,7 +1602,7 @@ mod tests {
                 crate::hub::NewRundown {
                     room: String::new(),
                     show: String::new(),
-                    presenter: String::new(),
+                    presenters: Vec::new(),
                     name: "JT 13H".into(),
                     day: "2026-12-05".into(),
                     start: 46800,
@@ -1673,7 +1673,7 @@ mod tests {
                     start: None,
                     end: None,
                     mos: Some(true),
-                    presenter: None,
+                    presenters: None,
                     show: None,
                 }],
             )
@@ -1782,7 +1782,7 @@ mod tests {
                     start: None,
                     end: None,
                     mos: Some(false),
-                    presenter: None,
+                    presenters: None,
                     show: None,
                 }],
             )
@@ -2059,6 +2059,118 @@ mod tests {
         assert!(msgs[0].contains(&format!("<itemID>{v}</itemID>")));
         assert!(msgs[0].contains("<objID>livecut:c7</objID><mosID>strata.mos</mosID>"));
         assert!(msgs[0].contains("<end>LOOP</end>"));
+    }
+
+    #[test]
+    fn trims_and_titles_replace_the_story() {
+        let mut d = Doc::default();
+        d.rundown.id = "R".into();
+        let s = d
+            .apply(
+                Op::AddStory {
+                    after: None,
+                    brk: false,
+                    slug: "CRUES".into(),
+                    kind: String::new(),
+                    presenter: String::new(),
+                    plan: 60,
+                    text: String::new(),
+                },
+                "a",
+            )
+            .unwrap()
+            .created
+            .unwrap();
+        let v = d
+            .apply(
+                Op::AddMos {
+                    story: s.clone(),
+                    after: None,
+                    xml: "<item><itemSlug>DRONE</itemSlug><objID>livecut:c7</objID><mosID>strata.mos</mosID><objDur>1800</objDur><objTB>25</objTB></item>".into(),
+                    kind: "VIDEO".into(),
+                },
+                "a",
+            )
+            .unwrap()
+            .created
+            .unwrap();
+        let todo = d
+            .apply(
+                Op::AddElement {
+                    story: s.clone(),
+                    after: None,
+                    kind: "VIDEO".into(),
+                    slug: "ITW".into(),
+                    secs: 20,
+                    source: String::new(),
+                    channel: String::new(),
+                    end: String::new(),
+                },
+                "a",
+            )
+            .unwrap()
+            .created
+            .unwrap();
+        let view = |d: &Doc| ro_view(d, "strata.mos", Some(&[]), Some("A"));
+        let replaced = |a: &RoView, b: &RoView| {
+            let msgs = unit_changes(a, b).unwrap();
+            assert_eq!(msgs.len(), 1, "{msgs:?}");
+            assert!(msgs[0].contains("operation=\"REPLACE\""), "{}", msgs[0]);
+            msgs[0].clone()
+        };
+        // Les points d'entrée et de sortie.
+        let v0 = view(&d);
+        d.apply(
+            Op::TrimMos {
+                story: s.clone(),
+                block: v.clone(),
+                ed_start: 100,
+                ed_dur: 1300,
+            },
+            "a",
+        )
+        .unwrap();
+        let v1 = view(&d);
+        assert!(replaced(&v0, &v1)
+            .contains("<itemEdStart>100</itemEdStart><itemEdDur>1300</itemEdDur>"));
+        // Le titre de l'élément rempli (son `<item>` renvoyé).
+        d.apply(
+            Op::ReplaceMos {
+                story: s.clone(),
+                block: v.clone(),
+                xml: "<item><itemSlug>REDON vues de drone</itemSlug><objID>livecut:c7</objID><mosID>strata.mos</mosID><itemEdStart>100</itemEdStart><itemEdDur>1300</itemEdDur><objDur>1800</objDur><objTB>25</objTB></item>".into(),
+                kind: "VIDEO".into(),
+            },
+            "a",
+        )
+        .unwrap();
+        let v2 = view(&d);
+        let m = replaced(&v1, &v2);
+        assert!(
+            m.contains("<itemSlug>REDON vues de drone</itemSlug>")
+                && m.contains("<itemEdDur>1300</itemEdDur>")
+        );
+        // Le titre et la durée d'une vidéo à fournir.
+        d.apply(
+            Op::SetElement {
+                story: s.clone(),
+                block: todo.clone(),
+                slug: "ITW maire".into(),
+                secs: 25,
+                source: String::new(),
+                channel: String::new(),
+                end: String::new(),
+            },
+            "a",
+        )
+        .unwrap();
+        let v3 = view(&d);
+        let m = replaced(&v2, &v3);
+        assert!(
+            m.contains(&format!(
+                "<itemID>{todo}</itemID><itemSlug>ITW maire</itemSlug>"
+            )) && m.contains("<objDur>25</objDur>")
+        );
     }
 
     #[test]

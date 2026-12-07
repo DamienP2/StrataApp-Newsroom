@@ -288,4 +288,5 @@ export const fr: Record<string, string> = {
   'Plugins': 'Plugins',
   'Reserve in {name}': 'Réserver dans {name}',
   'Planned duration': 'Durée prévue',
+  'Full file': 'Fichier entier',
 };

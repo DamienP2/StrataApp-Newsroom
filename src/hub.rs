@@ -95,8 +95,9 @@ pub struct NewRundown {
     pub room: String,
     /// L'émission dont il est l'édition.
     pub show: String,
-    /// Le présentateur donné aux nouveaux sujets (« » : celui du conducteur repris).
-    pub presenter: String,
+    /// Les présentateurs (aucun : ceux du conducteur repris ; `presenter`, d'avant : un seul).
+    #[serde(alias = "presenter", deserialize_with = "crate::model::one_or_many")]
+    pub presenters: Vec<String>,
 }
 
 impl Inner {
@@ -359,7 +360,7 @@ impl Hub {
         // Les sujets d'un autre conducteur, repris comme brouillons.
         if let Some(from) = n.from.filter(|f| !f.is_empty()) {
             let src = g.doc(&from)?.clone();
-            doc.rundown.presenter = src.rundown.presenter.clone();
+            doc.rundown.presenters = src.rundown.presenters.clone();
             if doc.rundown.room.is_empty() {
                 doc.rundown.room = src.rundown.room.clone();
             }
@@ -369,8 +370,9 @@ impl Hub {
                 doc.stories.push(c);
             }
         }
-        if !n.presenter.trim().is_empty() {
-            doc.rundown.presenter = n.presenter.trim().chars().take(120).collect();
+        let presenters = crate::model::clean_names(&n.presenters);
+        if !presenters.is_empty() {
+            doc.rundown.presenters = presenters;
         }
         let entry = crate::audit::Entry {
             at: now,
@@ -838,7 +840,7 @@ mod tests {
                 NewRundown {
                     room: String::new(),
                     show: String::new(),
-                    presenter: String::new(),
+                    presenters: Vec::new(),
                     name: "JT 13H".into(),
                     day: "2026-12-05".into(),
                     start: 46800,
@@ -916,7 +918,7 @@ mod tests {
                 NewRundown {
                     room: String::new(),
                     show: String::new(),
-                    presenter: String::new(),
+                    presenters: Vec::new(),
                     name: "JT 13H".into(),
                     day: "2026-12-06".into(),
                     start: 46800,
@@ -940,6 +942,31 @@ mod tests {
     }
 
     #[test]
+    fn new_rundowns_and_their_presenters() {
+        let hub = Hub::new(Store::memory());
+        let boss = user("boss", &["newsroom.access", "newsroom.rundown"]);
+        let mk = |json: serde_json::Value| {
+            hub.create(&boss, serde_json::from_value(json).unwrap())
+                .unwrap()
+        };
+        // L'ancienne forme : un présentateur.
+        let a = mk(json!({ "name": "JT", "day": "2026-12-05", "presenter": "Ada" }));
+        assert_eq!(a.presenters, vec!["Ada"]);
+        let b = mk(json!({ "name": "JT", "day": "2026-12-05", "presenters": ["Ada", "Lin"] }));
+        assert_eq!(b.presenters, vec!["Ada", "Lin"]);
+        // Repris d'un autre conducteur : ses présentateurs, sauf ceux donnés.
+        let c = mk(json!({ "name": "JT", "day": "2026-12-06", "from": b.id }));
+        assert_eq!(c.presenters, vec!["Ada", "Lin"]);
+        let d =
+            mk(json!({ "name": "JT", "day": "2026-12-06", "from": b.id, "presenters": ["Max"] }));
+        assert_eq!(d.presenters, vec!["Max"]);
+        assert_eq!(
+            hub.get(&b.id).unwrap()["rundown"]["presenters"],
+            json!(["Ada", "Lin"])
+        );
+    }
+
+    #[test]
     fn history_and_copy() {
         let hub = Hub::new(Store::memory());
         let boss = user(
@@ -952,7 +979,7 @@ mod tests {
                 NewRundown {
                     room: String::new(),
                     show: String::new(),
-                    presenter: String::new(),
+                    presenters: Vec::new(),
                     name: name.into(),
                     day: "2026-12-05".into(),
                     start: 46800,

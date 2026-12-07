@@ -105,8 +105,8 @@ export interface Rundown {
   by: string;
   /** Un modèle (sans jour). */
   template?: boolean;
-  /** Le présentateur donné aux nouveaux sujets. */
-  presenter?: string;
+  /** Les présentateurs de l'édition (le premier va aux nouveaux sujets). */
+  presenters?: string[];
   /** La régie qui le produit. */
   room?: string;
   /** L'émission dont il est l'édition. */
@@ -155,7 +155,7 @@ export type Op =
   | { op: 'addElement'; story: string; after?: string | null; kind: ElementKind; slug: string; secs: number; source?: string; channel?: string; end?: string }
   | { op: 'setElement'; story: string; block: string; slug: string; secs: number; source?: string; channel?: string; end?: string }
   | { op: 'trimMos'; story: string; block: string; edStart: number; edDur: number }
-  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean; presenter?: string; room?: string; show?: string }
+  | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean; presenters?: string[]; room?: string; show?: string }
   | { op: 'sendRoom'; room?: string; gfxPages?: boolean }
   | { op: 'airStart' }
   | { op: 'airNext' }

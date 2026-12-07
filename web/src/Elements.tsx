@@ -19,9 +19,9 @@ export const EL: Record<ElementKind, { label: string; Icon: LucideIcon }> = {
 };
 
 /** m:ss.d */
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor((s % 1) * 10)}`;
+export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor((s % 1) * 10)}`;
 /** « 1:05.4 », « 65 » → secondes ; null si illisible. */
-function parseClock(v: string): number | null {
+export function parseClock(v: string): number | null {
   const m = /^(?:(\d+):)?(\d+(?:[.,]\d+)?)$/.exec(v.trim());
   if (!m) return null;
   return (m[1] ? Number(m[1]) * 60 : 0) + Number(m[2].replace(',', '.'));
@@ -51,7 +51,7 @@ function outputs(): ChannelOpt[] {
 const peaksCache = new Map<string, number[]>();
 
 /** Le niveau du son d'une vidéo ou d'un son (120 barres), lu dans la page s'il se laisse lire. */
-function usePeaks(url: string | null): number[] | null {
+export function usePeaks(url: string | null): number[] | null {
   const [peaks, setPeaks] = useState<number[] | null>(url ? (peaksCache.get(url) ?? null) : null);
   useEffect(() => {
     if (!url || peaksCache.has(url)) return;

@@ -79,9 +79,14 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
   repliable) ; on y glisse un sujet, ou menu du sujet › « Mettre en préparation ».
 - Colonnes au choix (bouton en tête du tableau) : page, éléments (icônes, pâles si à fournir),
   type, présentateur, affecté, prévu, lecture, clips, réel, cumul, heure, heure à tenir.
-- Menu ⋮ du conducteur : présentateur par défaut (repris par les nouveaux sujets), dupliquer,
-  copier les sujets vers un autre conducteur, historique, imprimer, taille du texte.
-- Sujet : affecté à (journalistes de l'annuaire), historique, minutage lecture / clips / réel / prévu.
+- En-tête du conducteur, ligne 1 : liste des conducteurs, nom, ‹ date › (édition précédente,
+  suivante), horaire, régie, présentateurs (plusieurs, « + » : ceux de l'émission puis
+  l'annuaire ; le premier est repris par les nouveaux sujets), minutage, antenne, envoi.
+  Ligne 2 : éléments pas prêts, suivre l'antenne, taille du texte, Médias, PDF, XML, historique,
+  dupliquer, copier les sujets vers…, enregistrer comme modèle, supprimer.
+  `presenters` (liste) ; l'ancien `presenter` est encore lu.
+- Sujet, en-tête : titre, état (Brouillon / À relire / Validé), historique ; type, présentateur
+  (parmi ceux du conducteur), affectés ; prévu, tenue, minuté, lecture / clips / réel.
 - Historique : qui a changé quoi et quand, par conducteur ou par sujet, gardé 90 jours.
   `GET /api/rundowns/{id}/history?story=`, `POST /api/rundowns/{id}/copy` (`{from, stories}`).
 - MOS : un plugin qui envoie un élément sans `mosID` reçoit le sien ; un élément dont l'appareil
@@ -107,11 +112,14 @@ de Restream… : ce que chaque plugin déclare au Core, `[mos] kind` et `channel
   (LiveCut : `mosObjCreate` au Core) ; le montage la remplit. L'élément passe de « Pas prêt » à
   « Prêt », avec sa durée réelle, son image et sa lecture.
 - Une vidéo qui se lit (`objProxyPath` de l'objet : LiveCut, un serveur vidéo, une médiathèque) :
-  bouton ▶, lecture dans la page avec le son, points d'entrée et de sortie (In, Out) envoyés à
-  l'appareil (`itemEdStart`, `itemEdDur`) ; la durée du sujet les suit.
+  bouton ▶, lecture dans la page avec le son, points d'entrée et de sortie (ciseaux à côté de la
+  durée) envoyés à l'appareil (`itemEdStart`, `itemEdDur`) ; la durée du sujet les suit.
+- Éléments d'un sujet, tous au même format, remplis ou à fournir : vignette, titre modifiable
+  sur place, fichier et provenance, réglages (lecteur et fin, champs du synthé, source), durée,
+  état. Un titre ou un point d'entrée changé part en REPLACE.
 - « Direct » : lié à une source reçue par le Core (SDI, 2110, NDI, flux réseau), avec son image
   et « Signal » ou « Pas de signal ».
-- Menu ⋮ du conducteur › Médias : les vidéos (livrées ou manquantes) et les directs, dans l'ordre.
+- Conducteur › Médias : les vidéos (livrées ou manquantes) et les directs, dans l'ordre.
 - Le panneau des vidéos montre tout de suite la dernière liste ; à son ouverture les objets des
   appareils sont redemandés (au plus toutes les 15 s), sinon toutes les minutes ; les vignettes se
   chargent quand elles se voient.
@@ -122,7 +130,7 @@ de Restream… : ce que chaque plugin déclare au Core, `[mos] kind` et `channel
 
 - Synthé Graphics dans un sujet : aperçu rendu par Graphics, champs modifiables sur place
   (texte, case à cocher) ; le crayon rouvre l'élément dans le plugin Graphics.
-- Menu ⋮ du conducteur : exporter en XML (sujets, texte, éléments), suivre l'antenne (le sujet à
+- Conducteur : exporter en XML (sujets, texte, éléments), suivre l'antenne (le sujet à
   l'antenne reste visible).
 - Planning : recherche, filtre par personne, par étape en vue semaine.
 

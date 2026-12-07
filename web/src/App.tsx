@@ -17,6 +17,7 @@ import { Planning } from './Planning';
 import { Prompter } from './Prompter';
 import { RundownList } from './Rundowns';
 import { RundownView } from './Rundown';
+import { RundownHead } from './Head';
 import { StoryView } from './Story';
 import { Wires, type Wire } from './Wires';
 import { Avatar } from './parts';
@@ -109,23 +110,33 @@ function Split({ onMove }: { onMove: (dx: number) => void }) {
   );
 }
 
-/** Le conducteur, puis le sujet ouvert, séparés par une poignée. */
+/** L'en-tête du conducteur sur toute la largeur ; dessous, le conducteur puis le sujet ouvert,
+ *  séparés par une poignée. */
 function Desk() {
   const rd = useLive((s) => s.rd);
   const main = useRef<HTMLDivElement>(null);
   const [wRd, setWRd] = usePref<number>('wList', 720);
-  const room = () => main.current?.parentElement?.clientWidth ?? 1600;
+  const [size, setSize] = usePref<'' | 'l' | 'xl'>('textSize', '');
+  const [follow, setFollow] = usePref<boolean>('followAir', true);
+  /** N'afficher que les sujets dont un élément n'est pas prêt. */
+  const [todoOnly, setTodoOnly] = useState(false);
+  useEffect(() => setTodoOnly(false), [rd?.id]);
+  const room = () => main.current?.clientWidth ?? 1600;
   // Les appareils, leurs plugins et les canaux : pour les éléments du sujet.
   useEffect(() => {
     void loadMos();
     const every = setInterval(() => void loadMos(), 10_000);
     return () => clearInterval(every);
   }, []);
+  const view = { todoOnly, setTodoOnly, size, setSize, follow, setFollow };
   return (
-    <div ref={main} className="nr-desk">
-      <RundownView width={rd ? wRd : undefined} />
-      {rd && <Split onMove={(dx) => setWRd((w) => Math.round(Math.max(260, Math.min(room() - 320, w + dx))))} />}
-      {rd && <StoryView />}
+    <div className="nr-desk">
+      {rd && <RundownHead view={view} />}
+      <div ref={main} className="nr-deskrow">
+        <RundownView width={rd ? wRd : undefined} view={view} />
+        {rd && <Split onMove={(dx) => setWRd((w) => Math.round(Math.max(260, Math.min(room() - 320, w + dx))))} />}
+        {rd && <StoryView />}
+      </div>
     </div>
   );
 }
@@ -209,12 +220,12 @@ function Main({ me }: { me: Me }) {
             t('Directory')
           ) : view === 'shows' ? (
             t('Shows')
-          ) : rd ? (
+          ) : rd && view !== 'rundown' ? (
             <>
               <ShowLogo show={show} size={20} />
               {rd.name} <small>{rd.template ? t('Template') : dayLabel(rd.day, locale())}</small>
             </>
-          ) : (
+          ) : rd ? null : (
             t('Rundowns')
           )}
         </div>

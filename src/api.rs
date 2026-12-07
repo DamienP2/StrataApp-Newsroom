@@ -354,8 +354,8 @@ async fn create(
         if n.from.as_deref().is_none_or(str::is_empty) && kept {
             n.from = Some(e.template.clone());
         }
-        if n.presenter.trim().is_empty() {
-            n.presenter = e.presenters.first().cloned().unwrap_or_default();
+        if crate::model::clean_names(&n.presenters).is_empty() {
+            n.presenters = e.presenters.iter().take(1).cloned().collect();
         }
         if n.start == 0 && n.end == 0 {
             (n.start, n.end) = (e.start, e.end);

@@ -275,6 +275,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_old_rundown_keeps_its_presenter() {
+        let st = Store::memory();
+        st.db
+            .execute(
+                "INSERT INTO rundowns (id, day, start, json) VALUES ('r0', '2026-12-01', 0, ?1)",
+                params![r#"{"id":"r0","name":"JT","day":"2026-12-01","presenter":"Ada"}"#],
+            )
+            .unwrap();
+        let d = st.load("r0").unwrap().unwrap();
+        assert_eq!(d.rundown.presenters, vec!["Ada".to_string()]);
+    }
+
+    #[test]
     fn roundtrip() {
         let mut st = Store::memory();
         let r = Rundown {
