@@ -10,6 +10,7 @@ import { AIR_ENDS, airAudio, airEnd, allObjects, editItemXml, elKind, gfxAllowed
 import { loadSources, mediaUrl, SourceThumb, useSources, type Source } from './Media';
 import { showOf, useShow } from './shows';
 import { fmt, parseDur } from './time';
+import { airClip, type AirMedia } from './airmedia';
 
 export const EL: Record<ElementKind, { label: string; Icon: LucideIcon }> = {
   VIDEO: { label: 'Video', Icon: Film },
@@ -72,6 +73,17 @@ export function usePeaks(url: string | null): number[] | null {
     const ctl = new AbortController();
     void (async () => {
       try {
+        // Un clip d'Air : ses crêtes, déjà faites (en dB, 0 à 255).
+        const air = airClip(url);
+        const m = air ? await fetch(`${air.base}/api/clips/${encodeURIComponent(air.id)}/media`, { credentials: 'include', signal: ctl.signal }).then((r) => (r.ok ? (r.json() as Promise<AirMedia>) : null), () => null) : null;
+        if (m?.peaks?.[0]?.length) {
+          const ch = m.peaks[0];
+          const n = Math.min(120, ch.length);
+          const step = ch.length / n;
+          const out = Array.from({ length: n }, (_, i) => Math.max(...ch.slice(Math.floor(i * step), Math.floor((i + 1) * step)), 0) / 255);
+          peaksCache.set(url, out);
+          return setPeaks(out);
+        }
         const r = await fetch(url, { signal: ctl.signal });
         if (!r.ok || Number(r.headers.get('content-length') ?? 0) > 60e6) return;
         const buf = await r.arrayBuffer();

@@ -1,13 +1,17 @@
 // Modifier une vidéo d'un sujet, comme dans Air : sa copie légère (celle des aperçus, faite par son
 // plugin ; un loader tant qu'elle n'est pas prête) avec son son et son vumètre ; la règle, les pistes image et son (A1, A2), la tête de lecture, les poignées IN
 // et OUT ; le transport, les timecodes ; le nom, la fin dans Air, l'écoute. « Enregistrer » renvoie
-// l'élément changé (MOS replace) : points, nom, fin.
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+// l'élément changé (MOS replace) : points, nom, fin. Un clip d'Air se lit comme dans Air : sa bande
+// de vignettes, ses crêtes, le son de la tête de lecture et les touches de LiveCut.
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, ChevronFirst, ChevronLast, Film, Headphones, Link2, Pause, Play, StepBack, StepForward } from 'lucide-react';
 import { Modal, VuLive, t, toast } from '@strata/ui';
 import { send, type Block, type Story } from './live';
+import { airClip, seekVideo, Strip, stripUrl, useAirMedia, useScrub } from './airmedia';
 import { mediaUrl, ProxyLoader, useProxyWait } from './Media';
 import { AIR_ENDS, airEnd, editItemXml, itemXml } from './mos';
+
+const FAST = [1.5, 2, 4];
 
 const pad = (n: number) => String(Math.floor(n)).padStart(2, '0');
 /** hh:mm:ss:ii */
@@ -63,10 +67,12 @@ function usePeaks2(url: string | null, n = 480): number[][] | null {
   return peaks;
 }
 
-/** Le son de la vidéo par Web Audio (même origine seulement) : crêtes des deux canaux et volume. */
-function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean) {
+/** Le son de la vidéo par Web Audio (même origine, ou Air qui le permet) : crêtes des deux canaux
+ *  et volume ; `mix` reçoit aussi les grains de la tête de lecture. */
+function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean, again = 0) {
   const [read, setRead] = useState<(() => number[]) | null>(null);
   const gain = useRef<GainNode | null>(null);
+  const mix = useRef<GainNode | null>(null);
   useEffect(() => {
     const v = video.current;
     if (!v || !on) return;
@@ -79,10 +85,13 @@ function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean) 
       a.fftSize = 2048;
       return a;
     });
-    src.connect(split);
+    const m = ctx.createGain();
+    src.connect(m);
+    m.connect(split);
     an.forEach((a, i) => split.connect(a, i));
-    src.connect(g).connect(ctx.destination);
+    m.connect(g).connect(ctx.destination);
     gain.current = g;
+    mix.current = m;
     const buf = new Float32Array(2048);
     setRead(() => () =>
       an.map((a) => {
@@ -99,19 +108,23 @@ function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean) 
       removeEventListener('pointerdown', wake, true);
       removeEventListener('keydown', wake, true);
       gain.current = null;
+      mix.current = null;
       setRead(null);
       void ctx.close();
     };
-  }, [video, on]);
-  return { read, gain };
+  }, [video, on, again]);
+  return { read, gain, mix };
 }
 
 export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: () => void }) {
   const m = b.mos!;
   const tb = m.tb || 25;
-  const fps = tb >= 10 && tb <= 120 ? Math.round(tb) : 25;
-  const frame = 1000 / fps;
   const url = mediaUrl(m, m.proxy);
+  // Un clip d'Air : ce qu'Air en dit (images par seconde, crêtes, bande) ; lu avec les cookies.
+  const air = useAirMedia(url);
+  const viaAir = !!airClip(url) && air !== null;
+  const fps = air?.fps && Math.abs(air.fps - Math.round(air.fps)) < 0.01 ? Math.round(air.fps) : tb >= 10 && tb <= 120 ? Math.round(tb) : 25;
+  const frame = 1000 / fps;
   const [durMs, setDurMs] = useState(m.tb ? (m.dur / m.tb) * 1000 : 0);
   const [label, setLabel] = useState(m.slug);
   const [inMs, setIn] = useState<number | null>(m.edStart ? (m.edStart / tb) * 1000 : null);
@@ -131,8 +144,14 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
   const local = sameOrigin(url);
   // La copie légère pas encore faite chez son plugin : le loader, et un nouvel essai.
   const px = useProxyWait(url);
-  const meter = useMeter(video, ready && local);
-  const peaks = usePeaks2(url);
+  // Air d'avant (rien dit) : la vidéo relue sans les cookies.
+  const vKey = air === null ? 1 : 0;
+  const meter = useMeter(video, ready && (local || viaAir), vKey);
+  const grain = useScrub(url, viaAir, meter.mix);
+  const fromAir = air?.peaks;
+  const mine = usePeaks2(air === null ? url : null);
+  const peaks = useMemo(() => (fromAir ? fromAir.map((c) => c.map((v) => v / 255)) : mine), [fromAir, mine]);
+  const strip = stripUrl(url, air);
   useEffect(() => {
     const h = setTimeout(() => view.current?.focus(), 50);
     return () => clearTimeout(h);
@@ -188,29 +207,94 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
     return () => cancelAnimationFrame(id);
   }, [frame]);
 
+  // La lecture en arrière (R) : image par image à intervalles (un navigateur ne lit pas à l'envers).
+  const back = useRef(0);
+  const rateRef = useRef(1);
+  const stopBack = useCallback(() => {
+    if (!back.current) return;
+    clearInterval(back.current);
+    back.current = 0;
+    setPlaying(false);
+  }, []);
+  useEffect(() => () => clearInterval(back.current), []);
+  // Une image demandée, avec son grain de son (pas deux fois au même point d'un glissé) ; `drop` :
+  // lâché, à l'image près et sans grain.
+  const lastAt = useRef<number | null>(null);
   const seek = useCallback(
-    (ms: number) => {
+    (ms: number, how?: 'drag' | 'drop', keep?: boolean) => {
+      if (!keep) stopBack();
       const top = Math.max(0, durMs - frame);
       const f = Math.floor((Math.min(top, Math.max(0, ms)) * fps) / 1000 + 1e-6);
       const at = (f * 1000) / fps;
       const v = video.current;
       if (v) {
+        const was = !v.paused;
         v.pause();
-        v.currentTime = at / 1000 + 0.001;
+        seekVideo(v, at, how === 'drag');
+        if (!was && (!how || (how === 'drag' && at !== lastAt.current))) void grain.play(at);
       }
+      lastAt.current = at;
       setPos(at);
     },
-    [durMs, frame, fps, setPos],
+    [durMs, frame, fps, setPos, grain, stopBack],
   );
+  /** Lit à cette vitesse (1 : normale), depuis le IN si on est au OUT. */
+  const play = useCallback(
+    (r = 1) => {
+      const v = video.current;
+      if (!v || !ready) return;
+      stopBack();
+      rateRef.current = r;
+      v.playbackRate = r;
+      const p = posRef.current;
+      if (outMs != null && p >= outMs - frame) seekVideo(v, inMs ?? 0);
+      else if (p >= durMs - frame) seekVideo(v, 0);
+      void v.play().catch(() => {});
+    },
+    [ready, stopBack, outMs, inMs, durMs, frame],
+  );
+  // Lecture / pause ; en lecture rapide ou en arrière : la vitesse normale, comme LiveCut.
   const toggle = useCallback(() => {
     const v = video.current;
     if (!v || !ready) return;
+    if (back.current || (!v.paused && rateRef.current !== 1)) return play(1);
     if (!v.paused) return seek(v.currentTime * 1000);
-    const p = posRef.current;
-    if (outMs != null && p >= outMs - frame) v.currentTime = (inMs ?? 0) / 1000;
-    else if (p >= durMs - frame) v.currentTime = 0;
-    void v.play().catch(() => {});
-  }, [ready, seek, outMs, inMs, durMs, frame]);
+    play(1);
+  }, [ready, seek, play]);
+  /** En avant (F) ou en arrière (R), plus vite à chaque appui : ×1,5, ×2, ×4. */
+  const fast = useCallback(
+    (dir: 1 | -1) => {
+      const v = video.current;
+      if (!v || !ready) return;
+      const cur = back.current || !v.paused ? rateRef.current : 1;
+      const now = Math.sign(cur) === dir ? Math.abs(cur) : 0;
+      const r = dir * FAST[(FAST.indexOf(now) + 1) % FAST.length];
+      if (r > 0) return play(r);
+      stopBack();
+      v.pause();
+      rateRef.current = r;
+      const every = Math.max(40, 1000 / fps / -r);
+      const step = Math.max(1, Math.round((-r * fps * every) / 1000));
+      setPlaying(true);
+      back.current = window.setInterval(() => {
+        const to = posRef.current - step * frame;
+        const from = inMs ?? 0;
+        if (to <= from) return seek(from);
+        seek(to, undefined, true);
+      }, every);
+    },
+    [ready, play, stopBack, seek, fps, frame, inMs],
+  );
+  /** Des secondes en avant ou en arrière ; la lecture continue si elle était en cours. */
+  const jump = useCallback(
+    (sec: number) => {
+      const v = video.current;
+      const was = !!v && !v.paused;
+      seek(posRef.current + sec * 1000);
+      if (was) play(rateRef.current > 0 ? rateRef.current : 1);
+    },
+    [seek, play],
+  );
   const setInAt = useCallback(() => {
     const p = posRef.current;
     if (outMs != null && p >= outMs) return toast(t('The out point must be after the in point'), 'error');
@@ -228,19 +312,32 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
       if ((e.target as HTMLElement).closest('input, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
       const p = posRef.current;
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      const toIn = () => seek(inMs ?? 0);
+      const toOut = () => seek(outMs != null ? outMs - frame : durMs);
+      // Ceux de LiveCut : K / Espace, J L et ↓ ↑ (10 s), ← → (une image), F R (vite), M (son), I O,
+      // ⇧ I O (aller au point), ⌫ (efface les points) ; ⇧ ← → (1 s), Début / Fin (IN / OUT).
       const act: Record<string, () => void> = {
         ' ': toggle,
         k: toggle,
-        l: toggle,
-        j: () => seek(p - 1000),
+        l: () => jump(10),
+        j: () => jump(-10),
+        ArrowUp: () => jump(10),
+        ArrowDown: () => jump(-10),
+        f: () => fast(1),
+        r: () => fast(-1),
+        m: () => setListen((x) => !x),
         ArrowLeft: () => seek(p - (e.shiftKey ? 1000 : frame)),
         ArrowRight: () => seek(p + (e.shiftKey ? 1000 : frame)),
         ',': () => seek(p - frame),
         '.': () => seek(p + frame),
-        Home: () => seek(inMs ?? 0),
-        End: () => seek(outMs != null ? outMs - frame : durMs),
-        i: setInAt,
-        o: setOutAt,
+        Home: toIn,
+        End: toOut,
+        i: e.shiftKey ? toIn : setInAt,
+        o: e.shiftKey ? toOut : setOutAt,
+        Backspace: () => {
+          setIn(null);
+          setOut(null);
+        },
       };
       const f = act[k];
       if (!f) return;
@@ -250,7 +347,7 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
     };
     addEventListener('keydown', key, true);
     return () => removeEventListener('keydown', key, true);
-  }, [toggle, seek, frame, inMs, outMs, durMs, setInAt, setOutAt]);
+  }, [toggle, seek, jump, fast, frame, inMs, outMs, durMs, setInAt, setOutAt]);
 
   // Les pistes : un clic ou un glissé déplace la tête ; les poignées, les points.
   const snap = (ms: number) => Math.round((Math.min(durMs, Math.max(0, ms)) * fps) / 1000) * (1000 / fps);
@@ -267,6 +364,7 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
     el.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => set(msAt(ev.clientX, lane));
     const up = () => {
+      seek(posRef.current, 'drop');
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
       el.removeEventListener('pointercancel', up);
@@ -277,7 +375,7 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
   };
   const scrub = (e: React.PointerEvent<HTMLDivElement>) => {
     seek(msAt(e.clientX, e.currentTarget));
-    grab(e, seek);
+    grab(e, (ms) => seek(ms, 'drag'));
   };
   const vA = inMs ?? 0;
   const vB = outMs ?? durMs;
@@ -286,17 +384,17 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
     if (which === 'in') {
       const p = x < vB - frame ? x : vB - frame;
       setIn(p > 0 ? p : null);
-      seek(p);
+      seek(p, 'drag');
     } else {
       const p = x > vA + frame ? x : vA + frame;
       setOut(p < durMs - frame / 2 ? p : null);
-      seek(p - frame);
+      seek(p - frame, 'drag');
     }
   };
   const pct = (ms: number) => `${durMs ? Math.min(100, Math.max(0, (ms / durMs) * 100)) : 0}%`;
   const lane = (kind: 'v' | 'a', wave?: number[]) => (
     <div className={`air-lane ${kind}`} onPointerDown={scrub}>
-      {kind === 'v' ? <span className="air-strip" /> : wave && <Wave peaks={wave} />}
+      {kind === 'v' ? <span className="air-strip">{strip && air?.strip && <Strip url={strip} n={air.strip.n} every={air.strip.every} durMs={durMs} />}</span> : wave && <Wave peaks={wave} />}
       <span className="air-off" style={{ left: 0, width: pct(vA) }} />
       <span className="air-off" style={{ left: pct(vB), right: 0 }} />
       <span className="air-h" style={{ left: pct(vA) }} onPointerDown={(e) => (grab(e, setV('in')), seek(vA))} />
@@ -340,8 +438,10 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
         <div ref={view} tabIndex={-1} className="air-ed-view" onClick={toggle}>
           {url ? (
             <video
+              key={vKey}
               ref={video}
               src={url}
+              crossOrigin={viaAir ? 'use-credentials' : undefined}
               preload="auto"
               playsInline
               poster={mediaUrl(m, m.thumb) ?? undefined}
@@ -356,9 +456,10 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
                 seek(inMs ?? 0);
               }}
               onPlay={() => setPlaying(true)}
-              onPause={(e) => {
+              onPause={() => {
+                // La tête tenue par la lecture (ou par le dernier point demandé, pas le seek en cours).
                 setPlaying(false);
-                setPos(e.currentTarget.currentTime * 1000);
+                setPos(posRef.current);
               }}
             />
           ) : (

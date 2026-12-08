@@ -139,7 +139,12 @@ de Restream… : ce que chaque plugin déclare au Core, `[mos] kind` et `channel
 - « Modifier » une vidéo (la fenêtre de montage, comme dans Air) et l'aperçu d'un média lisent
   la copie légère que donne le plugin (`proxy` de l'objet ; pour Air, faite en fond pour chaque
   clip enregistré ou importé) : lecture en temps réel avec le son. Pas encore prête, un loader
-  et un nouvel essai toutes les 2 s.
+  et un nouvel essai toutes les 2 s. Un clip d'Air s'y monte comme dans Air, lu chez Air avec la
+  session (CORS d'Air, sans requête préalable) : vignettes sur la piste V, forme d'onde déjà
+  faite, vumètre, son de la tête de lecture au clic, au glissé et image par image ; touches de
+  LiveCut : `K` ou `Espace` lecture / pause, `J` `L` (ou `↓` `↑`) −10 s / +10 s, `←` `→` une
+  image (`Maj` : 1 s), `F` `R` plus vite en avant / en arrière, `M` écoute, `I` `O` les points,
+  `Maj+I` `Maj+O` (ou `Début` `Fin`) y aller, `⌫` les efface.
 - Éléments d'un sujet, tous au même format, remplis ou à fournir : vignette, titre modifiable
   sur place, fichier et provenance, réglages (lecteur et fin, champs du synthé, source), durée,
   état. Un titre ou un point d'entrée changé part en REPLACE.
