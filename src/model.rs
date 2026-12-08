@@ -235,6 +235,9 @@ pub enum Op {
         on_air: Vec<Person>,
         #[serde(default)]
         crew: Vec<Person>,
+        /// En préparation (un sujet ajouté dans cette section ; pas une pause).
+        #[serde(default)]
+        prep: bool,
     },
     PatchStory {
         id: String,
@@ -611,6 +614,7 @@ impl Doc {
                 text,
                 on_air,
                 crew,
+                prep,
             } => {
                 if self.stories.len() >= MAX_STORIES {
                     return Err("too many stories in this rundown".into());
@@ -632,6 +636,7 @@ impl Doc {
                     plan: plan.min(24 * 3600),
                     status: "draft".into(),
                     brk,
+                    prep: prep && !brk,
                     ..Story::default()
                 };
                 s.on_air = clean_people(on_air);
@@ -1277,6 +1282,7 @@ mod tests {
                 text: String::new(),
                 on_air: Vec::new(),
                 crew: Vec::new(),
+                prep: false,
             },
             "a",
         )
@@ -1319,6 +1325,57 @@ mod tests {
         d.apply(Op::DeleteStory { id: a }, "a").unwrap();
         assert_eq!(slugs(&d), ["B", "C", "D"]);
         assert_eq!(d.rundown.rev, 7);
+    }
+
+    #[test]
+    fn preparation() {
+        let mut d = doc();
+        let a = add(&mut d, "A", None);
+        let b = add(&mut d, "B", None);
+        // Glissé dans la préparation : déplacé à la fin, puis mis en préparation.
+        let into_prep: Vec<Op> = serde_json::from_value(serde_json::json!([
+            { "op": "moveStory", "id": a, "before": null },
+            { "op": "patchStory", "id": a, "fields": { "prep": true } },
+        ]))
+        .unwrap();
+        for op in into_prep {
+            assert_eq!(op.need(), Need::Rundown);
+            d.apply(op, "a").unwrap();
+        }
+        assert!(d.story(&a).unwrap().prep);
+        assert_eq!(d.on_air(), std::slice::from_ref(&b));
+        assert_eq!(d.unvalidated(), 1);
+        // Un sujet ajouté dans la préparation y reste ; une pause jamais.
+        let added: Op = serde_json::from_value(serde_json::json!(
+            { "op": "addStory", "after": a, "slug": "C", "prep": true }
+        ))
+        .unwrap();
+        let c = d.apply(added, "a").unwrap().created.unwrap();
+        assert!(d.story(&c).unwrap().prep);
+        let brk: Op = serde_json::from_value(serde_json::json!(
+            { "op": "addStory", "brk": true, "prep": true }
+        ))
+        .unwrap();
+        let p = d.apply(brk, "a").unwrap().created.unwrap();
+        assert!(!d.story(&p).unwrap().prep);
+        assert_eq!(slugs(&d), ["B", "A", "C", ""]);
+        assert_eq!(d.on_air(), std::slice::from_ref(&b));
+        // Gardé à l'enregistrement, puis remis dans le conducteur.
+        let back: Story =
+            serde_json::from_str(&serde_json::to_string(d.story(&c).unwrap()).unwrap()).unwrap();
+        assert!(back.prep);
+        d.apply(
+            Op::PatchStory {
+                id: a.clone(),
+                fields: StoryFields {
+                    prep: Some(false),
+                    ..StoryFields::default()
+                },
+            },
+            "a",
+        )
+        .unwrap();
+        assert_eq!(d.on_air(), [b, a]);
     }
 
     #[test]
@@ -1588,6 +1645,7 @@ mod tests {
                 text: String::new(),
                 on_air: Vec::new(),
                 crew: Vec::new(),
+                prep: false,
             },
             "Ada",
         )

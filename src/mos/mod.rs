@@ -1993,6 +1993,7 @@ mod tests {
                     text: "Bonjour".into(),
                     on_air: Vec::new(),
                     crew: Vec::new(),
+                    prep: false,
                 }],
             )
             .unwrap();
@@ -2371,6 +2372,7 @@ mod tests {
                     text: String::new(),
                     on_air: Vec::new(),
                     crew: Vec::new(),
+                    prep: false,
                 },
                 "a",
             )
@@ -2447,6 +2449,7 @@ mod tests {
                     text: String::new(),
                     on_air: Vec::new(),
                     crew: Vec::new(),
+                    prep: false,
                 },
                 "a",
             )
@@ -3019,6 +3022,7 @@ mod tests {
             text: String::new(),
             on_air: Vec::new(),
             crew: Vec::new(),
+            prep: false,
         };
         let r = app
             .hub

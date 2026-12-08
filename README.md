@@ -76,7 +76,9 @@ roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElemen
 ## Préparation, colonnes, historique
 
 - Deux parties dans un conducteur : les sujets prêts (minutés), puis « Préparation » (hors minutage,
-  repliable) ; on y glisse un sujet, ou menu du sujet › « Mettre en préparation ».
+  repliable) ; on y glisse un sujet (sur son titre, ses sujets ou la zone dessous, même vide), ou
+  menu du sujet › « Mettre en préparation ». « + Sujet » de la section, « Ajouter un sujet après »
+  et « Dupliquer » d'un sujet en préparation y créent le nouveau sujet.
 - Colonnes au choix (bouton en tête du tableau) : page, éléments (icônes, pâles si à fournir),
   type, présentateur, affecté, prévu, lecture, clips, réel, cumul, heure, heure à tenir.
 - En-tête du conducteur, une ligne : liste des conducteurs, logo de l'émission (il ouvre la fiche),

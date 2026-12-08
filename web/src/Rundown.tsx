@@ -395,7 +395,9 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.closest('input, textarea, [contenteditable]') || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
-      const list = useLive.getState().stories.filter((s) => !s.brk);
+      // Dans l'ordre affiché : le conducteur, puis la préparation.
+      const all = useLive.getState().stories.filter((s) => !s.brk);
+      const list = [...all.filter((s) => !s.prep), ...all.filter((s) => s.prep)];
       const i = list.findIndex((s) => s.id === useLive.getState().sel);
       const next = list[e.key === 'ArrowDown' ? Math.min(i + 1, list.length - 1) : Math.max(i - 1, 0)];
       if (next) {
@@ -447,16 +449,16 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
     for (const p of people) if (p.rd === rd.id && p.story === id && p.id !== me?.user.id) seen.set(p.id, p.name);
     return [...seen.entries()];
   };
-  const add = async (after: string | null, brk = false) => {
-    const r = await send([{ op: 'addStory', after, brk, slug: brk ? t('Break') : '', kind: brk ? '' : (useLive.getState().settings.kinds[0] ?? '') }]);
+  const add = async (after: string | null, brk = false, prep = false) => {
+    const r = await send([{ op: 'addStory', after, brk, prep, slug: brk ? t('Break') : '', kind: brk ? '' : (useLive.getState().settings.kinds[0] ?? '') }]);
     if (r && !brk && r.created[0]) select(r.created[0]);
   };
   const rowMenu = (e: React.MouseEvent, s: Story) => {
     e.preventDefault();
     const items: MenuEntry[] = [{ note: s.slug || t('Untitled') }];
     if (build) {
-      items.push({ label: t('Add a story after'), icon: <Plus size={14} />, onClick: () => void add(s.id) });
-      items.push({ label: t('Add a break after'), icon: <Repeat size={14} />, onClick: () => void add(s.id, true) });
+      items.push({ label: t('Add a story after'), icon: <Plus size={14} />, onClick: () => void add(s.id, false, !!s.prep) });
+      if (!s.prep) items.push({ label: t('Add a break after'), icon: <Repeat size={14} />, onClick: () => void add(s.id, true) });
       items.push({ label: t('Duplicate'), icon: <Copy size={14} />, onClick: () => void duplicate(s) });
     }
     if (rd.air && !s.brk && can('newsroom.air') && s.id !== rd.air.story)
@@ -492,7 +494,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
   };
   const duplicate = async (s: Story) => {
     const text = s.blocks.map((b) => b.text).join('\n\n');
-    const r = await send([{ op: 'addStory', after: s.id, slug: s.slug, kind: s.kind, presenter: s.presenter, plan: s.plan, text, onAir: s.onAir, crew: s.crew }]);
+    const r = await send([{ op: 'addStory', after: s.id, slug: s.slug, kind: s.kind, presenter: s.presenter, plan: s.plan, text, onAir: s.onAir, crew: s.crew, prep: !!s.prep }]);
     if (r?.created[0]) select(r.created[0]);
   };
   const renameBreak = async (s: Story) => {
@@ -563,6 +565,23 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
         ? item
         : {};
   const tail = itemDnd(null);
+  // La préparation (son titre, et tout ce qui est dessous) prend le sujet glissé, à sa fin.
+  const toPrep = (key: string) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!drag || stories.find((x) => x.id === drag)?.brk) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      setOver(key);
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver((o) => (o === key ? null : o));
+    },
+    onDrop: (e: React.DragEvent) => {
+      if (!drag) return;
+      e.preventDefault();
+      drop(null, true);
+    },
+  });
   let cols = COLS.filter((c) => c.fixed || shown.includes(c.id));
   const need = () => cols.reduce((n, c) => n + c.px + 8, 16);
   while (width && need() > width) {
@@ -689,12 +708,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
             </>
           )}
         </div>
-        <div
-          className={`nr-sect${over === '__prep' ? ' drop' : ''}`}
-          onClick={() => setPrepOpen(!prepOpen)}
-          onDragOver={(e) => drag && !stories.find((x) => x.id === drag)?.brk && (e.preventDefault(), setOver('__prep'))}
-          onDrop={(e) => drag && (e.preventDefault(), drop(null, true))}
-        >
+        <div className={`nr-sect${over === '__prep' ? ' drop' : ''}`} onClick={() => setPrepOpen(!prepOpen)} {...toPrep('__prep')}>
           <ChevronDown size={14} className={prepOpen ? '' : 'shut'} />
           <b>{t('Preparation')}</b>
           <span className="n">{prepList.length}</span>
@@ -707,6 +721,17 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
           </span>
         </div>
         {prepOpen && prepList.filter(keep).map(row)}
+        <div className={`nr-tail nr-ptail${over === '__ptail' ? ' drop' : ''}${prepOpen && !prepList.length ? ' empty' : ''}`} {...toPrep('__ptail')}>
+          {prepOpen && (
+            <div className="in">
+              {build && (
+                <button type="button" className="st-btn small ghost" onClick={() => void add(prepList.at(-1)?.id ?? null, false, true)}>
+                  <Plus size={14} /> {t('Story')}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
       {copy && <CopyDialog ids={copy} onClose={() => setCopy(null)} />}
       {hist && <HistoryDialog story={hist.story} title={hist.title} onClose={() => setHist(null)} />}

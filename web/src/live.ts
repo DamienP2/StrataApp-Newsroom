@@ -155,7 +155,7 @@ export interface Person {
 
 /** Un changement (voir src/model.rs). */
 export type Op =
-  | { op: 'addStory'; after?: string | null; brk?: boolean; slug?: string; kind?: string; presenter?: string; plan?: number; text?: string; onAir?: StoryPerson[]; crew?: StoryPerson[] }
+  | { op: 'addStory'; after?: string | null; brk?: boolean; prep?: boolean; slug?: string; kind?: string; presenter?: string; plan?: number; text?: string; onAir?: StoryPerson[]; crew?: StoryPerson[] }
   | { op: 'patchStory'; id: string; fields: Partial<Pick<Story, 'slug' | 'kind' | 'presenter' | 'plan' | 'status' | 'float' | 'prep' | 'assignee' | 'hold' | 'onAir' | 'crew'>> }
   | { op: 'deleteStory'; id: string }
   | { op: 'restoreStory'; story: Story; before?: string | null }
