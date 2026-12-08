@@ -3,16 +3,16 @@
 // lecture seule pour les autres, avec son nom.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Ellipsis, FileText, Plus, Trash2 } from 'lucide-react';
-import { Empty, openContextMenu, t, type MenuEntry } from '@strata/ui';
+import { Empty, confirmDialog, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { watchDirectory } from './directory';
-import { can, endEdit, focusBlock, send, startEdit, typeBlock, useLive, type Block, type ElementKind, type Person, type Story } from './live';
+import { can, endEdit, focusBlock, pickBlock, send, startEdit, typeBlock, useLive, type Block, type ElementKind, type Person, type Story } from './live';
 import { EL } from './Elements';
-import { ItemBlock } from './Item';
+import { ItemBlock, REMOVE, nextBlock } from './Item';
 import { isItem, openPlugin, useMos } from './mos';
 import { ownPlugins, pluginIcon } from './Plugins';
 import { JinglePanel } from './Jingle';
 import { Pop } from './Pop';
-import { Avatar, Grip } from './parts';
+import { Avatar, Grip, deleteKey } from './parts';
 import { HistoryDialog } from './History';
 import { StoryHead } from './StoryHead';
 import { fmt, readSecs } from './time';
@@ -101,13 +101,19 @@ function BlockRow({ s, b, writer, rate, write }: { s: Story; b: Block; writer?: 
 /** Un morceau du sujet glissé pour le déplacer. */
 const BLK = 'application/x-strata-block';
 
-/** Un morceau qu'on déplace par sa poignée (le texte reste sélectionnable). */
+/** Ce qui garde sa propre saisie : un clic dessus ne choisit pas le morceau. */
+const FIELD = 'input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"])';
+
+/** Un morceau qu'on déplace par sa poignée (le texte reste sélectionnable) ; un clic hors de ses
+ *  champs le choisit. */
 function Reorder({ id, write, at, children }: { id: string; write: boolean; at: boolean; children: React.ReactNode }) {
   const [armed, setArmed] = useState(false);
+  const picked = useLive((x) => x.pick === id);
   return (
     <div
-      className={`nr-ro${at ? ' at' : ''}`}
+      className={`nr-ro${at ? ' at' : ''}${picked ? ' pick' : ''}`}
       data-ro={id}
+      onPointerDown={(e) => pickBlock((e.target as HTMLElement).closest(FIELD) ? null : id)}
       draggable={write && armed}
       onDragStart={(e) => {
         e.dataTransfer.setData(BLK, id);
@@ -169,6 +175,17 @@ export function StoryView() {
   const [ins, setIns] = useState<{ after: string; el: HTMLElement } | null>(null);
   const plugins = ownPlugins(useMos((x) => x.info?.plugins));
   useEffect(watchDirectory, []);
+  // Retour arrière ou Suppr : le morceau choisi (avec la même confirmation que Retirer).
+  const delBlock = useRef<() => void>(() => {});
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!deleteKey(e) || !useLive.getState().pick) return;
+      e.preventDefault();
+      delBlock.current();
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, []);
   if (story?.jingle) return <JinglePanel key={story.id} s={story} />;
   if (!sel || !story || story.brk || story.seq)
     return (
@@ -184,6 +201,16 @@ export function StoryView() {
   const here = people.filter((p) => p.story === s.id && p.id !== me?.user.id);
   const eds = [...new Map(here.map((p) => [p.id, p.name])).entries()];
   const writerOf = (b: Block) => here.find((p) => p.block === b.id);
+  delBlock.current = async () => {
+    const b = s.blocks.find((x) => x.id === useLive.getState().pick);
+    if (!b || !write || s.blocks.length < 2) return;
+    // Un élément : sa fenêtre Retirer, qui passe ensuite au morceau voisin.
+    if (b.mos) return void dispatchEvent(new CustomEvent(REMOVE, { detail: b.id }));
+    if (writerOf(b)) return;
+    if (!(await confirmDialog({ title: t('Delete this text?'), confirm: t('Delete'), danger: true }))) return;
+    const r = await send([{ op: 'deleteBlock', story: s.id, block: b.id }]);
+    if (r) pickBlock(nextBlock(s, b.id));
+  };
   const pluginMenu = (e: { currentTarget: HTMLElement }, after?: string | null) => {
     const r = e.currentTarget.getBoundingClientRect();
     openContextMenu(
@@ -218,7 +245,7 @@ export function StoryView() {
     );
   };
   return (
-    <section className="nr-story">
+    <section className="nr-story" onPointerDown={(e) => !(e.target as HTMLElement).closest('[data-ro]') && pickBlock(null)}>
       <StoryHead s={s} eds={eds} write={write} onHistory={() => setHist(true)} />
       <div
         className={`nr-script${drop ? ' drop' : ''}`}

@@ -131,10 +131,17 @@ function sameRundown(st: State) {
   redos.length = 0;
 }
 
-setRecorder((ops, before, created) => {
+setRecorder((ops, before, created, join) => {
   sameRundown(before);
   const inv = inverseAll(ops, before, created);
   if (!inv) return;
+  // Avec l'ajout de cette ligne (s'il est le dernier) : un seul Annuler pour les deux.
+  const top = undos[undos.length - 1];
+  if (join && top?.some((o) => o.op === 'deleteStory' && o.id === join)) {
+    undos[undos.length - 1] = [...inv, ...top];
+    redos.length = 0;
+    return;
+  }
   undos.push(inv);
   if (undos.length > MAX) undos.shift();
   redos.length = 0;

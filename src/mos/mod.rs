@@ -2067,6 +2067,7 @@ mod tests {
                     end: 48600,
                     from: None,
                     template: false,
+                    fresh: None,
                 },
             )
             .unwrap();
@@ -2288,6 +2289,7 @@ mod tests {
                     end: 73800,
                     from: None,
                     template: false,
+                    fresh: None,
                 },
             )
             .unwrap();
@@ -3276,6 +3278,7 @@ mod tests {
                     end: 48600,
                     from: None,
                     template: false,
+                    fresh: None,
                 },
             )
             .unwrap();

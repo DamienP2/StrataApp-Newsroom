@@ -98,6 +98,10 @@ pub struct NewRundown {
     /// Les présentateurs (aucun : ceux du conducteur repris ; `presenter`, d'avant : un seul).
     #[serde(alias = "presenter", deserialize_with = "crate::model::one_or_many")]
     pub presenters: Vec<String>,
+    /// Créé depuis l'interface sans rien reprendre : une séquence, puis un sujet vide de ce type
+    /// (le premier des réglages).
+    #[serde(skip)]
+    pub fresh: Option<String>,
 }
 
 impl Inner {
@@ -357,8 +361,9 @@ impl Hub {
             doc.rundown.end = doc.rundown.start + 30 * 60;
         }
         // Les sujets d'un autre conducteur, repris comme brouillons.
-        if let Some(from) = n.from.filter(|f| !f.is_empty()) {
-            let src = g.doc(&from)?.clone();
+        let from = n.from.filter(|f| !f.is_empty());
+        if let Some(from) = &from {
+            let src = g.doc(from)?.clone();
             doc.rundown.presenters = src.rundown.presenters.clone();
             if doc.rundown.room.is_empty() {
                 doc.rundown.room = src.rundown.room.clone();
@@ -372,6 +377,41 @@ impl Hub {
         let presenters = crate::model::clean_names(&n.presenters);
         if !presenters.is_empty() {
             doc.rundown.presenters = presenters;
+        }
+        // Un conducteur neuf : une séquence (A), puis un sujet vide (A01).
+        if let (None, Some(kind)) = (&from, n.fresh) {
+            let by = me.shown().to_string();
+            for op in [
+                Op::AddStory {
+                    after: None,
+                    brk: false,
+                    seq: true,
+                    slug: "Séquence".into(),
+                    kind: String::new(),
+                    presenter: String::new(),
+                    plan: 0,
+                    text: String::new(),
+                    on_air: Vec::new(),
+                    crew: Vec::new(),
+                    prep: false,
+                },
+                Op::AddStory {
+                    after: None,
+                    brk: false,
+                    seq: false,
+                    slug: String::new(),
+                    kind,
+                    presenter: String::new(),
+                    plan: 0,
+                    text: String::new(),
+                    on_air: Vec::new(),
+                    crew: Vec::new(),
+                    prep: false,
+                },
+            ] {
+                doc.apply(op, &by)
+                    .map_err(|e| fail(StatusCode::BAD_REQUEST, e))?;
+            }
         }
         let entry = crate::audit::Entry {
             at: now,
@@ -846,6 +886,7 @@ mod tests {
                     end: 48600,
                     from: None,
                     template: false,
+                    fresh: None,
                 },
             )
             .unwrap();
@@ -928,6 +969,7 @@ mod tests {
                     end: 48600,
                     from: Some(r.id.clone()),
                     template: false,
+                    fresh: None,
                 },
             )
             .unwrap();
@@ -949,17 +991,38 @@ mod tests {
         let hub = Hub::new(Store::memory());
         let boss = user("boss", &["newsroom.access", "newsroom.rundown"]);
         let mk = |json: serde_json::Value| {
-            hub.create(&boss, serde_json::from_value(json).unwrap())
-                .unwrap()
+            let mut n: NewRundown = serde_json::from_value(json).unwrap();
+            n.fresh = Some("CAM".into());
+            hub.create(&boss, n).unwrap()
         };
         // L'ancienne forme : un présentateur.
         let a = mk(json!({ "name": "JT", "day": "2026-12-05", "presenter": "Ada" }));
         assert_eq!(a.presenters, vec!["Ada"]);
+        // Neuf : une séquence, puis un sujet vide (avec le présentateur).
+        let st = hub
+            .doc(&a.id)
+            .unwrap()
+            .ordered()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(st.len(), 2);
+        assert!(st[0].seq && st[0].slug == "Séquence" && st[0].blocks.is_empty());
+        assert!(!st[1].bare() && st[1].slug.is_empty() && st[1].presenter == "Ada");
+        assert_eq!(st[1].blocks.len(), 1);
         let b = mk(json!({ "name": "JT", "day": "2026-12-05", "presenters": ["Ada", "Lin"] }));
         assert_eq!(b.presenters, vec!["Ada", "Lin"]);
         // Repris d'un autre conducteur : ses présentateurs, sauf ceux donnés.
         let c = mk(json!({ "name": "JT", "day": "2026-12-06", "from": b.id }));
         assert_eq!(c.presenters, vec!["Ada", "Lin"]);
+        // Repris : les mêmes lignes, rien d'ajouté.
+        let bs = hub.doc(&b.id).unwrap().stories;
+        let cs = hub.doc(&c.id).unwrap().stories;
+        assert_eq!(bs.len(), cs.len());
+        assert!(cs
+            .iter()
+            .zip(&bs)
+            .all(|(x, y)| x.slug == y.slug && x.seq == y.seq));
         let d =
             mk(json!({ "name": "JT", "day": "2026-12-06", "from": b.id, "presenters": ["Max"] }));
         assert_eq!(d.presenters, vec!["Max"]);
@@ -989,6 +1052,7 @@ mod tests {
                     end: 48600,
                     from: None,
                     template: false,
+                    fresh: None,
                 },
             )
             .unwrap()

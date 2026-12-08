@@ -27,6 +27,7 @@ export const fr: Record<string, string> = {
   Day: 'Jour',
   'Delete this rundown': 'Supprimer ce conducteur',
   'Delete this text': 'Supprimer ce texte',
+  'Delete this text?': 'Supprimer ce texte ?',
   'Delete {name}?': 'Supprimer {name} ?',
   Delete: 'Supprimer',
   Draft: 'Brouillon',

@@ -20,7 +20,7 @@ import { RundownView } from './Rundown';
 import { RundownHead } from './Head';
 import { StoryView } from './Story';
 import { Wires, type Wire } from './Wires';
-import { Avatar } from './parts';
+import { Avatar, Splitter } from './parts';
 import { dayLabel } from './time';
 import { installUndo } from './undo';
 
@@ -87,31 +87,6 @@ function Presence({ me }: { me: Me }) {
 type View = 'rundown' | 'prompter' | 'planning' | 'wires' | 'people' | 'shows';
 const VIEWS: View[] = ['rundown', 'prompter', 'planning', 'wires', 'people', 'shows'];
 
-/** Une poignée entre deux colonnes : glisser change la largeur gardée. */
-function Split({ onMove }: { onMove: (dx: number) => void }) {
-  const [on, setOn] = useState(false);
-  const x0 = useRef(0);
-  return (
-    <div
-      className={`nr-split${on ? ' on' : ''}`}
-      onPointerDown={(e) => {
-        x0.current = e.clientX;
-        setOn(true);
-        e.currentTarget.setPointerCapture(e.pointerId);
-        e.preventDefault();
-      }}
-      onPointerMove={(e) => {
-        if (!on) return;
-        const dx = e.clientX - x0.current;
-        x0.current = e.clientX;
-        if (dx) onMove(dx);
-      }}
-      onPointerUp={() => setOn(false)}
-      onPointerCancel={() => setOn(false)}
-    />
-  );
-}
-
 /** L'en-tête du conducteur sur toute la largeur ; dessous, le conducteur puis le sujet ouvert,
  *  séparés par une poignée. */
 function Desk() {
@@ -136,7 +111,7 @@ function Desk() {
       {rd && <RundownHead />}
       <div ref={main} className="nr-deskrow">
         <RundownView width={rd ? wRd : undefined} view={view} />
-        {rd && <Split onMove={(dx) => setWRd((w) => Math.round(Math.max(260, Math.min(room() - 320, w + dx))))} />}
+        {rd && <Splitter axis="x" value={wRd} min={260} max={room() - 320} reset={720} onChange={setWRd} />}
         {rd && <StoryView />}
       </div>
     </div>

@@ -9,13 +9,22 @@ import { openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { EL, GraphicTest, editElement, players, usePeaks } from './Elements';
 import { VideoEditor } from './Editor';
-import { send, useLive, type Block, type ElementKind, type MosItem, type Story } from './live';
+import { pickBlock, send, useLive, type Block, type ElementKind, type MosItem, type Story } from './live';
 import { loadSources, mediaUrl, SourceThumb, useSources } from './Media';
 import { AIR_ENDS, airAudio, airEnd, channelName, deviceName, editItem, editItemXml, elKind, extractUrl, gfxTiming, graphic, graphicPreview, itemXml, pluginFor, srcOf, SRC_LABEL, useMos, withField } from './mos';
 import { itemState } from './parts';
 import { pluginIcon } from './Plugins';
 import { DurPick } from './Pop';
 import { fmt, mosSecs } from './time';
+
+/** L'évènement qui ouvre la fenêtre Retirer d'un élément (son morceau en `detail`). */
+export const REMOVE = 'nr-remove-block';
+
+/** Le morceau qui prend la main après un retrait : le suivant, sinon le précédent. */
+export const nextBlock = (s: Story, id: string) => {
+  const i = s.blocks.findIndex((b) => b.id === id);
+  return i < 0 ? null : (s.blocks[i + 1]?.id ?? s.blocks[i - 1]?.id ?? null);
+};
 
 /** Le genre d'un élément ; un ancien élément sans genre avec une copie vidéo est une vidéo. */
 export const kindOf = (m: MosItem) => elKind(m.objId, m.kind) || (m.proxy ? 'VIDEO' : '');
@@ -203,6 +212,12 @@ export function ItemBlock({ s, b, write }: { s: Story; b: Block; write: boolean 
   const video = k === 'VIDEO' && !todo && !!m.mosId;
   const edit = write ? (video ? () => setEditing(true) : todo || direct || own ? () => editElement(s.id, b) : plugin ? () => editItem(s.id, b) : undefined) : undefined;
   const remove = () => setAsking(true);
+  // Retour arrière ou Suppr sur ce morceau choisi : la même fenêtre.
+  useEffect(() => {
+    const ask = (e: Event) => (e as CustomEvent<string>).detail === b.id && canDelete && setAsking(true);
+    addEventListener(REMOVE, ask);
+    return () => removeEventListener(REMOVE, ask);
+  }, [b.id, canDelete]);
   // Sans appareil (à fournir, direct) : son titre, sa durée, sa source, son lecteur et sa fin.
   const setEl = (c: { slug?: string; secs?: number; source?: string; channel?: string; end?: string; audio?: boolean }) =>
     void send([{ op: 'setElement', story: s.id, block: b.id, slug: c.slug ?? m.slug, secs: c.secs ?? secs, source: c.source ?? m.source ?? '', channel: c.channel ?? m.channel, end: c.end ?? airEnd(m.metadata), audio: c.audio ?? airAudio(m.metadata) }]);
@@ -406,7 +421,11 @@ export function ItemBlock({ s, b, write }: { s: Story; b: Block; write: boolean 
           thumbCls={thumbCls}
           title={m.slug || (E ? t(E.label) : m.objId)}
           info={[secs > 0 ? fmt(secs) : '', todo || direct ? '' : fileName(m)].filter(Boolean).join(' · ')}
-          onYes={() => void send([{ op: 'deleteBlock', story: s.id, block: b.id }])}
+          onYes={async () => {
+            const next = nextBlock(s, b.id);
+            const r = await send([{ op: 'deleteBlock', story: s.id, block: b.id }]);
+            if (r && useLive.getState().pick === b.id) pickBlock(next);
+          }}
           onClose={() => setAsking(false)}
         />
       )}

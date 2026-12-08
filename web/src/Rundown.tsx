@@ -37,7 +37,7 @@ import { can, loadList, open, roomNames, select, send, useLive, type Block, type
 import { airEnd, channelName, dropItem, elKind, isItem, useMos, type MosObj } from './mos';
 import { jingleIcon, LibraryPick, players, sounds } from './Elements';
 import { DurPick, Pop } from './Pop';
-import { Avatar, Grip, StatusBadge, itemState, useServerNow } from './parts';
+import { Avatar, Grip, Splitter, StatusBadge, deleteKey, itemState, useServerNow } from './parts';
 import { usePref } from './prefs';
 import { RundownTools, hasPending, type DeskView } from './Head';
 import { showOf, useShow, useShows, type ShowJingle } from './shows';
@@ -333,6 +333,8 @@ export function RundownDialog({ edit, template: asTemplate, from: from0, show: s
         const r = await api<Rundown>('POST', '/api/rundowns', { name: name.trim(), day: template ? '' : day, start: s, end: endSec, from: from || null, template, room, show, presenters: showOf(show)?.presenters.slice(0, 1) ?? [] });
         await loadList();
         await open(r.id);
+        // Un conducteur neuf : son sujet vide est prêt.
+        if (!from) select(useLive.getState().stories.find((x) => !bare(x))?.id ?? null);
       }
       onClose();
     } finally {
@@ -404,6 +406,9 @@ export function RundownDialog({ edit, template: asTemplate, from: from0, show: s
     </Modal>
   );
 }
+
+/** Le nom d'une ligne, pour la confirmation d'un retrait. */
+const rowName = (s: Story) => s.slug || (s.seq ? t('Sequence') : s.brk ? t('Break') : s.jingle ? t('Media item') : t('Untitled'));
 
 /** Le bandeau de l'antenne : le sujet en cours, son temps restant, le suivant. */
 function OnAirBar({ rd, stories, rate }: { rd: Rundown; stories: Story[]; rate: number }) {
@@ -482,6 +487,49 @@ function InsertMenu({ anchor, jingles, only, onPick, onClose }: { anchor: HTMLEl
   );
 }
 
+/** Le titre d'une séquence écrit sur place : Entrée ou un clic ailleurs le garde, Échap l'annule
+ *  (une séquence qu'on vient de poser garde son titre par défaut). */
+function SeqInput({ s, fresh, onDone }: { s: Story; fresh: boolean; onDone: () => void }) {
+  const [v, setV] = useState(s.slug || t('Sequence'));
+  const done = useRef(false);
+  const end = (keep: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    const x = v.trim();
+    if (keep && x && x !== s.slug) void send([{ op: 'patchStory', id: s.id, fields: { slug: x } }], fresh ? { join: s.id } : {});
+    onDone();
+  };
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+  return (
+    <input
+      className="seqin"
+      value={v}
+      autoFocus
+      spellCheck={false}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setV(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          end(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          end(false);
+        }
+      }}
+      onBlur={() => end(true)}
+      onClick={stop}
+      onDoubleClick={stop}
+      onPointerDown={stop}
+    />
+  );
+}
+
+/** La part de la préparation dans la hauteur, par défaut et au plus ; sa hauteur au moins, et
+ *  celle qui reste au conducteur. */
+const PREP = { share: 0.2, max: 0.8, min: 120, rest: 160 };
+
 export function RundownView({ width: fixed, view }: { width?: number; view: DeskView }) {
   const rd = useLive((s) => s.rd);
   const stories = useLive((s) => s.stories);
@@ -501,7 +549,12 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
   const show = useShow();
   useMos((x) => x.info);
   const [shown, setShown] = usePref<string[]>('cols', DEFAULT_COLS);
-  const [prepOpen, setPrepOpen] = usePref<boolean>('prepOpen', true);
+  const [prepShare, setPrepShare] = usePref<number>('prepShare', PREP.share);
+  /** La séquence dont on écrit le titre (`fresh` : on vient de la poser). */
+  const [seqEdit, setSeqEdit] = useState<{ id: string; fresh: boolean } | null>(null);
+  // La hauteur des deux zones, pour la poignée entre elles.
+  const zones = useRef<HTMLDivElement>(null);
+  const [zonesH, setZonesH] = useState(0);
   const { size, follow, todoOnly } = view;
   // La largeur du tableau : les colonnes les moins utiles s'effacent quand la place manque.
   const table = useRef<HTMLDivElement>(null);
@@ -510,9 +563,15 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
   useEffect(() => {
     const el = table.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    const z = zones.current;
+    const ro = new ResizeObserver(() => {
+      setWidth(el.clientWidth);
+      if (z) setZonesH(z.clientHeight);
+    });
     ro.observe(el);
+    if (z) ro.observe(z);
     setWidth(el.clientWidth);
+    if (z) setZonesH(z.clientHeight);
     return () => ro.disconnect();
   }, [open_]);
   const airStory = rd?.air?.story;
@@ -526,15 +585,29 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.closest('input, textarea, [contenteditable]') || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
-      // Dans l'ordre affiché : le conducteur, puis la préparation.
-      const all = useLive.getState().stories.filter((s) => !bare(s));
-      const list = [...all.filter((s) => !s.prep), ...all.filter((s) => s.prep)];
-      const i = list.findIndex((s) => s.id === useLive.getState().sel);
-      const next = list[e.key === 'ArrowDown' ? Math.min(i + 1, list.length - 1) : Math.max(i - 1, 0)];
+      // Dans l'ordre affiché : le conducteur, puis la préparation (d'une séquence ou d'une pause
+      // choisie : le sujet d'à côté).
+      const all = useLive.getState().stories;
+      const rows = [...all.filter((s) => !s.prep), ...all.filter((s) => s.prep && !bare(s))];
+      const i = rows.findIndex((s) => s.id === useLive.getState().sel);
+      const down = e.key === 'ArrowDown';
+      const list = rows.filter((s) => !bare(s));
+      const next = i < 0 ? list[0] : down ? (rows.slice(i + 1).find((s) => !bare(s)) ?? list.at(-1)) : (rows.slice(0, i).findLast((s) => !bare(s)) ?? list[0]);
       if (next) {
         e.preventDefault();
         select(next.id);
       }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  // Retour arrière ou Suppr : la ligne choisie (hors champs ; un morceau choisi passe avant).
+  const delRow = useRef<() => void>(() => {});
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!deleteKey(e) || useLive.getState().pick || !useLive.getState().sel) return;
+      e.preventDefault();
+      delRow.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -584,9 +657,10 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
     const r = await send([{ op: 'addStory', after, brk, prep, slug: brk ? t('Break') : '', kind: brk ? '' : (useLive.getState().settings.kinds[0] ?? '') }]);
     if (r && !brk && r.created[0]) select(r.created[0]);
   };
+  /** Une séquence posée à sa place, son titre prêt à écrire. */
   const addSeq = async (after: string | null) => {
-    const v = await promptDialog({ title: t('Sequence'), value: '', confirm: t('Add') });
-    if (v !== null) void send([{ op: 'addStory', after, seq: true, slug: v.trim() || t('Sequence') }]);
+    const r = await send([{ op: 'addStory', after, seq: true, slug: t('Sequence') }]);
+    if (r?.created[0]) setSeqEdit({ id: r.created[0], fresh: true });
   };
   const addJingle = async (after: string | null, j: { xml: string; kind: 'VIDEO' | 'AUDIO' }) => {
     const r = await send([{ op: 'addJingle', after, xml: j.xml, kind: j.kind }]);
@@ -612,7 +686,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
     }
     if (rd.air && !bare(s) && can('newsroom.air') && s.id !== rd.air.story)
       items.push({ label: t('Put on air'), icon: <Radio size={14} />, onClick: () => void send([{ op: 'airSet', story: s.id }]) });
-    if (bare(s) && build) items.push({ label: t('Rename'), icon: <Pencil size={14} />, onClick: () => void renameBreak(s) });
+    if (bare(s) && build) items.push({ label: t('Rename'), icon: <Pencil size={14} />, onClick: () => (s.seq ? setSeqEdit({ id: s.id, fresh: false }) : void renameBreak(s)) });
     if (story && build)
       items.push({
         label: s.prep ? t('Put back in the rundown') : t('Move to preparation'),
@@ -634,7 +708,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
         icon: <Trash2 size={14} />,
         danger: true,
         onClick: async () => {
-          if (!s.brk && !(await confirmDialog({ title: t('Delete {name}?', { name: s.slug || t('Untitled') }), confirm: t('Delete'), danger: true }))) return;
+          if (!s.brk && !(await confirmDialog({ title: t('Delete {name}?', { name: rowName(s) }), confirm: t('Delete'), danger: true }))) return;
           void send([{ op: 'deleteStory', id: s.id }]);
         },
       });
@@ -647,8 +721,21 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
     if (r?.created[0]) select(r.created[0]);
   };
   const renameBreak = async (s: Story) => {
-    const v = await promptDialog({ title: s.seq ? t('Sequence') : t('Break'), value: s.slug, confirm: t('Save') });
+    const v = await promptDialog({ title: t('Break'), value: s.slug, confirm: t('Save') });
     if (v !== null) void send([{ op: 'patchStory', id: s.id, fields: { slug: v } }]);
+  };
+  // Les lignes montrées, zone par zone (la suivante ou la précédente prend la main après un retrait).
+  const readyShown = ready.filter(keep);
+  const prepShown = prepList.filter(keep);
+  delRow.current = async () => {
+    const s = stories.find((x) => x.id === useLive.getState().sel);
+    if (!build || !s) return;
+    const list = s.prep && !bare(s) ? prepShown : readyShown;
+    const i = list.findIndex((x) => x.id === s.id);
+    const next = i < 0 ? undefined : (list[i + 1] ?? list[i - 1]);
+    if (!(await confirmDialog({ title: t('Delete {name}?', { name: rowName(s) }), confirm: t('Delete'), danger: true }))) return;
+    const r = await send([{ op: 'deleteStory', id: s.id }]);
+    if (r) select(next?.id ?? null);
   };
   /** Déposé avant `target` (ou à la fin d'une section) : passe dans la section d'arrivée. */
   const drop = (target: string | null, toPrep = false) => {
@@ -714,7 +801,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
         ? item
         : {};
   const tail = itemDnd(null);
-  // La préparation (son titre, et tout ce qui est dessous) prend le sujet glissé, à sa fin.
+  // La préparation (son en-tête, sa fin) prend le sujet glissé, à sa fin.
   const toPrep = (key: string) => ({
     onDragOver: (e: React.DragEvent) => {
       const d = stories.find((x) => x.id === drag);
@@ -770,20 +857,31 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
       }
     }
   }
+  // La hauteur de la préparation : sa part gardée, dans ses bornes.
+  const prepH = zonesH ? Math.round(Math.max(PREP.min, Math.min(zonesH * prepShare, zonesH * PREP.max, zonesH - PREP.rest))) : 0;
   const prepPlanned = prepList.reduce((n, x) => n + x.plan, 0);
   const prepTotal = prepList.reduce((n, x) => n + est(x, rate), 0);
   const row = (s: Story) => {
-    if (s.seq)
+    if (s.seq) {
+      const ed = build && seqEdit?.id === s.id;
       return (
-        <div key={s.id} className={`nr-seq${over === s.id ? ' drop' : ''}${drag === s.id ? ' dragging' : ''}`} onContextMenu={(e) => rowMenu(e, s)} onDoubleClick={() => build && void renameBreak(s)} {...dnd(s.id, false)}>
-          <Grip on={build} />
+        <div
+          key={s.id}
+          className={`nr-seq${sel === s.id ? ' sel' : ''}${ed ? ' sqe' : ''}${over === s.id ? ' drop' : ''}${drag === s.id ? ' dragging' : ''}`}
+          onClick={() => select(s.id)}
+          onContextMenu={(e) => rowMenu(e, s)}
+          onDoubleClick={() => build && setSeqEdit({ id: s.id, fresh: false })}
+          {...(ed ? {} : dnd(s.id, false))}
+        >
+          <Grip on={build && !ed} />
           <span className="sl">{pg.get(s.id)}</span>
-          <b>{s.slug || t('Sequence')}</b>
+          {ed ? <SeqInput s={s} fresh={seqEdit.fresh} onDone={() => setSeqEdit((x) => (x?.id === s.id ? null : x))} /> : <b>{s.slug || t('Sequence')}</b>}
         </div>
       );
+    }
     if (s.brk)
       return (
-        <div key={s.id} className={`nr-break${over === s.id ? ' drop' : ''}${drag === s.id ? ' dragging' : ''}`} onContextMenu={(e) => rowMenu(e, s)} onDoubleClick={() => build && void renameBreak(s)} {...dnd(s.id, false)}>
+        <div key={s.id} className={`nr-break${sel === s.id ? ' sel' : ''}${over === s.id ? ' drop' : ''}${drag === s.id ? ' dragging' : ''}`} onClick={() => select(s.id)} onContextMenu={(e) => rowMenu(e, s)} onDoubleClick={() => build && void renameBreak(s)} {...dnd(s.id, false)}>
           <Grip on={build} />
           <Pause size={12} /> {s.slug || t('Break')}
           <span className="st-spacer" />
@@ -809,7 +907,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
       <div
         key={s.id}
         style={grid}
-        className={`nr-row${jk}${airCls}${sel === s.id ? ' sel' : ''}${s.float ? ' float' : ''}${over === s.id ? ' drop' : ''}${into === s.id ? ' into' : ''}${drag === s.id ? ' dragging' : ''}`}
+        className={`nr-row${jk}${airCls}${sel === s.id ? ' sel' : ''}${!s.slug && !s.jingle ? ' empty' : ''}${s.float ? ' float' : ''}${over === s.id ? ' drop' : ''}${into === s.id ? ' into' : ''}${drag === s.id ? ' dragging' : ''}`}
         onClick={() => select(s.id)}
         onContextMenu={(e) => rowMenu(e, s)}
         {...dnd(s.id, !s.jingle)}
@@ -824,81 +922,86 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
     <section className="nr-rd" style={fixed ? { width: fixed, flex: 'none' } : undefined}>
       <RundownTools view={view} />
       {rd.air && <OnAirBar rd={rd} stories={stories} rate={rate} />}
-      <div ref={table} className={`nr-table${size ? ` big-${size}` : ''}`}>
-        <div className="nr-row h" style={grid}>
-          {cols.map((c) =>
-            c.id === 'grip' ? (
-              <button key={c.id} type="button" className="nr-cols" title={t('Columns')} onClick={colMenu}>
-                <Settings2 size={12} />
+      <div ref={zones} className="nr-zones">
+        <div className="nr-zone" style={{ flex: `${1 - prepH / Math.max(1, zonesH)} 1 0` }}>
+          <div ref={table} className={`nr-table${size ? ` big-${size}` : ''}`}>
+            <div className="nr-row h" style={grid}>
+              {cols.map((c) =>
+                c.id === 'grip' ? (
+                  <button key={c.id} type="button" className="nr-cols" title={t('Columns')} onClick={colMenu}>
+                    <Settings2 size={12} />
+                  </button>
+                ) : (
+                  <span key={c.id} className={c.t ? 't' : undefined}>
+                    {c.head === false ? '' : t(c.label)}
+                  </span>
+                ),
+              )}
+            </div>
+            {readyShown.map((s, i, list) => (
+              <Fragment key={s.id}>
+                {i > 0 && build && !drag && (
+                  <div className={`nr-insz${ins && !ins.jingles && ins.after === list[i - 1].id ? ' on' : ''}`}>
+                    <span className="ln" />
+                    <button type="button" className="ipl" title={t('Insert')} onClick={(e) => setIns({ after: list[i - 1].id, el: e.currentTarget })}>
+                      <Plus size={13} />
+                    </button>
+                  </div>
+                )}
+                {row(s)}
+              </Fragment>
+            ))}
+            <div
+              className={`nr-tail${over === '__end' || into === '__end' ? ' drop' : ''}`}
+              onDragOver={(e) => (drag ? (e.preventDefault(), setOver('__end')) : tail.onDragOver(e))}
+              onDragLeave={tail.onDragLeave}
+              onDrop={(e) => (drag ? (e.preventDefault(), drop(null)) : tail.onDrop(e))}
+            />
+          </div>
+          {build && (
+            <div className="nr-rdbar">
+              <button type="button" className="st-btn small ghost" onClick={() => insert(null, 'story')}>
+                <Plus size={14} /> {t('Story')}
               </button>
-            ) : (
-              <span key={c.id} className={c.t ? 't' : undefined}>
-                {c.head === false ? '' : t(c.label)}
-              </span>
-            ),
+              <button type="button" className="st-btn small ghost" onClick={() => insert(null, 'brk')}>
+                <Pause size={13} /> {t('Break')}
+              </button>
+              <button type="button" className="st-btn small ghost" onClick={() => insert(null, 'seq')}>
+                <SeqIcon size={13} /> {t('Sequence')}
+              </button>
+              <button type="button" className={`st-btn small ghost${ins?.jingles ? ' open' : ''}`} onClick={(e) => setIns(ins?.jingles ? null : { after: null, el: e.currentTarget, jingles: true })}>
+                <Film size={13} /> {t('Media item')}
+                <ChevronDown size={11} className="cv" />
+              </button>
+            </div>
           )}
         </div>
-        {ready.filter(keep).map((s, i, list) => (
-          <Fragment key={s.id}>
-            {i > 0 && build && !drag && (
-              <div className={`nr-insz${ins && !ins.jingles && ins.after === list[i - 1].id ? ' on' : ''}`}>
-                <span className="ln" />
-                <button type="button" className="ipl" title={t('Insert')} onClick={(e) => setIns({ after: list[i - 1].id, el: e.currentTarget })}>
-                  <Plus size={13} />
-                </button>
-              </div>
-            )}
-            {row(s)}
-          </Fragment>
-        ))}
-        <div
-          className={`nr-tail${over === '__end' || into === '__end' ? ' drop' : ''}`}
-          onDragOver={(e) => (drag ? (e.preventDefault(), setOver('__end')) : tail.onDragOver(e))}
-          onDragLeave={tail.onDragLeave}
-          onDrop={(e) => (drag ? (e.preventDefault(), drop(null)) : tail.onDrop(e))}
-        />
-        <div className={`nr-sect${prepOpen ? '' : ' shut'}${over === '__prep' ? ' drop' : ''}`} onClick={() => setPrepOpen(!prepOpen)} {...toPrep('__prep')}>
-          <ChevronDown size={14} className={prepOpen ? '' : 'shut'} />
-          <b>{t('Preparation')}</b>
-          <span className="n">{prepList.length}</span>
-          <span className="st-spacer" />
-          <span>
-            {t('Planned')} <b>{fmt(prepPlanned)}</b>
-          </span>
-          <span>
-            {t('Est.')} <b>{fmt(prepTotal)}</b>
-          </span>
-        </div>
-        {prepOpen && prepList.filter(keep).map(row)}
-        <div className={`nr-tail nr-ptail${over === '__ptail' ? ' drop' : ''}${prepOpen && !prepList.length ? ' empty' : ''}`} {...toPrep('__ptail')}>
-          {prepOpen && (
-            <div className="in">
-              {build && (
-                <button type="button" className="st-btn small ghost" onClick={() => void add(prepList.at(-1)?.id ?? null, false, true)}>
-                  <Plus size={14} /> {t('Story')}
-                </button>
-              )}
+        <Splitter axis="y" sign={-1} value={prepH} min={PREP.min} max={Math.min(zonesH * PREP.max, zonesH - PREP.rest)} reset={zonesH * PREP.share} onChange={(v) => zonesH && setPrepShare(v / zonesH)} />
+        <div className="nr-prep" style={{ flex: `${prepH / Math.max(1, zonesH)} 1 0` }}>
+          <div className={`nr-sect fix${over === '__prep' ? ' drop' : ''}`} {...toPrep('__prep')}>
+            <b>{t('Preparation')}</b>
+            <span className="n">{prepList.length}</span>
+            <span className="st-spacer" />
+            <span>
+              {t('Planned')} <b>{fmt(prepPlanned)}</b>
+            </span>
+            <span>
+              {t('Est.')} <b>{fmt(prepTotal)}</b>
+            </span>
+          </div>
+          <div className={`nr-table nr-ptable${size ? ` big-${size}` : ''}`}>
+            {prepShown.map(row)}
+            <div className={`nr-tail nr-ptail${over === '__ptail' ? ' drop' : ''}`} {...toPrep('__ptail')} />
+          </div>
+          {build && (
+            <div className="nr-rdbar pb">
+              <button type="button" className="st-btn small ghost" onClick={() => void add(prepList.at(-1)?.id ?? null, false, true)}>
+                <Plus size={14} /> {t('Story')}
+              </button>
             </div>
           )}
         </div>
       </div>
-      {build && (
-        <div className="nr-rdbar">
-          <button type="button" className="st-btn small ghost" onClick={() => insert(null, 'story')}>
-            <Plus size={14} /> {t('Story')}
-          </button>
-          <button type="button" className="st-btn small ghost" onClick={() => insert(null, 'brk')}>
-            <Pause size={13} /> {t('Break')}
-          </button>
-          <button type="button" className="st-btn small ghost" onClick={() => insert(null, 'seq')}>
-            <SeqIcon size={13} /> {t('Sequence')}
-          </button>
-          <button type="button" className={`st-btn small ghost${ins?.jingles ? ' open' : ''}`} onClick={(e) => setIns(ins?.jingles ? null : { after: null, el: e.currentTarget, jingles: true })}>
-            <Film size={13} /> {t('Media item')}
-            <ChevronDown size={11} className="cv" />
-          </button>
-        </div>
-      )}
       {ins && <InsertMenu anchor={ins.el} jingles={show?.jingles ?? []} only={!!ins.jingles} onPick={(w) => insert(ins.after, w)} onClose={() => setIns(null)} />}
       {lib !== undefined && (
         <LibraryPick
