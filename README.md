@@ -38,7 +38,9 @@ clic ouvre le conducteur ; l'icône Conducteurs du rail revient à la grille.
 Newsroom est le système de rédaction (NCS) des appareils MOS : le Core d'abord, puis ceux de
 Strata Core › Rédaction › Connecteurs (« Appareils externes » : un appareil a une adresse, un
 plugin HTML5, ou les deux). Ses propres NCS ID et ports : Strata Core › Rédaction › Protocole. Un conducteur marqué « MOS » leur est envoyé (roCreate, roReplace,
-roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElementStat).
+roDelete) avec, par appareil, ses éléments ; leurs états reviennent (roElementStat). Un appareil
+Strata (le Core) dit d'abord ceux qu'il garde (roReqAll) : ceux supprimés entre-temps lui sont
+retirés.
 
 - Écoute : ports 10640 (bas) et 10641 (haut), réglables ; seuls cette machine et les appareils
   activés des réglages peuvent s'y connecter.

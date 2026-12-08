@@ -1384,6 +1384,8 @@ async fn device_loop(app: Arc<App>, t: Target, ncs_id: String) {
     };
     // Ce que l'appareil a reçu de nous, par conducteur.
     let mut sent: HashMap<String, RoView> = HashMap::new();
+    // Un appareil Strata dit d'abord ce qu'il garde d'avant ; les autres ne le savent pas dire.
+    let mut listed = !t.strata;
     let mut changed = app.hub.changed.subscribe();
     let mut objects_at: Option<Instant> = None;
     let mut beat_at = Instant::now();
@@ -1403,6 +1405,9 @@ async fn device_loop(app: Arc<App>, t: Target, ncs_id: String) {
             beat_at = Instant::now();
             let r = link.request(Port::Lower, &proto::heartbeat()).await;
             seen(&app, &t, r.as_ref().err().cloned());
+        }
+        if !listed {
+            listed = held(&app, &mut link, &mut sent).await;
         }
         sync(&app, &mut link, &mut sent).await;
         tokio::select! {
@@ -1515,6 +1520,41 @@ async fn ask_objects(app: &App, link: &mut Link) -> bool {
     let ok = r.is_ok();
     seen(app, &link.t, r.err());
     ok
+}
+
+/// Les conducteurs qu'un appareil Strata garde (`roReqAll`) sans qu'on les lui envoie encore :
+/// supprimés pendant que Newsroom, ou son lien avec l'appareil, était coupé. Comptés comme
+/// envoyés, ils lui sont retirés (`roDelete`) au premier envoi. Faux s'il n'a pas répondu.
+async fn held(app: &App, link: &mut Link, sent: &mut HashMap<String, RoView>) -> bool {
+    let reply = match link.request(Port::Upper, "<roReqAll/>").await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::debug!("MOS {}: running orders held: {e}", link.t.name);
+            return false;
+        }
+    };
+    let mut docs = app.hub.mos_docs();
+    docs.retain(|d| link.t.serves(&d.rundown.room));
+    for id in ro_ids(&reply) {
+        if !docs.iter().any(|d| d.rundown.id == id) && !sent.contains_key(&id) {
+            tracing::info!("MOS {}: running order {id} no longer exists", link.t.name);
+            sent.insert(id, RoView::default());
+        }
+    }
+    true
+}
+
+/// Les roID d'un `roListAll`.
+fn ro_ids(reply: &str) -> Vec<String> {
+    let Ok(doc) = roxmltree::Document::parse(reply) else {
+        return Vec::new();
+    };
+    doc.descendants()
+        .filter(|n| n.has_tag_name("roListAll"))
+        .flat_map(|l| l.children().filter(|c| c.has_tag_name("ro")))
+        .map(|r| text(r, "roID"))
+        .filter(|id| !id.is_empty())
+        .collect()
 }
 
 /// Envoie à l'appareil ce qui a changé dans les conducteurs (un changement à la fois quand c'est
@@ -1870,17 +1910,28 @@ mod tests {
 
     /// Un faux appareil MOS : il garde ce qu'il reçoit et répond comme un vrai.
     async fn fake_device(log: Arc<Mutex<Vec<String>>>) -> (u16, u16) {
+        fake_device_holding(log, Vec::new()).await
+    }
+
+    /// Un faux appareil MOS qui garde déjà ces conducteurs (sa réponse à `roReqAll`).
+    async fn fake_device_holding(log: Arc<Mutex<Vec<String>>>, held: Vec<String>) -> (u16, u16) {
+        let held: String = held
+            .iter()
+            .map(|id| format!("<ro><roID>{}</roID><roSlug>{id}</roSlug></ro>", esc(id)))
+            .collect();
         let mut ports = Vec::new();
         for _ in 0..2 {
             let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
             ports.push(l.local_addr().unwrap().port());
             let log = log.clone();
+            let held = held.clone();
             tokio::spawn(async move {
                 loop {
                     let Ok((mut c, _)) = l.accept().await else {
                         return;
                     };
                     let log = log.clone();
+                    let held = held.clone();
                     tokio::spawn(async move {
                         let mut buf = Vec::new();
                         let mut tmp = [0u8; 8192];
@@ -1901,6 +1952,8 @@ mod tests {
                                     "<mosListAll><mosObj><objID>clip-1</objID><objSlug>Gare Saint-Lazare</objSlug><objType>VIDEO</objType><objTB>25</objTB><objDur>1200</objDur><description>quais vides</description></mosObj></mosListAll>".to_string()
                                 } else if m.contains("<heartbeat>") {
                                     proto::heartbeat()
+                                } else if m.contains("<roReqAll/>") {
+                                    format!("<roListAll>{held}</roListAll>")
                                 } else {
                                     let ro = roxmltree::Document::parse(&m)
                                         .ok()
@@ -2204,6 +2257,79 @@ mod tests {
         assert!(handle(&app, "<mos><mosID>fake.mos</mosID><ncsID>x</ncsID><messageID>1</messageID><reqMachInfo/></mos>").unwrap().contains("<model>Strata Newsroom</model>"));
         assert!(handle(&app, "<mos><mosID>fake.mos</mosID><ncsID>x</ncsID><messageID>1</messageID><mosObj><objID>clip-2</objID><objSlug>Nouveau</objSlug></mosObj></mos>").unwrap().contains("<status>ACK</status>"));
         assert_eq!(app.mos.devices()[0].objects, 2);
+    }
+
+    /// Un conducteur supprimé pendant que Newsroom (ou son lien avec le Core) était coupé : le
+    /// Core le garde ; au retour, il le lui retire (`roDelete`), et garde ceux qui existent.
+    #[tokio::test]
+    async fn running_orders_deleted_meanwhile_leave_the_core() {
+        let app = test_app(Settings::default());
+        let me = User {
+            id: "u1".into(),
+            name: "ann".into(),
+            rights: Some(
+                ["newsroom.access", "newsroom.write", "newsroom.rundown"]
+                    .map(String::from)
+                    .to_vec(),
+            ),
+            ..User::default()
+        };
+        let rd = app
+            .hub
+            .create(
+                &me,
+                crate::hub::NewRundown {
+                    room: String::new(),
+                    show: String::new(),
+                    presenters: Vec::new(),
+                    name: "JT 20H".into(),
+                    day: "2026-12-08".into(),
+                    start: 72000,
+                    end: 73800,
+                    from: None,
+                    template: false,
+                },
+            )
+            .unwrap();
+        app.hub
+            .apply(
+                &me,
+                &rd.id,
+                vec![Op::PatchRundown {
+                    room: None,
+                    name: None,
+                    day: None,
+                    start: None,
+                    end: None,
+                    mos: Some(true),
+                    presenters: None,
+                    show: None,
+                }],
+            )
+            .unwrap();
+        let log = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (lower, upper) =
+            fake_device_holding(log.clone(), vec!["RO-DELETED".into(), rd.id.clone()]).await;
+        let core = Target {
+            name: "Core".into(),
+            mos_id: "fake.mos".into(),
+            host: "127.0.0.1".into(),
+            lower,
+            upper,
+            core: true,
+            strata: true,
+            icon: String::new(),
+            serves: String::new(),
+        };
+        let h = tokio::spawn(device_loop(app.clone(), core, "strata.newsroom".into()));
+        let has = |s: &str| log.lock().unwrap().iter().any(|m| m.contains(s));
+        until("roDelete of the deleted running order", || {
+            has("<roDelete><roID>RO-DELETED</roID></roDelete>")
+        })
+        .await;
+        until("roCreate", || has("<roCreate>")).await;
+        assert!(!has(&format!("<roDelete><roID>{}</roID>", rd.id)));
+        h.abort();
     }
 
     /// Applique des `roElementAction` de sujets à une liste, comme un appareil.
