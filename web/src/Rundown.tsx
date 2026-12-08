@@ -528,7 +528,7 @@ function SeqInput({ s, fresh, onDone }: { s: Story; fresh: boolean; onDone: () =
 
 /** La part de la préparation dans la hauteur, par défaut et au plus ; sa hauteur au moins, et
  *  celle qui reste au conducteur. */
-const PREP = { share: 0.2, max: 0.8, min: 120, rest: 160 };
+const PREP = { share: 0.35, max: 0.8, min: 120, rest: 160 };
 
 export function RundownView({ width: fixed, view }: { width?: number; view: DeskView }) {
   const rd = useLive((s) => s.rd);

@@ -92,13 +92,24 @@ const VIEWS: View[] = ['rundown', 'prompter', 'planning', 'wires', 'people', 'sh
 function Desk() {
   const rd = useLive((s) => s.rd);
   const main = useRef<HTMLDivElement>(null);
-  const [wRd, setWRd] = usePref<number>('wList', 720);
+  /** La part du conducteur dans la largeur (la moitié par défaut). */
+  const [share, setShare] = usePref<number>('wListShare', 0.5);
+  const [roomW, setRoomW] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const el = main.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setRoomW(el.clientWidth));
+    ro.observe(el);
+    setRoomW(el.clientWidth);
+    return () => ro.disconnect();
+  }, [rd]);
+  const wMax = Math.max(260, roomW - 320);
+  const wRd = Math.round(Math.max(260, Math.min(wMax, roomW * share)));
   const [size, setSize] = usePref<'' | 'l' | 'xl'>('textSize', '');
   const [follow, setFollow] = usePref<boolean>('followAir', true);
   /** N'afficher que les sujets dont un élément n'est pas prêt. */
   const [todoOnly, setTodoOnly] = useState(false);
   useEffect(() => setTodoOnly(false), [rd?.id]);
-  const room = () => main.current?.clientWidth ?? 1600;
   // Les appareils, leurs plugins et les canaux : pour les éléments du sujet.
   useEffect(() => {
     void loadMos();
@@ -111,7 +122,7 @@ function Desk() {
       {rd && <RundownHead />}
       <div ref={main} className="nr-deskrow">
         <RundownView width={rd ? wRd : undefined} view={view} />
-        {rd && <Splitter axis="x" value={wRd} min={260} max={room() - 320} reset={720} onChange={setWRd} />}
+        {rd && <Splitter axis="x" value={wRd} min={260} max={wMax} reset={roomW / 2} onChange={(v) => roomW && setShare(v / roomW)} />}
         {rd && <StoryView />}
       </div>
     </div>

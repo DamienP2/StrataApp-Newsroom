@@ -99,7 +99,7 @@ retirés.
   précise (sur une ligne : avant elle ; sur l'en-tête ou le bas de la préparation : à sa fin), ou
   menu du sujet › « Mettre en préparation ». « Ajouter un sujet après » et « Dupliquer » d'un
   sujet en préparation y créent le nouveau sujet.
-- La poignée entre les deux zones (préparation : 20 % par défaut, bornée) et celle entre le
+- La poignée entre les deux zones (préparation : 35 % par défaut, bornée) et celle entre le
   conducteur et le sujet sont celles de Graphics : invisibles au repos, un filet au survol ;
   double clic : la taille par défaut. Les tailles sont gardées par utilisateur dans le navigateur.
 - Un nouveau conducteur (sans rien reprendre : page Conducteurs, case d'une émission sans modèle,
