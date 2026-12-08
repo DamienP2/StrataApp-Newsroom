@@ -377,6 +377,7 @@ async fn create(
             (n.start, n.end) = (e.start, e.end);
         }
     }
+    n.fresh = Some(s.settings().kinds.first().cloned().unwrap_or_default());
     Ok(Json(json!(s.hub.create(&me, n)?)))
 }
 
@@ -577,10 +578,20 @@ mod tests {
             None,
         )
         .await;
+        // Neuf : une séquence, un sujet vide, puis ce qui a été ajouté.
         assert_eq!(
             (
+                d["stories"][0]["seq"].as_bool(),
                 d["stories"][0]["slug"].as_str(),
-                d["stories"][1]["brk"].as_bool()
+                d["stories"][1]["slug"].as_str(),
+                d["stories"][1]["kind"].as_str(),
+            ),
+            (Some(true), Some("Séquence"), Some(""), Some("CAM"))
+        );
+        assert_eq!(
+            (
+                d["stories"][2]["slug"].as_str(),
+                d["stories"][3]["brk"].as_bool()
             ),
             (Some("OUVERTURE"), Some(true))
         );
@@ -592,7 +603,7 @@ mod tests {
             None,
         )
         .await;
-        assert_eq!(l["rundowns"][0]["stories"], 2);
+        assert_eq!(l["rundowns"][0]["stories"], 4);
         let (_, me) = call(
             &app,
             "GET",
@@ -653,14 +664,15 @@ mod tests {
         )
         .await;
         assert_eq!(c, 200);
-        // Sans Core ni appareil : rien ne part, deux sujets à valider.
+        // Sans Core ni appareil : rien ne part, trois sujets à valider (avec le sujet vide d'un
+        // conducteur neuf).
         assert_eq!(
             (&p["room"], &p["stories"], &p["items"], &p["waiting"]),
-            (&json!("Régie B"), &json!(2), &json!(0), &json!(2))
+            (&json!("Régie B"), &json!(3), &json!(0), &json!(3))
         );
         assert_eq!(p["targets"], json!([]));
         assert_eq!(p["left"][0]["slug"], "Duplex");
-        assert_eq!(p["left"][0]["page"], "A01");
+        assert_eq!(p["left"][0]["page"], "A02");
         assert_eq!(p["left"][1]["kind"], "VIDEO");
         assert_eq!(p["left"][1]["secs"], 30);
         // Le conducteur n'a pas changé.

@@ -93,10 +93,26 @@ retirés.
 
 ## Préparation, colonnes, historique
 
-- Deux parties dans un conducteur : les sujets prêts (minutés), puis « Préparation » (hors minutage,
-  repliable) ; on y glisse un sujet (sur son titre, ses sujets ou la zone dessous, même vide), ou
-  menu du sujet › « Mettre en préparation ». « + Sujet » de la section, « Ajouter un sujet après »
-  et « Dupliquer » d'un sujet en préparation y créent le nouveau sujet.
+- Deux zones l'une sous l'autre, chacune défile seule avec sa barre d'ajout en bas : le conducteur
+  (minuté ; Sujet, Pause, Séquence, Média), puis « Préparation » (hors minutage ; en-tête : nombre,
+  prévu, réel ; Sujet y ajoute un sujet vide). On glisse un sujet de l'une à l'autre, à une place
+  précise (sur une ligne : avant elle ; sur l'en-tête ou le bas de la préparation : à sa fin), ou
+  menu du sujet › « Mettre en préparation ». « Ajouter un sujet après » et « Dupliquer » d'un
+  sujet en préparation y créent le nouveau sujet.
+- La poignée entre les deux zones (préparation : 20 % par défaut, bornée) et celle entre le
+  conducteur et le sujet sont celles de Graphics : invisibles au repos, un filet au survol ;
+  double clic : la taille par défaut. Les tailles sont gardées par utilisateur dans le navigateur.
+- Un nouveau conducteur (sans rien reprendre : page Conducteurs, case d'une émission sans modèle,
+  modèle neuf) commence par une séquence « Séquence » (A) et un sujet vide (A01). Dupliquer ou
+  partir d'un modèle reprend ses lignes telles quelles.
+- Séquence : posée à sa place, son titre s'écrit aussitôt ; double clic sur une séquence pour la
+  renommer. Entrée ou un clic ailleurs garde, Échap annule (une séquence qu'on vient de poser
+  garde « Séquence »). Annuler retire la séquence posée et son titre d'un coup.
+- Retour arrière ou Suppr retire ce qui est choisi, avec la même confirmation que le menu
+  (Entrée, Échap) : une ligne du conducteur ou de la préparation (sujet, pause, séquence, média),
+  ou un morceau du sujet (un clic hors de ses champs le choisit : vidéo, son, Graphics, direct,
+  texte). Rien dans un champ ni sans le droit d'écrire ; ensuite le suivant (sinon le précédent)
+  est choisi. Annuler le remet.
 - Colonnes au choix (bouton en tête du tableau) : page, éléments (icônes, pâles si à fournir),
   type, présentateur, affecté, prévu, lecture, clips, réel, cumul, heure, heure à tenir.
 - En-tête du conducteur, une ligne : liste des conducteurs, logo de l'émission (il ouvre la fiche),
@@ -107,6 +123,10 @@ retirés.
   enregistrer comme modèle, supprimer. Au-dessus du tableau : éléments pas prêts, suivre
   l'antenne, taille du texte, Médias, PDF, XML.
   `presenters` (liste) ; l'ancien `presenter` est encore lu.
+- PDF : des feuilles A4 à l'italienne, comme elles sortent (l'impression donne les mêmes) ;
+  les lignes réparties d'après leur hauteur, jamais coupées, l'en-tête des colonnes sur chaque
+  feuille, l'émission sur la première, total, écart et signature sur la dernière, numéro de page.
+  Séquences en gris moyen, pauses en gris clair. Réduites à la largeur sur un petit écran.
 - Sujet, en-tête : titre, état (Brouillon / À relire / Validé), historique ; type, présentateur
   (parmi ceux du conducteur), affectés ; prévu, tenue, minuté, lecture / clips / réel.
 - Historique : qui a changé quoi et quand, par conducteur ou par sujet, gardé 90 jours.

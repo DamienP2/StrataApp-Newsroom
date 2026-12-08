@@ -194,6 +194,8 @@ interface LiveState {
   sel: string | null;
   /** Le morceau où l'on écrit. */
   block: string | null;
+  /** Le morceau choisi dans le sujet (un clic hors de ses champs) : Retour arrière le retire. */
+  pick: string | null;
   online: boolean;
 }
 
@@ -206,6 +208,7 @@ export const useLive = create<LiveState>(() => ({
   people: [],
   sel: null,
   block: null,
+  pick: null,
   online: false,
 }));
 
@@ -280,19 +283,20 @@ function keepMine(fresh: Story, mine: Story | undefined): Story {
 // ---------- Le serveur ----------
 
 /** Ce que la dernière action de cette personne défait : posé par `undo.ts`. */
-let recorder: ((ops: Op[], before: { rd: Rundown; stories: Story[] }, created: string[]) => void) | null = null;
+let recorder: ((ops: Op[], before: { rd: Rundown; stories: Story[] }, created: string[], join?: string) => void) | null = null;
 export const setRecorder = (f: typeof recorder) => {
   recorder = f;
 };
 
-/** Envoie des changements ; `record: false` : hors de « Annuler » (frappe, annuler lui-même). */
-export async function send(ops: Op[], opts: { record?: boolean } = {}): Promise<{ rev: number; created: string[] } | null> {
+/** Envoie des changements ; `record: false` : hors de « Annuler » (frappe, annuler lui-même) ;
+ *  `join` : défait avec l'ajout de cette ligne (le titre d'une séquence qu'on vient de poser). */
+export async function send(ops: Op[], opts: { record?: boolean; join?: string } = {}): Promise<{ rev: number; created: string[] } | null> {
   const rd = get().rd;
   if (!rd) return null;
   const before = { rd, stories: get().stories };
   try {
     const r = await api<{ rev: number; created: string[] }>('POST', `/api/rundowns/${rd.id}/ops`, { ops });
-    if (opts.record !== false) recorder?.(ops, before, r?.created ?? []);
+    if (opts.record !== false) recorder?.(ops, before, r?.created ?? [], opts.join);
     return r;
   } catch (e) {
     const msg = e instanceof ApiError && e.status === 409 ? e.message : e instanceof ApiError && e.status === 403 ? t('Not allowed') : t('The change was not saved');
@@ -345,9 +349,15 @@ async function reload() {
 }
 
 export function select(sel: string | null) {
+  if (get().pick) set({ pick: null });
   if (sel === get().sel) return;
   set({ sel, block: null });
   where();
+}
+
+/** Choisit un morceau du sujet ouvert (null : aucun). */
+export function pickBlock(pick: string | null) {
+  if (pick !== get().pick) set({ pick });
 }
 
 export function focusBlock(block: string | null) {

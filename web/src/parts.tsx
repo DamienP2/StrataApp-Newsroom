@@ -48,3 +48,41 @@ export function itemState(status: string): [string, string] {
 
 /** L'écart à la durée de l'émission : neutre à ±5 s, trop long, trop court. */
 export const gapCls = (diff: number) => (Math.abs(diff) <= 5 ? 'ok' : diff > 0 ? 'over' : 'short');
+
+/**
+ * La poignée entre deux zones (celle de Graphics) : `x` règle une largeur, `y` une hauteur ;
+ * `sign` -1 quand tirer vers le début agrandit la zone (celle du bas). Double clic : `reset`.
+ */
+export function Splitter({ axis, value, onChange, min, max, sign = 1, reset, className = '' }: { axis: 'x' | 'y'; value: number; onChange: (v: number) => void; min: number; max: number; sign?: 1 | -1; reset?: number; className?: string }) {
+  const clamp = (v: number) => Math.round(Math.min(Math.max(min, max), Math.max(min, v)));
+  const start = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const from = axis === 'x' ? e.clientX : e.clientY;
+    const base = value;
+    const cls = axis === 'x' ? 'resizing-x' : 'resizing-y';
+    const el = e.currentTarget;
+    el.classList.add('on');
+    document.body.classList.add(cls);
+    const move = (ev: PointerEvent) => onChange(clamp(base + ((axis === 'x' ? ev.clientX : ev.clientY) - from) * sign));
+    const up = () => {
+      el.classList.remove('on');
+      document.body.classList.remove(cls);
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', up);
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+  };
+  return <div className={`nr-split ${axis} ${className}`} onPointerDown={start} onMouseDown={(e) => e.preventDefault()} onDoubleClick={() => reset !== undefined && onChange(clamp(reset))} />;
+}
+
+/** Retour arrière ou Suppr hors des champs, des éditeurs et des fenêtres : retirer ce qui est choisi. */
+export function deleteKey(e: KeyboardEvent): boolean {
+  if ((e.key !== 'Backspace' && e.key !== 'Delete') || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return false;
+  const el = e.target as HTMLElement | null;
+  if (el?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return false;
+  return !document.querySelector('.st-modal-back, .nr-ovl, .nr-pop, .pr-back, .st-menu');
+}

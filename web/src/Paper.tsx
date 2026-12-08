@@ -1,7 +1,8 @@
 // Le conducteur imprimé : l'en-tête de l'émission, une ligne par sujet avec tout son contenu
 // (textes, vidéos, sons, Graphics, directs), sa durée, son cumul et son heure ; les pauses en gris,
-// le total et l'écart.
-import { useEffect } from 'react';
+// le total et l'écart. Montré comme il sort : des feuilles A4 à l'italienne, les lignes réparties
+// d'après leur hauteur (jamais coupées), l'en-tête des colonnes sur chacune.
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import { locale, t } from '@strata/ui';
@@ -45,6 +46,36 @@ function Gfx({ b }: { b: Block }) {
       )}
     </div>
   );
+}
+
+/** Une feuille : 297 × 210 mm, 10 mm de marge. */
+const SHEET = { w: 297, h: 210, margin: 10 };
+/** L'écart entre deux feuilles à l'écran (px). */
+const GAP = 16;
+/** La largeur des colonnes (%), la même sur chaque feuille. */
+const COLS = [3.5, 4.5, 30, 11, 11, 11, 11, 5.5, 5.5, 7];
+
+/** Les lignes de chaque feuille, d'après les hauteurs mesurées (`first` : l'en-tête de l'émission
+ *  et la marge du tableau ; `foot` : le total et la signature, sur la dernière). */
+function paginate(room: number, first: number, head: number, rows: number[], foot: number): number[][] {
+  const pages: number[][] = [];
+  let cur: number[] = [];
+  let used = first + head;
+  rows.forEach((h, i) => {
+    if (cur.length && used + h > room) {
+      pages.push(cur);
+      cur = [];
+      used = head;
+    }
+    cur.push(i);
+    used += h;
+  });
+  if (used + foot > room && cur.length) {
+    pages.push(cur);
+    cur = [];
+  }
+  pages.push(cur);
+  return pages;
 }
 
 export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[]; onClose: () => void }) {
@@ -128,17 +159,46 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
   });
   const gap = at - rd.end;
   const now = new Date();
-  return createPortal(
-    <div className="pr-back">
-      <div className="pr-bar">
-        <button type="button" className="st-btn primary" onClick={() => window.print()}>
-          <Printer size={14} /> {t('Print')}
-        </button>
-        <button type="button" className="st-btn" onClick={onClose}>
-          <X size={14} /> {t('Close')}
-        </button>
-      </div>
-      <div className="pr-page">
+  // Les mesures : la feuille cachée garde tout, ses hauteurs donnent la répartition.
+  const measure = useRef<HTMLDivElement>(null);
+  const [plan, setPlan] = useState<number[][] | null>(null);
+  const [fonts, setFonts] = useState(0);
+  const pxmm = 96 / 25.4;
+  useLayoutEffect(() => {
+    const el = measure.current;
+    if (!el) return;
+    const tb = el.querySelector('table');
+    const trs = [...el.querySelectorAll<HTMLElement>('tbody > tr')];
+    const sign = el.querySelector('.pr-sign');
+    if (!tb || !sign) return;
+    const top = el.getBoundingClientRect().top + SHEET.margin * pxmm;
+    const t0 = tb.getBoundingClientRect();
+    const tops = trs.map((r) => r.getBoundingClientRect().top);
+    const head = (tops[0] ?? t0.bottom) - t0.top;
+    const heights = tops.map((y, i) => (tops[i + 1] ?? t0.bottom) - y);
+    const foot = sign.getBoundingClientRect().bottom - t0.bottom;
+    // Un peu de marge pour l'arrondi de l'impression.
+    const room = (SHEET.h - 2 * SHEET.margin) * pxmm - 2;
+    const next = paginate(room, t0.top - top, head, heights, foot);
+    setPlan((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
+  });
+  useEffect(() => {
+    void document.fonts?.ready.then(() => setFonts((n) => n + 1));
+  }, []);
+  void fonts;
+  // À l'écran : les feuilles réduites à la largeur, sans défilement de côté.
+  const back = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    const el = back.current;
+    if (!el) return;
+    const fit = () => setScale(Math.min(1, (el.clientWidth - 32) / (SHEET.w * pxmm)));
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [pxmm]);
+  const topEl = <>
         <div className="pr-top">
           {show ? <ShowLogo show={show} size={64} /> : <span />}
           <h1>
@@ -170,7 +230,8 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
             )}
           </dl>
         </div>
-        <table>
+  </>;
+  const headEl = (
           <thead>
             <tr>
               <th className="n">{t('No.')}</th>
@@ -185,8 +246,8 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
               <th className="n">{t('Time')}</th>
             </tr>
           </thead>
-          <tbody>{rows}</tbody>
-        </table>
+  );
+  const footEl = <>
         <div className="pr-foot">
           <span>
             {t('Total')}
@@ -206,6 +267,49 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
             Strata Newsroom · {now.toLocaleDateString(locale())} {now.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })} · {me?.user.display || me?.user.name}
           </span>
         </div>
+  </>;
+  const table = (body: ReactNode) => (
+    <table>
+      <colgroup>
+        {COLS.map((w, i) => (
+          <col key={i} style={{ width: `${w}%` }} />
+        ))}
+      </colgroup>
+      {headEl}
+      <tbody>{body}</tbody>
+    </table>
+  );
+  const sheets = plan ?? [rows.map((_, i) => i)];
+  const sheetW = SHEET.w * pxmm;
+  const sheetH = SHEET.h * pxmm;
+  return createPortal(
+    <div ref={back} className="pr-back">
+      <div className="pr-bar">
+        <button type="button" className="st-btn primary" onClick={() => window.print()}>
+          <Printer size={14} /> {t('Print')}
+        </button>
+        <button type="button" className="st-btn" onClick={onClose}>
+          <X size={14} /> {t('Close')}
+        </button>
+      </div>
+      <div className="pr-sheets" style={{ width: sheetW * scale, height: (sheets.length * sheetH + (sheets.length - 1) * GAP) * scale }}>
+        <div className="pr-stack" style={scale < 1 ? { transform: `scale(${scale})` } : undefined}>
+          {sheets.map((idx, p) => (
+            <div key={p} className="pr-page">
+              {p === 0 && topEl}
+              {(idx.length > 0 || p === 0) && table(idx.map((i) => rows[i]))}
+              {p === sheets.length - 1 && footEl}
+              <span className="pr-pn">
+                {p + 1} / {sheets.length}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div ref={measure} className="pr-page pr-measure" aria-hidden="true">
+        {topEl}
+        {table(rows)}
+        {footEl}
       </div>
     </div>,
     document.body,
