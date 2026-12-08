@@ -17,6 +17,17 @@ l'horaire, l'état (en préparation, en régie, à l'antenne) et le nombre de su
 d'un jour où l'émission passe a un « + » qui crée son conducteur. « Modèles » ouvre les modèles. Un
 clic ouvre le conducteur ; l'icône Conducteurs du rail revient à la grille.
 
+- Barre du bas du conducteur : Sujet, Pause, Séquence, Jingle (ceux de l'émission, puis
+  « Bibliothèque »). Le « + » entre deux lignes insère au même endroit.
+- Séquence : un bandeau (lettre et titre) sans durée, hors minutage, jamais envoyé. Chaque
+  séquence change la lettre des pages (A avant la première, puis B, C…, numéros repris à 01) ;
+  une pause ne la change pas.
+- Jingle : une vidéo ou un son de l'émission (Émissions › Jingles) ou de la bibliothèque ; il
+  compte dans le minutage (prévu = réel = durée du fichier) et part comme une vidéo, un son à un
+  lecteur son. Son panneau : aperçu, fichier, durée, lecteur (et son), fin.
+- Un clic sur le prévu d'un sujet le règle sur place.
+- Sujet : la barre d'ajout reste en bas ; le « + » entre deux morceaux insère au même endroit.
+
 ## MOS
 
 Newsroom est le système de rédaction (NCS) des appareils MOS : le Core d'abord, puis ceux de
@@ -121,6 +132,8 @@ de Restream… : ce que chaque plugin déclare au Core, `[mos] kind` et `channel
 - Éléments d'un sujet, tous au même format, remplis ou à fournir : vignette, titre modifiable
   sur place, fichier et provenance, réglages (lecteur et fin, champs du synthé, source), durée,
   état. Un titre ou un point d'entrée changé part en REPLACE.
+- Son d'une vidéo (bouton à côté du lecteur) : coupé, il part dans les métadonnées d'Air
+  (`<audio>false</audio>`) et se voit dans la fenêtre d'envoi.
 - « Direct » : lié à une source reçue par le Core (SDI, 2110, NDI, flux réseau), avec son image
   et « Signal » ou « Pas de signal ».
 - Conducteur › Médias : les vidéos (livrées ou manquantes) et les directs, dans l'ordre.

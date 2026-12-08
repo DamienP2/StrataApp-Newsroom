@@ -32,7 +32,16 @@ export const setHeldKinds = (k: string[]) => {
 };
 
 /** Durée tenue : le prévu fait foi (interview, duplex), au choix du sujet sinon d'après son type. */
-export const held = (s: Story) => s.plan > 0 && (s.hold ?? heldKinds.includes(s.kind));
+export const held = (s: Story) => s.plan > 0 && !s.jingle && (s.hold ?? heldKinds.includes(s.kind));
+
+/** Une ligne qui n'est qu'un bandeau : une pause ou une séquence. */
+export const bare = (s: Story) => !!(s.brk || s.seq);
+
+/** La durée d'un jingle : celle de son fichier. */
+export const jingleSecs = (s: Story) => {
+  const b = (s.blocks ?? []).find((x) => x.mos);
+  return b ? mosSecs(b) : 0;
+};
 
 /** La durée lue d'un sujet (s). */
 export const speakSecs = (s: Story, rate: number) => (s.blocks ?? []).reduce((n, b) => n + (b.kind === 'text' ? readSecs(b.text, rate) : 0), 0);
@@ -41,13 +50,13 @@ export const speakSecs = (s: Story, rate: number) => (s.blocks ?? []).reduce((n,
 export const clipSecs = (s: Story) => (s.blocks ?? []).reduce((n, b) => n + (b.kind === 'mos' && !overlay(b) ? mosSecs(b) : 0), 0);
 
 /** La durée mesurée d'un sujet : son texte lu, ses vidéos et ses directs. */
-export const actual = (s: Story, rate: number) => speakSecs(s, rate) + clipSecs(s);
+export const actual = (s: Story, rate: number) => (s.jingle ? jingleSecs(s) : speakSecs(s, rate) + clipSecs(s));
 
 /** La durée comptée : le prévu s'il est tenu, sinon le mesuré, sinon le prévu. */
 export const est = (s: Story, rate: number) => (held(s) ? s.plan : actual(s, rate) || s.plan);
 
-/** Ce qui compte dans le minutage : ni pauses, ni sujets hors antenne, ni en préparation. */
-export const onAir = (s: Story) => !s.brk && !s.float && !s.prep;
+/** Ce qui compte dans le minutage : ni pauses, ni séquences, ni sujets hors antenne, ni en préparation. */
+export const onAir = (s: Story) => !s.brk && !s.seq && !s.float && !s.prep;
 
 /** m:ss (avec signe si demandé). */
 export function fmt(sec: number, sign = false): string {
@@ -89,21 +98,28 @@ export function parseDur(v: string): number | null {
   return m && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
-/** Les pages : une lettre par partie (une pause passe à la suivante), un numéro par sujet. */
+/** Les pages (comme le serveur) : une lettre par séquence (A avant la première, puis B, C…), un
+ *  numéro par sujet remis à 01 à chaque séquence ; une séquence a sa lettre. Ni les pauses, ni les
+ *  jingles, ni ceux en préparation n'en ont. */
 export function pages(stories: Story[]): Map<string, string> {
   const out = new Map<string, string>();
   let part = 0;
   let n = 0;
+  let used = false;
+  const letter = () => String.fromCharCode(65 + (part % 26));
   for (const s of stories) {
-    if (s.brk) {
-      if (n > 0) {
-        part++;
-        n = 0;
-      }
+    if (s.prep) continue;
+    if (s.seq) {
+      if (used) part++;
+      used = true;
+      n = 0;
+      out.set(s.id, letter());
       continue;
     }
+    if (s.brk || s.jingle) continue;
     n++;
-    out.set(s.id, `${String.fromCharCode(65 + (part % 26))}${String(n).padStart(2, '0')}`);
+    used = true;
+    out.set(s.id, `${letter()}${String(n).padStart(2, '0')}`);
   }
   return out;
 }

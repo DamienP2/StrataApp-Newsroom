@@ -69,10 +69,16 @@ pub fn describe(op: &Op, doc: &Doc) -> Option<Entry> {
         ..Entry::default()
     };
     Some(match op {
-        Op::AddStory { slug, brk, .. } => Entry {
+        Op::AddStory { slug, brk, seq, .. } => Entry {
             slug: slug.clone(),
             what: "story.add".into(),
-            detail: json!({ "brk": brk }),
+            detail: json!({ "brk": brk, "seq": seq }),
+            ..Entry::default()
+        },
+        Op::AddJingle { xml, .. } => Entry {
+            slug: item_slug(xml),
+            what: "story.add".into(),
+            detail: json!({ "jingle": true }),
             ..Entry::default()
         },
         Op::DeleteStory { id } => e(id, "story.delete", Value::Null),
@@ -101,7 +107,7 @@ pub fn describe(op: &Op, doc: &Doc) -> Option<Entry> {
             story: story.id.clone(),
             slug: story.slug.clone(),
             what: "story.add".into(),
-            detail: json!({ "brk": story.brk }),
+            detail: json!({ "brk": story.brk, "seq": story.seq, "jingle": story.jingle }),
             ..Entry::default()
         },
         Op::AddMos { story, xml, .. } => e(story, "item.add", json!({ "item": item_slug(xml) })),

@@ -88,6 +88,10 @@ export interface Story {
   status: 'draft' | 'review' | 'ok';
   float: boolean;
   brk: boolean;
+  /** Une séquence : un bandeau qui ouvre une partie (sa lettre de page), hors minutage. */
+  seq?: boolean;
+  /** Un jingle : une vidéo ou un son (son seul morceau), compté dans le minutage. */
+  jingle?: boolean;
   /** En préparation : sous l'ordre de passage, ni minuté ni à l'antenne. */
   prep?: boolean;
   /** Ceux qui font le sujet, « A, B » (tiré de `crew`). */
@@ -155,7 +159,8 @@ export interface Person {
 
 /** Un changement (voir src/model.rs). */
 export type Op =
-  | { op: 'addStory'; after?: string | null; brk?: boolean; prep?: boolean; slug?: string; kind?: string; presenter?: string; plan?: number; text?: string; onAir?: StoryPerson[]; crew?: StoryPerson[] }
+  | { op: 'addJingle'; after?: string | null; xml: string; kind: 'VIDEO' | 'AUDIO'; channel?: string; end?: string }
+  | { op: 'addStory'; after?: string | null; brk?: boolean; seq?: boolean; prep?: boolean; slug?: string; kind?: string; presenter?: string; plan?: number; text?: string; onAir?: StoryPerson[]; crew?: StoryPerson[] }
   | { op: 'patchStory'; id: string; fields: Partial<Pick<Story, 'slug' | 'kind' | 'presenter' | 'plan' | 'status' | 'float' | 'prep' | 'assignee' | 'hold' | 'onAir' | 'crew'>> }
   | { op: 'deleteStory'; id: string }
   | { op: 'restoreStory'; story: Story; before?: string | null }
@@ -167,8 +172,8 @@ export type Op =
   | { op: 'moveBlock'; story: string; block: string; before?: string | null }
   | { op: 'addMos'; story: string; after?: string | null; xml: string; kind?: string }
   | { op: 'replaceMos'; story: string; block: string; xml: string; kind?: string }
-  | { op: 'addElement'; story: string; after?: string | null; kind: ElementKind; slug: string; secs: number; source?: string; channel?: string; end?: string }
-  | { op: 'setElement'; story: string; block: string; slug: string; secs: number; source?: string; channel?: string; end?: string }
+  | { op: 'addElement'; story: string; after?: string | null; kind: ElementKind; slug: string; secs: number; source?: string; channel?: string; end?: string; audio?: boolean }
+  | { op: 'setElement'; story: string; block: string; slug: string; secs: number; source?: string; channel?: string; end?: string; audio?: boolean }
   | { op: 'trimMos'; story: string; block: string; edStart: number; edDur: number }
   | { op: 'patchRundown'; name?: string; day?: string; start?: number; end?: number; mos?: boolean; presenters?: string[]; room?: string; show?: string }
   | { op: 'sendRoom'; room?: string }

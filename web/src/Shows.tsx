@@ -2,6 +2,7 @@
 // changement). Un conducteur créé pour une émission en reprend la trame, la régie et l'horaire.
 import { useEffect, useRef, useState } from 'react';
 import { Clapperboard, Plus, Trash2, Upload, X } from 'lucide-react';
+import { LibraryPick, jingleIcon } from './Elements';
 import { Dropdown, Empty, confirmDialog, t, toast } from '@strata/ui';
 import { api } from './api';
 import { watchDirectory } from './directory';
@@ -9,7 +10,7 @@ import { can, roomNames, useLive } from './live';
 import { allObjects, loadMos, projectOf, objKind, playerChannels, useMos, type MosObj } from './mos';
 import { initials, useShows, watchShows, type Show } from './shows';
 import { PeoplePick } from './pick';
-import { hm, parseHm } from './time';
+import { fmt, hm, parseHm } from './time';
 
 /** Le logo d'une émission (ses initiales sans image). */
 export function ShowLogo({ show, size = 22 }: { show?: Pick<Show, 'name' | 'logo'>; size?: number }) {
@@ -58,6 +59,7 @@ function ShowForm({ show, write }: { show: Show; write: boolean }) {
   const rooms = roomNames(useLive((x) => x.settings));
   const info = useMos((x) => x.info);
   const [templates, setTemplates] = useState<MosObj[]>([]);
+  const [lib, setLib] = useState(false);
   useEffect(() => setS(show), [show.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     void allObjects('')
@@ -177,7 +179,45 @@ function ShowForm({ show, write }: { show: Show; write: boolean }) {
               ))}
             </div>,
           )}
+        {row(
+          'Jingles',
+          <div className="nr-jgl">
+            {(s.jingles ?? []).map((j) => {
+              const I = jingleIcon(j.kind);
+              return (
+                <div key={j.id} className={`jgi k-${j.kind}`}>
+                  <span className="ki">
+                    <I size={12} />
+                  </span>
+                  <span className="n">{j.slug}</span>
+                  <small>{fmt(j.secs)}</small>
+                  <button
+                    type="button"
+                    className="st-icon-btn ghost small"
+                    title={t('Remove')}
+                    onClick={() => set('jingles', (s.jingles ?? []).filter((x) => x.id !== j.id))}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              );
+            })}
+            <button type="button" className="st-btn small" onClick={() => setLib(true)}>
+              <Plus size={13} /> {t('Add')}
+            </button>
+          </div>,
+        )}
       </fieldset>
+      {lib && (
+        <LibraryPick
+          onPick={(o, kind) => {
+            const secs = o.dur && o.tb ? Math.round(o.dur / o.tb) : 0;
+            set('jingles', [...(s.jingles ?? []), { id: `j${Date.now().toString(36)}`, kind, slug: o.slug, xml: o.xml, secs }]);
+            setLib(false);
+          }}
+          onClose={() => setLib(false)}
+        />
+      )}
       {write && (
         <div className="nr-showdel">
           <button

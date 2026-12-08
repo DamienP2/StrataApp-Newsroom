@@ -3,10 +3,10 @@
 // d'un son). Depuis une place à fournir : à gauche ce qui peut la remplir, à droite l'élément
 // choisi ; « Ajouter » le met à sa place.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronFirst, ChevronLast, Film, Layers, Mic, Pause, Play, Radio, Search, StepBack, StepForward, Volume1, Volume2, VolumeX, type LucideIcon } from 'lucide-react';
+import { ChevronFirst, ChevronLast, Film, Layers, Library, Mic, Music, Pause, Play, Radio, Search, StepBack, StepForward, Volume1, Volume2, VolumeX, type LucideIcon } from 'lucide-react';
 import { Dropdown, Modal, Segmented, Switch, t, toast } from '@strata/ui';
 import { send, useLive, type Block, type ElementKind } from './live';
-import { AIR_ENDS, airEnd, allObjects, editItemXml, elKind, gfxAllowed, gfxTiming, graphic, graphicPreview, graphicsChannels, graphicsOrigin, itemXml, objKind, openEl, playerChannels, srcOf, SRC_LABEL, useEl, useMos, type ChannelOpt, type ElOpen, type Gfx, type MosObj } from './mos';
+import { AIR_ENDS, airAudio, airEnd, allObjects, editItemXml, elKind, gfxAllowed, gfxTiming, graphic, graphicPreview, graphicsChannels, graphicsOrigin, itemXml, objKind, openEl, playerChannels, soundChannels, srcOf, SRC_LABEL, useEl, useMos, type ChannelOpt, type ElOpen, type Gfx, type MosObj } from './mos';
 import { loadSources, mediaUrl, SourceThumb, useSources, type Source } from './Media';
 import { showOf, useShow } from './shows';
 import { fmt, parseDur } from './time';
@@ -38,6 +38,20 @@ export function players(): ChannelOpt[] {
   const mine = show?.players.length ? all.filter((p) => show.players.includes(p.key)) : all;
   return mine.length ? mine : all;
 }
+
+/** Les lecteurs son proposés (un jingle son) : ceux de la régie, sinon tous ; sans lecteur son, les
+ *  lecteurs. */
+export function sounds(): ChannelOpt[] {
+  const all = soundChannels();
+  if (!all.length) return players();
+  const { rd, settings } = useLive.getState();
+  const room = (settings.rooms ?? []).filter((r) => rd?.room && r.room === rd.room).map((r) => r.channel);
+  const mine = all.filter((p) => room.includes(p.key));
+  return mine.length ? mine : all;
+}
+
+/** L'icône d'un jingle : une vidéo, ou un son. */
+export const jingleIcon = (k?: string): LucideIcon => (k === 'AUDIO' ? Music : Film);
 
 /** Les sorties de Graphics proposées : celles de la régie du conducteur (sinon toutes). */
 function outputs(): ChannelOpt[] {
@@ -405,7 +419,7 @@ function target(o: ElOpen): Target {
 
 /** L'élément tel qu'il part : son titre (pour Graphics, ses premiers champs), son canal, sa fin
  *  dans Air, ses points d'entrée et de sortie, les champs et la tenue de Graphics. */
-function objXml(tg: Target, c: { slug: string; channel?: string; end: string; inAt: number; outAt: number; len: number; fields: Record<string, string>; hold: number }): string {
+function objXml(tg: Target, c: { slug: string; channel?: string; end: string; audio?: boolean; inAt: number; outAt: number; len: number; fields: Record<string, string>; hold: number }): string {
   const k = tg.kind;
   const tb = tg.tb || 25;
   const trimmed = (k === 'VIDEO' || k === 'AUDIO') && c.len > 0 && (c.inAt > 0.05 || c.outAt < c.len - 0.05);
@@ -413,7 +427,7 @@ function objXml(tg: Target, c: { slug: string; channel?: string; end: string; in
   return editItemXml(tg.xml, {
     slug: title,
     channel: c.channel,
-    ...(k === 'VIDEO' ? { end: c.end } : {}),
+    ...(k === 'VIDEO' ? { end: c.end, ...(c.audio !== undefined ? { audio: c.audio } : {}) } : {}),
     ...(k === 'VIDEO' || k === 'AUDIO' ? { edStart: trimmed ? c.inAt * tb : 0, edDur: trimmed ? Math.max(1, (c.outAt - c.inAt) * tb) : 0 } : {}),
     ...(k === 'CG' ? { fields: c.fields, hold: c.hold } : {}),
   });
@@ -769,7 +783,7 @@ function ObjSide({ o, obj, save }: { o: ElOpen; obj: MosObj; save: React.Mutable
   const holdSecs = parseDur(hold);
   save.current = async () => {
     if (k === 'CG' && holdOn && holdSecs === null) return;
-    const xml = objXml(tg, { slug, channel: chans.length ? channel : undefined, end, inAt, outAt, len, fields, hold: holdOn ? (holdSecs ?? 0) : 0 });
+    const xml = objXml(tg, { slug, channel: chans.length ? channel : undefined, end, audio: airAudio(ph.metadata), inAt, outAt, len, fields, hold: holdOn ? (holdSecs ?? 0) : 0 });
     if (await send([{ op: 'replaceMos', story: o.story, block: o.block!.id, xml, kind: k }])) openEl(null);
   };
   const chanField = chans.length > (k === 'CG' ? 1 : 0) && (
@@ -967,4 +981,90 @@ export function editElement(story: string, b: Block) {
   const m = b.mos;
   if (!m) return;
   openEl({ kind: (elKind(m.objId, m.kind) || 'VIDEO') as ElementKind, story, block: b });
+}
+
+/** La bibliothèque : les vidéos et les sons des appareils ; « Ajouter » rend celui choisi. */
+export function LibraryPick({ kinds = ['VIDEO', 'AUDIO'], onPick, onClose }: { kinds?: ('VIDEO' | 'AUDIO')[]; onPick: (o: MosObj, kind: 'VIDEO' | 'AUDIO') => unknown; onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const [k, setK] = useState<'VIDEO' | 'AUDIO'>(kinds[0]);
+  const [obj, setObj] = useState<MosObj | null>(null);
+  const [len, setLen] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const list = useObjects(q, true);
+  const objs = list.filter((x) => objKind(x) === k);
+  const E = EL[k];
+  const pick = async () => {
+    if (!obj || busy) return;
+    setBusy(true);
+    try {
+      await onPick(obj, k);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const tb = obj?.tb || 25;
+  return (
+    <Modal
+      title={t('Library')}
+      icon={<Library size={16} />}
+      wide
+      onClose={onClose}
+      onSubmit={() => void pick()}
+      footer={
+        <>
+          <button type="button" className="st-btn" onClick={onClose}>
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="st-btn primary" disabled={!obj || busy}>
+            {t('Add')}
+          </button>
+        </>
+      }
+    >
+      <div className="nr-pickbody">
+        <div className="nr-pick">
+          <div className="nr-picktools">
+            <label className="nr-search">
+              <Search size={14} />
+              <input value={q} placeholder={t('Search')} onChange={(e) => setQ(e.target.value)} />
+            </label>
+            {kinds.length > 1 && (
+              <Segmented
+                value={k}
+                options={kinds.map((x) => ({ value: x, label: t(x === 'VIDEO' ? 'Video' : 'Sound') }))}
+                onChange={(v) => {
+                  setK(v as 'VIDEO' | 'AUDIO');
+                  setObj(null);
+                }}
+              />
+            )}
+          </div>
+          <div className="nr-pickgrid">
+            {objs.map((x) => (
+              <ObjCard key={x.objId} o={x} kind={k} on={x.objId === obj?.objId} pick={() => (setObj(x), setLen(x.dur / (x.tb || 25)))} />
+            ))}
+          </div>
+        </div>
+        <div className="nr-elform">
+          {obj ? (
+            <>
+              <MiniClip key={obj.objId} kind={k} url={mediaUrl({ objId: obj.objId }, obj.proxy)} thumb={mediaUrl({ objId: obj.objId }, obj.thumb)} fps={tb} inAt={0} outAt={len} len={len} onLen={setLen} />
+              <label>
+                {t('Title')}
+                <input value={obj.slug} readOnly />
+              </label>
+              <label>
+                {t('Duration')}
+                <input className="mono" value={fmt(len)} readOnly />
+              </label>
+            </>
+          ) : (
+            <div className="nr-cv none">
+              <E.Icon size={26} />
+            </div>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
 }

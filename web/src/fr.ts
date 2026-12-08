@@ -318,4 +318,15 @@ export const fr: Record<string, string> = {
   // 0.15.4 : la fiche du conducteur
   'Sheet': 'Fiche',
   'Presentation': 'Présentation',
+  // 0.16 : séquences, jingles, insertion, son des vidéos
+  'Sequence': 'Séquence',
+  'Jingle': 'Jingle',
+  'Jingles': 'Jingles',
+  'Library': 'Bibliothèque',
+  'Insert': 'Insérer',
+  'File': 'Fichier',
+  'Replace': 'Remplacer',
+  'Without sound': 'Sans son',
+  'Added a sequence': 'A ajouté une séquence',
+  'Added a jingle': 'A ajouté un jingle',
 };

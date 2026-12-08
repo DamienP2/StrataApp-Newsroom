@@ -312,7 +312,7 @@ function Fiche({ anchor, onClose }: { anchor: HTMLElement | null; onClose: () =>
   const sent = !!(rd.mos && rd.sentAt);
   const presenters = rd.presenters ?? [];
   const setPresenters = (v: string[]) => void send([{ op: 'patchRundown', presenters: v }]);
-  const storyIds = stories.filter((x) => !x.prep && !x.brk).map((x) => x.id);
+  const storyIds = stories.filter((x) => !x.prep && !x.brk && !x.seq).map((x) => x.id);
   const roomMenu = (e: React.MouseEvent) => {
     const items: MenuEntry[] = ['', ...new Set([...rooms, rd.room ?? ''].filter(Boolean))].map((r) => ({
       label: r || '—',
@@ -507,7 +507,7 @@ export function RundownTools({ view }: { view: DeskView }) {
   const [media, setMedia] = useState(false);
   const [paper, setPaper] = useState(false);
   const ready = stories.filter((x) => !x.prep);
-  const todoCount = ready.filter((x) => !x.brk && hasPending(x)).length;
+  const todoCount = ready.filter((x) => !x.brk && !x.seq && hasPending(x)).length;
   const sizes = [
     ['', 'Normal', 12],
     ['l', 'Large', 13.5],

@@ -2,7 +2,7 @@
 // comme l'envoi), puis le journal des changements partis depuis (chaque changement suit tout seul).
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, Box, ChevronDown, List, RefreshCw, Send as SendIcon, Server, X } from 'lucide-react';
+import { Ban, Box, ChevronDown, List, RefreshCw, Send as SendIcon, Server, VolumeX, X } from 'lucide-react';
 import { Modal, locale, t, toast } from '@strata/ui';
 import { api } from './api';
 import { can, roomNames, send, useLive, type Rundown, type Story } from './live';
@@ -30,6 +30,8 @@ interface PItem {
   channel: string;
   channelName: string;
   end: string;
+  /** Une vidéo lue sans son son. */
+  mute?: boolean;
   playlist: string;
 }
 
@@ -77,6 +79,11 @@ function Rows({ items, why }: { items: PItem[]; why?: (i: PItem) => string }) {
             </span>
             <span className="t" title={title}>
               {title}
+              {i.mute && (
+                <span className="mu" title={t('Without sound')}>
+                  <VolumeX size={12} />
+                </span>
+              )}
             </span>
             {why ? (
               <span className="why">{why(i)}</span>
@@ -327,7 +334,7 @@ function RoomModal({ rd, onClose }: { rd: Rundown; onClose: () => void }) {
 }
 
 /** Les sujets pas encore validés : l'envoi est refusé tant qu'il y en a (même règle que le serveur). */
-export const unvalidated = (stories: Story[]) => stories.filter((s) => !s.prep && !s.brk && s.status !== 'ok').length;
+export const unvalidated = (stories: Story[]) => stories.filter((s) => !s.prep && !s.brk && !s.seq && !s.jingle && s.status !== 'ok').length;
 
 /** Le bouton du conducteur : « Envoyer vers <régie> », puis l'heure de l'envoi et les sujets changés. */
 export function SendButton({ rd, stories }: { rd: Rundown; stories: Story[] }) {

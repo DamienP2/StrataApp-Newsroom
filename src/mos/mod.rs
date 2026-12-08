@@ -640,24 +640,30 @@ struct ItemOut {
     placeholder: bool,
 }
 
-/// Les pages du conducteur (« A01 ») : une lettre par partie (une pause passe à la suivante), un
-/// numéro par sujet, sans ceux en préparation.
+/// Les pages du conducteur (« A01 ») : une lettre par séquence (A avant la première, puis B,
+/// C…), un numéro par sujet remis à 01 à chaque séquence ; une séquence a sa lettre (« B »). Ni
+/// les pauses, ni les jingles, ni ceux en préparation n'en ont.
 pub fn pages(d: &Doc) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    let (mut part, mut n) = (0u8, 0u32);
+    // `used` : la lettre a déjà servi (un sujet, une séquence) ; une séquence en tête prend A.
+    let (mut part, mut n, mut used) = (0u32, 0u32, false);
+    let letter = |p: u32| char::from(b'A' + (p % 26) as u8);
     for s in d.ordered().into_iter().filter(|s| !s.prep) {
-        if s.brk {
-            if n > 0 {
+        if s.seq {
+            if used {
                 part += 1;
-                n = 0;
             }
+            used = true;
+            n = 0;
+            out.insert(s.id.clone(), letter(part).to_string());
+            continue;
+        }
+        if s.brk || s.jingle {
             continue;
         }
         n += 1;
-        out.insert(
-            s.id.clone(),
-            format!("{}{n:02}", (b'A' + part % 26) as char),
-        );
+        used = true;
+        out.insert(s.id.clone(), format!("{}{n:02}", letter(part)));
     }
     out
 }
@@ -671,16 +677,20 @@ pub fn ro_view(
     room: Option<&[(String, String)]>,
     player: Option<&str>,
 ) -> RoView {
-    assemble(d, ro_parts(d, mos_id, room, player, d.rundown.gfx_pages))
+    assemble(
+        d,
+        ro_parts(d, mos_id, room, (player, None), d.rundown.gfx_pages),
+    )
 }
 
 /// L'en-tête du conducteur et ses sujets à l'antenne, chacun avec ses seuls éléments pour cet
-/// appareil. `gfx_pages` : une playlist Graphics par page.
+/// appareil. `players` : les lecteurs par défaut du Core, vidéo et son (un jingle son).
+/// `gfx_pages` : une playlist Graphics par page.
 fn ro_parts(
     d: &Doc,
     mos_id: &str,
     room: Option<&[(String, String)]>,
-    player: Option<&str>,
+    (player, sound): (Option<&str>, Option<&str>),
     gfx_pages: bool,
 ) -> (String, Vec<StoryOut>) {
     let r = &d.rundown;
@@ -764,6 +774,8 @@ fn ro_parts(
             // du plugin d'où elle vient (LiveCut, MAM) ; le reste, au canal de son plugin.
             let to = if is_video(&m) {
                 player.filter(|_| to_core).map(str::to_string)
+            } else if s.jingle && m.kind == "AUDIO" {
+                sound.or(player).filter(|_| to_core).map(str::to_string)
             } else {
                 channel_of(&m.obj_id)
             };
@@ -866,11 +878,12 @@ fn parts_for(app: &App, d: &Doc, mos_id: &str) -> (String, Vec<StoryOut>) {
         .and_then(|s| s.gfx_pages)
         .unwrap_or(d.rundown.gfx_pages);
     let player = core.as_ref().and_then(|_| default_player(app, d));
+    let sound = core.as_ref().and_then(|_| default_sound(app, d));
     ro_parts(
         d,
         mos_id,
         core.is_some().then_some(channels.as_slice()),
-        player.as_deref(),
+        (player.as_deref(), sound.as_deref()),
         gfx_pages,
     )
 }
@@ -889,18 +902,14 @@ fn default_player(app: &App, d: &Doc) -> Option<String> {
     first_player(&core.connectors, &channels, &players)
 }
 
-/// La fin dans Air d'un élément (`<end>CUE</end>` de ses métadonnées ; vide : aucune).
-fn air_end(m: &proto::MosItem) -> String {
-    m.metadata
-        .iter()
-        .find(|x| x.schema == crate::model::AIR_SCHEMA)
-        .and_then(|x| {
-            let a = x.payload.find("<end>")? + 5;
-            let b = x.payload[a..].find("</end>")? + a;
-            Some(x.payload[a..b].trim().to_ascii_uppercase())
-        })
-        .unwrap_or_default()
+/// Le lecteur son du Core donné aux jingles son sans lecteur (régie, sinon le premier).
+fn default_sound(app: &App, d: &Doc) -> Option<String> {
+    let core = app.mos.core()?;
+    let channels = app.settings().room_channels(&d.rundown.room);
+    first_sound(&core.connectors, &channels)
 }
+
+use crate::model::air_end;
 
 /// La playlist Graphics dite dans le `<strata playlist="…">` d'un habillage.
 fn gfx_playlist(m: &proto::MosItem) -> String {
@@ -937,6 +946,30 @@ fn is_video(m: &proto::MosItem) -> bool {
 /// Un plugin Strata qui joue les vidéos (Air…).
 fn is_player(c: &Connector) -> bool {
     c.id == "recplay" || ["playout", "player", "playback"].contains(&c.kind.as_str())
+}
+
+/// Un canal qui joue les sons : celui d'un plugin de son (`audio`), ou le canal `audio` d'un
+/// lecteur.
+fn is_sound(c: &Connector, ch: &Channel) -> bool {
+    (c.kind == "audio" && (ch.kind.is_empty() || ch.kind == "player"))
+        || (is_player(c) && ch.kind == "audio")
+}
+
+/// Le lecteur son par défaut : le premier de la régie, sinon le premier (aucun : `None`).
+pub fn first_sound(connectors: &[Connector], room: &[(String, String)]) -> Option<String> {
+    let all: Vec<(&str, &str)> = connectors
+        .iter()
+        .flat_map(|c| {
+            c.channels
+                .iter()
+                .filter(move |ch| is_sound(c, ch))
+                .map(move |ch| (c.id.as_str(), ch.id.as_str()))
+        })
+        .collect();
+    all.iter()
+        .find(|(c, id)| room.iter().any(|(rc, rid)| rc == c && rid == id))
+        .or(all.first())
+        .map(|(_, id)| id.to_string())
 }
 
 /// Le lecteur par défaut : le premier de la régie, sinon de l'émission, sinon le premier.
@@ -990,6 +1023,8 @@ pub struct PreviewItem {
     pub channel_name: String,
     /// La fin d'une vidéo dans Air (`NEXT`…, vide : aucune).
     pub end: String,
+    /// Une vidéo lue sans son son.
+    pub mute: bool,
     /// La playlist Graphics d'un habillage (vide : la seule du conducteur).
     pub playlist: String,
 }
@@ -1075,14 +1110,16 @@ pub fn send_preview(app: &App, d: &Doc, room: Option<String>) -> SendPreview {
     let row = |story: &str, block: &str, m: &proto::MosItem, todo: bool| {
         let len = if m.ed_dur > 0 { m.ed_dur } else { m.dur };
         let tb = u64::from(m.tb);
+        let jingle = d.story(story).is_some_and(|s| s.jingle);
         PreviewItem {
             story_slug: d.story(story).map(|s| s.slug.clone()).unwrap_or_default(),
             channel: m.channel.clone(),
-            end: if is_video(m) {
+            end: if is_video(m) || jingle {
                 air_end(m)
             } else {
                 String::new()
             },
+            mute: is_video(m) && !crate::model::air_audio(m),
             playlist: if m.obj_id.starts_with("graphics:") {
                 gfx_playlist(m)
             } else {
@@ -1147,11 +1184,13 @@ pub fn send_preview(app: &App, d: &Doc, room: Option<String>) -> SendPreview {
         // son objet (`graphics:…`).
         let mut groups: Vec<PreviewTarget> = Vec::new();
         for (mut i, m) in items {
-            let by_player = is_video(m)
+            let sound = m.kind == "AUDIO" && d.story(&i.story).is_some_and(|s| s.jingle);
+            let by_player = (is_video(m) || sound)
                 .then(|| {
-                    conns
-                        .iter()
-                        .find(|c| is_player(c) && c.channels.iter().any(|ch| ch.id == m.channel))
+                    conns.iter().find(|c| {
+                        (is_player(c) || c.kind == "audio")
+                            && c.channels.iter().any(|ch| ch.id == m.channel)
+                    })
                 })
                 .flatten();
             let prefix = m.obj_id.split_once(':').map(|(c, _)| c).unwrap_or_default();
@@ -1168,7 +1207,7 @@ pub fn send_preview(app: &App, d: &Doc, room: Option<String>) -> SendPreview {
                     plugin: true,
                     icon: conn.map(|c| c.icon.clone()).unwrap_or_default(),
                     ok: connected && conn.is_none_or(|c| c.running),
-                    default_channel: if by_player.is_some() {
+                    default_channel: if by_player.is_some() && !sound {
                         player.clone()
                     } else {
                         String::new()
@@ -1986,6 +2025,7 @@ mod tests {
                 vec![Op::AddStory {
                     after: None,
                     brk: false,
+                    seq: false,
                     slug: "GRÈVE".into(),
                     kind: String::new(),
                     presenter: String::new(),
@@ -2255,6 +2295,102 @@ mod tests {
     }
 
     #[test]
+    fn sequences_set_the_page_letter() {
+        let mut d = Doc::default();
+        let st = |id: &str| crate::model::Story {
+            id: id.into(),
+            ..Default::default()
+        };
+        d.stories = vec![
+            st("a1"),
+            crate::model::Story {
+                brk: true,
+                ..st("pause")
+            },
+            st("a2"),
+            crate::model::Story {
+                seq: true,
+                ..st("q1")
+            },
+            crate::model::Story {
+                jingle: true,
+                ..st("j")
+            },
+            st("b1"),
+            crate::model::Story {
+                prep: true,
+                ..st("prep")
+            },
+            crate::model::Story {
+                seq: true,
+                ..st("q2")
+            },
+            st("c1"),
+        ];
+        d.rundown.order = d.stories.iter().map(|s| s.id.clone()).collect();
+        let p = pages(&d);
+        let at = |id: &str| p.get(id).cloned().unwrap_or_default();
+        assert_eq!(
+            ["a1", "pause", "a2", "q1", "j", "b1", "prep", "q2", "c1"].map(at),
+            ["A01", "", "A02", "B", "", "B01", "", "C", "C01"]
+        );
+        // Une séquence en tête prend A.
+        d.rundown.order.retain(|x| x != "a1" && x != "a2");
+        let p = pages(&d);
+        assert_eq!(
+            (p["q1"].as_str(), p["b1"].as_str(), p["q2"].as_str()),
+            ("A", "A01", "B")
+        );
+    }
+
+    #[test]
+    fn a_jingle_goes_to_a_player_and_a_sequence_never_leaves() {
+        let mut d = Doc::default();
+        d.rundown.id = "R".into();
+        let jingle = |id: &str, kind: &str| crate::model::Story {
+            id: id.into(),
+            jingle: true,
+            blocks: vec![crate::model::Block {
+                id: format!("b{id}"),
+                kind: "mos".into(),
+                mos: Some(proto::MosItem {
+                    mos_id: "strata.mos".into(),
+                    obj_id: format!("air:{id}"),
+                    kind: kind.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        d.stories = vec![
+            crate::model::Story {
+                id: "q".into(),
+                seq: true,
+                slug: "SPORT".into(),
+                ..Default::default()
+            },
+            jingle("v", "VIDEO"),
+            jingle("s", "AUDIO"),
+        ];
+        d.rundown.order = ["q", "v", "s"].map(String::from).to_vec();
+        let ch: [(String, String); 0] = [];
+        let (_, out) = ro_parts(&d, "strata.mos", Some(&ch), (Some("A"), Some("SON")), false);
+        let got: Vec<(&str, &str)> = out
+            .iter()
+            .flat_map(|s| {
+                s.items
+                    .iter()
+                    .map(move |i| (s.id.as_str(), i.item.channel.as_str()))
+            })
+            .collect();
+        assert_eq!(got, [("v", "A"), ("s", "SON")]);
+        // Sans lecteur de son : le lecteur vidéo.
+        let (_, out) = ro_parts(&d, "strata.mos", Some(&ch), (Some("A"), None), false);
+        assert_eq!(out[1].items[0].item.channel, "A");
+    }
+
+    #[test]
     fn the_core_gets_the_room_and_its_channels() {
         let mut d = Doc::default();
         d.rundown.id = "R".into();
@@ -2365,6 +2501,7 @@ mod tests {
                 Op::AddStory {
                     after: None,
                     brk: false,
+                    seq: false,
                     slug: "GREVE".into(),
                     kind: String::new(),
                     presenter: String::new(),
@@ -2390,6 +2527,7 @@ mod tests {
                     source: String::new(),
                     channel: String::new(),
                     end: "LOOP".into(),
+                    audio: None,
                 },
                 "a",
             )
@@ -2442,6 +2580,7 @@ mod tests {
                 Op::AddStory {
                     after: None,
                     brk: false,
+                    seq: false,
                     slug: "CRUES".into(),
                     kind: String::new(),
                     presenter: String::new(),
@@ -2480,6 +2619,7 @@ mod tests {
                     source: String::new(),
                     channel: String::new(),
                     end: String::new(),
+                    audio: None,
                 },
                 "a",
             )
@@ -2535,6 +2675,7 @@ mod tests {
                 source: String::new(),
                 channel: String::new(),
                 end: String::new(),
+                audio: None,
             },
             "a",
         )
@@ -2783,7 +2924,7 @@ mod tests {
             ),
             crate::model::Story {
                 id: "p".into(),
-                brk: true,
+                seq: true,
                 ..Default::default()
             },
             story(
@@ -3015,6 +3156,7 @@ mod tests {
         let add = |slug: &str| Op::AddStory {
             after: None,
             brk: false,
+            seq: false,
             slug: slug.into(),
             kind: String::new(),
             presenter: String::new(),

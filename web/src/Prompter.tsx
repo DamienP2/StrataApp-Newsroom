@@ -157,7 +157,7 @@ export function Prompter({ screen }: { screen?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const live = stories.filter(onAir);
+  const live = stories.filter((s) => onAir(s) && !s.jingle);
   const pg = pages(stories);
   const act = (f: () => void) => {
     lead.current = true;

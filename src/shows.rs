@@ -1,6 +1,6 @@
 //! Les émissions : ce qui revient d'une édition à l'autre (nom, logo, horaire, jours, régie,
-//! présentateurs, trame de conducteur, modèles Graphics, lecteurs vidéo). Un conducteur créé pour
-//! une émission en reprend tout.
+//! présentateurs, trame de conducteur, modèles Graphics, lecteurs vidéo, jingles). Un conducteur
+//! créé pour une émission en reprend tout.
 //!
 //! - `GET /api/shows` : toutes, par horaire ;
 //! - `POST /api/shows`, `PUT /api/shows/{id}`, `DELETE /api/shows/{id}` (droit `newsroom.manage`) ;
@@ -51,8 +51,27 @@ pub struct Show {
     /// (une émission d'avant) : ce que chaque conducteur avait gardé.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gfx_pages: Option<bool>,
+    /// Ses jingles (vidéos et sons), proposés dans ses conducteurs.
+    pub jingles: Vec<ShowJingle>,
     pub updated: u64,
 }
+
+/// Un jingle d'une émission : une vidéo ou un son, l'`<item>` qu'il devient dans un conducteur.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShowJingle {
+    pub id: String,
+    /// `VIDEO` ou `AUDIO`.
+    pub kind: String,
+    pub slug: String,
+    pub xml: String,
+    /// Sa durée (s), tirée de l'élément.
+    pub secs: u32,
+}
+
+/// Les jingles d'une émission au plus, et la taille de chacun.
+const MAX_JINGLES: usize = 60;
+const MAX_JINGLE_XML: usize = 20_000;
 
 impl Show {
     fn clean(&mut self) -> Result<(), String> {
@@ -87,6 +106,40 @@ impl Show {
         list(&mut self.graphics, 200);
         list(&mut self.players, 40);
         list(&mut self.chiefs, 20);
+        let mut jingles = Vec::new();
+        for mut j in std::mem::take(&mut self.jingles) {
+            j.kind = j.kind.trim().to_ascii_uppercase();
+            if (j.kind != "VIDEO" && j.kind != "AUDIO") || j.xml.len() > MAX_JINGLE_XML {
+                continue;
+            }
+            let Ok(item) = crate::mos::proto::parse_item(&j.xml) else {
+                continue;
+            };
+            if item.obj_id.is_empty() || jingles.len() >= MAX_JINGLES {
+                continue;
+            }
+            j.slug = cut(
+                if j.slug.trim().is_empty() {
+                    &item.slug
+                } else {
+                    &j.slug
+                },
+                200,
+            );
+            let len = if item.ed_dur > 0 {
+                item.ed_dur
+            } else {
+                item.dur
+            };
+            let tb = u64::from(item.tb.max(1));
+            j.secs = u32::try_from((len + tb / 2) / tb).unwrap_or(0);
+            if j.id.trim().is_empty() || jingles.iter().any(|x: &ShowJingle| x.id == j.id) {
+                j.id = new_id("j");
+            }
+            j.id = cut(&j.id, 40);
+            jingles.push(j);
+        }
+        self.jingles = jingles;
         Ok(())
     }
 }
@@ -233,6 +286,39 @@ async fn remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_jingles_of_a_show() {
+        let j = |id: &str, kind: &str, xml: &str| ShowJingle {
+            id: id.into(),
+            kind: kind.into(),
+            xml: xml.into(),
+            ..ShowJingle::default()
+        };
+        let ok = "<item><itemSlug>Générique</itemSlug><objID>air:gen</objID><mosID>strata.mos</mosID><objDur>250</objDur><objTB>25</objTB></item>";
+        let mut s = Show {
+            name: "JT".into(),
+            jingles: vec![
+                j("x", "video", ok),
+                j("x", "AUDIO", ok),
+                j("", "CG", ok),
+                j("", "VIDEO", "<item><objID></objID></item>"),
+                j("", "VIDEO", "pas du XML"),
+            ],
+            ..Show::default()
+        };
+        s.clean().unwrap();
+        assert_eq!(s.jingles.len(), 2);
+        assert_eq!(
+            (
+                s.jingles[0].kind.as_str(),
+                s.jingles[0].slug.as_str(),
+                s.jingles[0].secs
+            ),
+            ("VIDEO", "Générique", 10)
+        );
+        assert_ne!(s.jingles[0].id, s.jingles[1].id);
+    }
 
     #[test]
     fn shows() {

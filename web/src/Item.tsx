@@ -4,14 +4,14 @@
 // source d'un direct) ; à droite sa durée et son état, puis Modifier et Retirer.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Box, ChevronDown, ExternalLink, File, Film, Pencil, Play, Plus, Trash2, Video } from 'lucide-react';
+import { Box, ChevronDown, ExternalLink, File, Film, Pencil, Play, Plus, Trash2, Video, Volume2, VolumeX } from 'lucide-react';
 import { openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { EL, GraphicTest, editElement, players, usePeaks } from './Elements';
 import { VideoEditor } from './Editor';
 import { send, useLive, type Block, type ElementKind, type MosItem, type Story } from './live';
 import { loadSources, mediaUrl, SourceThumb, useSources } from './Media';
-import { AIR_ENDS, airEnd, channelName, deviceName, editItem, editItemXml, elKind, extractUrl, gfxTiming, graphic, graphicPreview, itemXml, pluginFor, srcOf, SRC_LABEL, useMos, withField } from './mos';
+import { AIR_ENDS, airAudio, airEnd, channelName, deviceName, editItem, editItemXml, elKind, extractUrl, gfxTiming, graphic, graphicPreview, itemXml, pluginFor, srcOf, SRC_LABEL, useMos, withField } from './mos';
 import { itemState } from './parts';
 import { pluginIcon } from './Plugins';
 import { DurPick } from './Pop';
@@ -21,7 +21,7 @@ import { fmt, mosSecs } from './time';
 export const kindOf = (m: MosItem) => elKind(m.objId, m.kind) || (m.proxy ? 'VIDEO' : '');
 
 /** Le fichier d'un élément : la fin de son objet (`livecut:REDON.mxf` → `REDON.mxf`). */
-const fileName = (m: MosItem) => (m.objId.includes(':') ? m.objId.slice(m.objId.indexOf(':') + 1) : m.objId).split('/').pop() || m.objId;
+export const fileName = (m: MosItem) => (m.objId.includes(':') ? m.objId.slice(m.objId.indexOf(':') + 1) : m.objId).split('/').pop() || m.objId;
 
 /** Un champ d'une ligne envoyé à la sortie (Entrée ou clic ailleurs) ; Échap l'annule. */
 export function Inline({ value, onCommit, placeholder, className, readOnly, title }: { value: string; onCommit: (v: string) => void; placeholder?: string; className?: string; readOnly?: boolean; title?: string }) {
@@ -51,7 +51,7 @@ export function Inline({ value, onCommit, placeholder, className, readOnly, titl
 }
 
 /** Une liste à choisir (lecteur, source) : un bouton qui ouvre le menu. */
-function Pick({ value, label, title, options, onPick, disabled }: { value: string; label: string; title: string; options: { value: string; label: string }[]; onPick: (v: string) => void; disabled?: boolean }) {
+export function Pick({ value, label, title, options, onPick, disabled }: { value: string; label: string; title: string; options: { value: string; label: string }[]; onPick: (v: string) => void; disabled?: boolean }) {
   return (
     <button
       type="button"
@@ -72,8 +72,17 @@ function Pick({ value, label, title, options, onPick, disabled }: { value: strin
   );
 }
 
+/** Lue avec son son ou sans. */
+export function Snd({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return (
+    <button type="button" className={`snd-t${on ? ' on' : ''}`} title={on ? t('Sound') : t('Without sound')} disabled={disabled} onClick={() => onChange(!on)}>
+      {on ? <Volume2 size={13} /> : <VolumeX size={13} />}
+    </button>
+  );
+}
+
 /** La fin d'une vidéo dans Air : les cinq modes, celui choisi allumé. */
-function Ends({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
+export function Ends({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
   return (
     <span className="nr-ams" title={t('End')}>
       {AIR_ENDS.map((x) => (
@@ -195,8 +204,8 @@ export function ItemBlock({ s, b, write }: { s: Story; b: Block; write: boolean 
   const edit = write ? (video ? () => setEditing(true) : todo || direct || own ? () => editElement(s.id, b) : plugin ? () => editItem(s.id, b) : undefined) : undefined;
   const remove = () => setAsking(true);
   // Sans appareil (à fournir, direct) : son titre, sa durée, sa source, son lecteur et sa fin.
-  const setEl = (c: { slug?: string; secs?: number; source?: string; channel?: string; end?: string }) =>
-    void send([{ op: 'setElement', story: s.id, block: b.id, slug: c.slug ?? m.slug, secs: c.secs ?? secs, source: c.source ?? m.source ?? '', channel: c.channel ?? m.channel, end: c.end ?? airEnd(m.metadata) }]);
+  const setEl = (c: { slug?: string; secs?: number; source?: string; channel?: string; end?: string; audio?: boolean }) =>
+    void send([{ op: 'setElement', story: s.id, block: b.id, slug: c.slug ?? m.slug, secs: c.secs ?? secs, source: c.source ?? m.source ?? '', channel: c.channel ?? m.channel, end: c.end ?? airEnd(m.metadata), audio: c.audio ?? airAudio(m.metadata) }]);
   // D'un appareil : son `<item>` changé, renvoyé (titre, lecteur, fin, champs, tenue).
   const setItem = (xml: string) => void send([{ op: 'replaceMos', story: s.id, block: b.id, xml, kind: k || undefined }]);
   const setTitle = (v: string) => (m.mosId ? setItem(editItemXml(itemXml(b), { slug: v.trim() })) : setEl({ slug: v.trim() }));
@@ -304,11 +313,12 @@ export function ItemBlock({ s, b, write }: { s: Story; b: Block; write: boolean 
     const chans = players();
     const channel = m.channel || chans[0]?.value || '';
     const end = airEnd(m.metadata) || (todo ? 'NEXT' : 'CUE');
-    const set = (c: { channel?: string; end?: string }) =>
-      todo ? setEl({ channel: c.channel ?? m.channel, end: c.end ?? end }) : setItem(editItemXml(itemXml(b), { channel: c.channel ?? channel, end: c.end ?? end }));
+    const set = (c: { channel?: string; end?: string; audio?: boolean }) =>
+      todo ? setEl({ channel: c.channel ?? m.channel, end: c.end ?? end, audio: c.audio }) : setItem(editItemXml(itemXml(b), { channel: c.channel ?? channel, end: c.end ?? end, audio: c.audio }));
     ctl = (
       <>
         {chans.length > 0 && <Pick value={channel} label={chans.find((c) => c.value === channel)?.label ?? channelName(channel)} title={t('Player')} options={chans} disabled={!write} onPick={(v) => set({ channel: v })} />}
+        <Snd on={airAudio(m.metadata)} disabled={!write} onChange={(v) => set({ audio: v })} />
         <Ends value={end} disabled={!write} onChange={(v) => set({ end: v })} />
       </>
     );
@@ -356,6 +366,11 @@ export function ItemBlock({ s, b, write }: { s: Story; b: Block; write: boolean 
         {!todo && (
           <span className="k">
             <Icon size={11} />
+          </span>
+        )}
+        {k === 'VIDEO' && !airAudio(m.metadata) && (
+          <span className="mut" title={t('Without sound')}>
+            <VolumeX size={11} />
           </span>
         )}
       </span>

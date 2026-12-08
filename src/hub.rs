@@ -853,6 +853,7 @@ mod tests {
         let add = Op::AddStory {
             after: None,
             brk: false,
+            seq: false,
             slug: "GRÈVE".into(),
             kind: "SUJET".into(),
             presenter: String::new(),
@@ -1001,6 +1002,7 @@ mod tests {
                 vec![Op::AddStory {
                     after: None,
                     brk: false,
+                    seq: false,
                     slug: "GRÈVE".into(),
                     kind: String::new(),
                     presenter: String::new(),

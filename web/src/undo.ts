@@ -4,7 +4,7 @@
 // champ garde l'annulation du navigateur.
 import { t, toast } from '@strata/ui';
 import { send, setRecorder, useLive, type Op, type Rundown, type Story } from './live';
-import { airEnd, itemXml } from './mos';
+import { airAudio, airEnd, itemXml } from './mos';
 
 interface State {
   rd: Rundown;
@@ -49,7 +49,8 @@ function inverse(op: Op, st: State, created: () => string | undefined): Op[] | n
       if ('assignee' in f || 'crew' in f) back.crew = s.crew ?? [];
       return [{ op: 'patchStory', id: op.id, fields: back }];
     }
-    case 'addStory': {
+    case 'addStory':
+    case 'addJingle': {
       const id = created();
       return id ? [{ op: 'deleteStory', id }] : null;
     }
@@ -84,7 +85,7 @@ function inverse(op: Op, st: State, created: () => string | undefined): Op[] | n
       const m = block(op.story, op.block)?.mos;
       if (!m) return null;
       const secs = m.tb ? Math.round(m.dur / m.tb) : 0;
-      return [{ op: 'setElement', story: op.story, block: op.block, slug: m.slug, secs, source: m.source ?? '', channel: m.channel, end: airEnd(m.metadata) }];
+      return [{ op: 'setElement', story: op.story, block: op.block, slug: m.slug, secs, source: m.source ?? '', channel: m.channel, end: airEnd(m.metadata), audio: airAudio(m.metadata) }];
     }
     case 'trimMos': {
       const m = block(op.story, op.block)?.mos;
@@ -117,7 +118,7 @@ function inverseAll(ops: Op[], st: State, created: string[]): Op[] | null {
   const ids = [...created];
   const out: Op[][] = [];
   for (const op of ops) {
-    const inv = inverse(op, st, () => (['addStory', 'addBlock', 'addMos', 'addElement'].includes(op.op) ? ids.shift() : undefined));
+    const inv = inverse(op, st, () => (['addStory', 'addJingle', 'addBlock', 'addMos', 'addElement'].includes(op.op) ? ids.shift() : undefined));
     if (inv) out.push(inv);
   }
   return out.length ? out.reverse().flat() : null;

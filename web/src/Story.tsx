@@ -10,6 +10,8 @@ import { EL } from './Elements';
 import { ItemBlock } from './Item';
 import { isItem, openPlugin, useMos } from './mos';
 import { ownPlugins, pluginIcon } from './Plugins';
+import { JinglePanel } from './Jingle';
+import { Pop } from './Pop';
 import { Avatar } from './parts';
 import { HistoryDialog } from './History';
 import { StoryHead } from './StoryHead';
@@ -136,17 +138,25 @@ function groups(blocks: Block[]): Block[][] {
 /** Les places à fournir qu'on ajoute sous le texte. */
 const ADD: ElementKind[] = ['VIDEO', 'CG', 'AUDIO', 'LIVE'];
 
-/** Une place à fournir à la fin du sujet, son titre prêt à écrire. */
-async function addPlace(story: string, kind: ElementKind) {
-  const r = await send([{ op: 'addElement', story, after: null, kind, slug: '', secs: 0 }]);
-  const id = r?.created[0];
-  if (!id) return;
-  // Elle arrive avec le changement : son titre prend la main dès qu'elle est là.
-  for (let i = 0; i < 40; i++) {
-    const el = document.querySelector<HTMLInputElement>(`[data-blk="${id}"] .lbl`);
+/** Ce qu'on vient d'ajouter prend la main dès qu'il est là (`sel` : où, dans le morceau). */
+async function focusNew(id: string | undefined, sel: string) {
+  for (let i = 0; id && i < 40; i++) {
+    const el = document.querySelector<HTMLElement>(`[data-blk="${id}"] ${sel}`);
     if (el) return el.focus();
     await new Promise((ok) => setTimeout(ok, 25));
   }
+}
+
+/** Un texte (après `after`, sinon à la fin du sujet), prêt à écrire. */
+async function addText(story: string, after: string | null = null) {
+  const r = await send([{ op: 'addBlock', story, after }]);
+  await focusNew(r?.created[0], 'textarea');
+}
+
+/** Une place à fournir (après `after`, sinon à la fin du sujet), son titre prêt à écrire. */
+async function addPlace(story: string, kind: ElementKind, after: string | null = null) {
+  const r = await send([{ op: 'addElement', story, after, kind, slug: '', secs: 0 }]);
+  await focusNew(r?.created[0], '.lbl');
 }
 
 export function StoryView() {
@@ -159,9 +169,12 @@ export function StoryView() {
   /** Où va le morceau glissé : avant celui-ci (null : à la fin) ; undefined : rien de glissé. */
   const [moveAt, setMoveAt] = useState<string | null | undefined>(undefined);
   const [hist, setHist] = useState(false);
+  /** Le « + » ouvert entre deux morceaux (après celui-ci). */
+  const [ins, setIns] = useState<{ after: string; el: HTMLElement } | null>(null);
   const plugins = ownPlugins(useMos((x) => x.info?.plugins));
   useEffect(watchDirectory, []);
-  if (!sel || !story || story.brk)
+  if (story?.jingle) return <JinglePanel key={story.id} s={story} />;
+  if (!sel || !story || story.brk || story.seq)
     return (
       <section className="nr-story">
         <div className="nr-empty">
@@ -175,14 +188,37 @@ export function StoryView() {
   const here = people.filter((p) => p.story === s.id && p.id !== me?.user.id);
   const eds = [...new Map(here.map((p) => [p.id, p.name])).entries()];
   const writerOf = (b: Block) => here.find((p) => p.block === b.id);
-  const pluginMenu = (e: React.MouseEvent) => {
+  const pluginMenu = (e: { currentTarget: HTMLElement }, after?: string | null) => {
     const r = e.currentTarget.getBoundingClientRect();
     openContextMenu(
       { clientX: r.left, clientY: r.bottom + 4 },
       plugins.map((p) => {
         const Icon = pluginIcon(p.icon);
-        return { label: p.name, icon: <Icon size={14} />, onClick: () => openPlugin(p.id) };
+        return { label: p.name, icon: <Icon size={14} />, onClick: () => openPlugin(p.id, after) };
       }),
+    );
+  };
+  /** Ce qu'on met après `after` (le « + » entre deux morceaux). */
+  const insert = (after: string, k: 'TEXT' | ElementKind | 'PLUGINS', el: HTMLElement) => {
+    setIns(null);
+    if (k === 'TEXT') void addText(s.id, after);
+    else if (k === 'PLUGINS') pluginMenu({ currentTarget: el }, after);
+    else void addPlace(s.id, k, after);
+  };
+  const first = s.blocks[0]?.id;
+  /** Le « + » au-dessus d'un morceau (sauf le premier). */
+  const band = (id: string) => {
+    if (!write || id === first) return null;
+    const i = s.blocks.findIndex((b) => b.id === id);
+    const after = s.blocks[i - 1]?.id;
+    if (!after) return null;
+    return (
+      <div className={`nr-insz${ins?.after === after ? ' on' : ''}`}>
+        <span className="ln" />
+        <button type="button" className="ipl" title={t('Insert')} onClick={(e) => setIns({ after, el: e.currentTarget })}>
+          <Plus size={13} />
+        </button>
+      </div>
     );
   };
   return (
@@ -243,6 +279,7 @@ export function StoryView() {
               <div className="nr-items">
                 {g.map((b) => (
                   <Reorder key={b.id} id={b.id} write={write} at={moveAt === b.id}>
+                    {band(b.id)}
                     <ItemBlock s={s} b={b} write={write} />
                   </Reorder>
                 ))}
@@ -250,29 +287,53 @@ export function StoryView() {
             </div>
           ) : (
             <Reorder key={g[0].id} id={g[0].id} write={write} at={moveAt === g[0].id}>
+              {band(g[0].id)}
               <BlockRow s={s} b={g[0]} writer={writerOf(g[0])} rate={rate} write={write} />
             </Reorder>
           ),
         )}
-        {write && (
-          <div className={`nr-add${moveAt === null ? ' at' : ''}`}>
-            <button type="button" className="st-btn small ghost" onClick={() => void send([{ op: 'addBlock', story: s.id }])}>
-              <Plus size={13} /> {t('Text')}
-            </button>
-            {ADD.map((k) => {
-              const E = EL[k];
-              return (
-                <button key={k} type="button" className={`st-btn small ghost k-${k}`} onClick={() => void addPlace(s.id, k)}>
-                  <E.Icon size={13} /> {t(E.label)}
-                </button>
-              );
-            })}
-            <button type="button" className="st-icon-btn ghost" title={t('Plugins')} disabled={!plugins.length} onClick={pluginMenu}>
-              <Ellipsis size={15} />
-            </button>
-          </div>
-        )}
+        <div className={`nr-end${moveAt === null ? ' at' : ''}`} />
       </div>
+      {write && (
+        <div className="nr-addbar">
+          <button type="button" className="st-btn small ghost" onClick={() => void addText(s.id)}>
+            <Plus size={13} /> {t('Text')}
+          </button>
+          {ADD.map((k) => {
+            const E = EL[k];
+            return (
+              <button key={k} type="button" className={`st-btn small ghost k-${k}`} onClick={() => void addPlace(s.id, k)}>
+                <E.Icon size={13} /> {t(E.label)}
+              </button>
+            );
+          })}
+          <button type="button" className="st-icon-btn ghost" title={t('Plugins')} disabled={!plugins.length} onClick={(e) => pluginMenu(e)}>
+            <Ellipsis size={15} />
+          </button>
+        </div>
+      )}
+      {ins && (
+        <Pop anchor={ins.el} width={176} gap={4} className="insm" onClose={() => setIns(null)}>
+          <button type="button" className="it" onClick={(e) => insert(ins.after, 'TEXT', e.currentTarget)}>
+            <Plus size={14} />
+            <span className="nm">{t('Text')}</span>
+          </button>
+          {ADD.map((k) => {
+            const E = EL[k];
+            return (
+              <button key={k} type="button" className={`it k-${k}`} onClick={(e) => insert(ins.after, k, e.currentTarget)}>
+                <E.Icon size={14} />
+                <span className="nm">{t(E.label)}</span>
+              </button>
+            );
+          })}
+          <div className="sp" />
+          <button type="button" className="it" disabled={!plugins.length} onClick={() => insert(ins.after, 'PLUGINS', ins.el)}>
+            <Ellipsis size={14} />
+            <span className="nm">{t('Plugins')}</span>
+          </button>
+        </Pop>
+      )}
       {hist && <HistoryDialog story={s.id} title={s.slug || t('Untitled')} onClose={() => setHist(false)} />}
     </section>
   );

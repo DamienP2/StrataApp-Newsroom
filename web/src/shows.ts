@@ -20,6 +20,17 @@ export interface Show {
   chiefs?: string[];
   /** Une playlist Graphics par page (sinon une seule). */
   gfxPages?: boolean;
+  /** Ses jingles, proposés dans ses conducteurs. */
+  jingles?: ShowJingle[];
+}
+
+/** Un jingle d'une émission : une vidéo ou un son (son `<item>`), sa durée (s). */
+export interface ShowJingle {
+  id: string;
+  kind: 'VIDEO' | 'AUDIO';
+  slug: string;
+  xml: string;
+  secs: number;
 }
 
 export const useShows = create<{ list: Show[] }>(() => ({ list: [] }));

@@ -70,7 +70,7 @@ export function MediaList({ stories, onClose }: { stories: Story[]; onClose: () 
   const [signal, setSignal] = useState<Record<string, boolean>>({});
   useEffect(loadSources, []);
   const rows = stories
-    .filter((s) => !s.brk)
+    .filter((s) => !s.brk && !s.seq)
     .flatMap((s, i) => (s.blocks ?? []).filter((b) => b.kind === 'mos' && b.mos && elKind(b.mos.objId, b.mos.kind) === kind).map((b) => ({ s, b, n: i + 1 })));
   return (
     <Modal title={t('Media')} icon={<Film size={16} />} wide onClose={onClose}>

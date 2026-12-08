@@ -58,7 +58,7 @@ pub struct Air {
     pub since: u64,
 }
 
-/// Un sujet, ou une pause (`brk`) qui sépare les parties du conducteur.
+/// Un sujet, une pause (`brk`), une séquence (`seq`) ou un jingle (`jingle`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Story {
@@ -77,6 +77,12 @@ pub struct Story {
     pub float: bool,
     /// Une pause : seul `slug` compte.
     pub brk: bool,
+    /// Une séquence : un bandeau qui ouvre une partie (une lettre de page) ; seul `slug` compte,
+    /// hors minutage, jamais aux appareils MOS.
+    pub seq: bool,
+    /// Un jingle : une vidéo ou un son (son seul morceau, un élément MOS), compté dans le minutage
+    /// (`plan` : la durée du fichier) et joué comme une vidéo.
+    pub jingle: bool,
     /// En préparation : sous l'ordre de passage, ni minuté, ni à l'antenne, ni aux appareils MOS.
     pub prep: bool,
     /// Ceux qui font le sujet, « A, B » (tiré de `crew`).
@@ -172,9 +178,32 @@ impl Story {
             .join(", ");
     }
 
-    /// Compté dans le minutage et à l'antenne : ni pause, ni hors minutage, ni en préparation.
+    /// Compté dans le minutage et à l'antenne : ni pause, ni séquence, ni hors minutage, ni en
+    /// préparation.
     pub fn timed(&self) -> bool {
-        !self.brk && !self.float && !self.prep
+        !self.brk && !self.seq && !self.float && !self.prep
+    }
+
+    /// Une ligne qui n'est qu'un bandeau (pause, séquence) : ni texte ni élément.
+    pub fn bare(&self) -> bool {
+        self.brk || self.seq
+    }
+
+    /// Un jingle : sa durée prévue est celle de son fichier.
+    fn sync_jingle(&mut self) {
+        if !self.jingle {
+            return;
+        }
+        if let Some(m) = self.blocks.iter().find_map(|b| b.mos.as_ref()) {
+            let len = if m.ed_dur > 0 { m.ed_dur } else { m.dur };
+            let tb = u64::from(m.tb.max(1));
+            self.plan = u32::try_from((len + tb / 2) / tb)
+                .unwrap_or(u32::MAX)
+                .min(24 * 3600);
+            if self.slug.trim().is_empty() {
+                self.slug = cut(m.slug.trim(), MAX_SLUG);
+            }
+        }
     }
 }
 
@@ -220,6 +249,9 @@ pub enum Op {
         after: Option<String>,
         #[serde(default)]
         brk: bool,
+        /// Une séquence (comme une pause : seul le titre compte).
+        #[serde(default)]
+        seq: bool,
         #[serde(default)]
         slug: String,
         #[serde(default)]
@@ -238,6 +270,20 @@ pub enum Op {
         /// En préparation (un sujet ajouté dans cette section ; pas une pause).
         #[serde(default)]
         prep: bool,
+    },
+    /// Un jingle (l'`<item>` d'une vidéo ou d'un son) après `after`, ou à la fin.
+    AddJingle {
+        #[serde(default)]
+        after: Option<String>,
+        xml: String,
+        /// `VIDEO` ou `AUDIO`.
+        kind: String,
+        /// Son lecteur (vide : celui de l'objet, sinon le premier de la régie).
+        #[serde(default)]
+        channel: String,
+        /// Sa fin dans Air (vide : NEXT).
+        #[serde(default)]
+        end: String,
     },
     PatchStory {
         id: String,
@@ -323,6 +369,9 @@ pub enum Op {
         /// La fin d'une vidéo dans Air (`NEXT`, `LOOP`, `CUE`, `STOP`, `HOLD`), gardée aussi.
         #[serde(default)]
         end: String,
+        /// Une vidéo lue avec son son (sans valeur : avec).
+        #[serde(default)]
+        audio: Option<bool>,
     },
     /// Le titre et la durée d'un élément à fournir.
     SetElement {
@@ -338,6 +387,9 @@ pub enum Op {
         channel: String,
         #[serde(default)]
         end: String,
+        /// Avec son son (sans valeur : inchangé).
+        #[serde(default)]
+        audio: Option<bool>,
     },
     /// Les points d'entrée et de durée d'un élément (à sa base de temps ; 0 : l'objet entier).
     TrimMos {
@@ -413,6 +465,7 @@ impl Op {
     pub fn need(&self) -> Need {
         match self {
             Op::AddStory { .. }
+            | Op::AddJingle { .. }
             | Op::DeleteStory { .. }
             | Op::RestoreStory { .. }
             | Op::MoveStory { .. }
@@ -559,7 +612,7 @@ impl Doc {
     pub fn unvalidated(&self) -> usize {
         self.ordered()
             .into_iter()
-            .filter(|s| !s.brk && !s.prep && s.status != "ok")
+            .filter(|s| !s.bare() && !s.jingle && !s.prep && s.status != "ok")
             .count()
     }
 
@@ -595,6 +648,21 @@ impl Doc {
         self.rundown.order.insert(at, id.to_string());
     }
 
+    /// Une nouvelle ligne après `after` (avant celle qui la suit), ou à la fin.
+    fn insert_after(&mut self, s: Story, after: Option<&str>) -> String {
+        let id = s.id.clone();
+        let before = after.and_then(|a| {
+            let o = &self.rundown.order;
+            o.iter()
+                .position(|x| x == a)
+                .and_then(|i| o.get(i + 1))
+                .cloned()
+        });
+        self.stories.push(s);
+        self.place(&id, before.as_deref());
+        id
+    }
+
     /// Applique un changement fait par `by` (nom montré).
     pub fn apply(&mut self, op: Op, by: &str) -> Result<Change, String> {
         let now = crate::now_ms();
@@ -607,6 +675,7 @@ impl Doc {
             Op::AddStory {
                 after,
                 brk,
+                seq,
                 slug,
                 kind,
                 presenter,
@@ -620,6 +689,7 @@ impl Doc {
                     return Err("too many stories in this rundown".into());
                 }
                 let id = new_id("s");
+                let seq = seq && !brk;
                 let mut s = Story {
                     id: id.clone(),
                     rundown: self.rundown.id.clone(),
@@ -636,7 +706,8 @@ impl Doc {
                     plan: plan.min(24 * 3600),
                     status: "draft".into(),
                     brk,
-                    prep: prep && !brk,
+                    seq,
+                    prep: prep && !brk && !seq,
                     ..Story::default()
                 };
                 s.on_air = clean_people(on_air);
@@ -649,7 +720,7 @@ impl Doc {
                     });
                 }
                 s.derive_people();
-                if brk {
+                if s.bare() {
                     s.kind.clear();
                     s.presenter.clear();
                     s.on_air.clear();
@@ -665,17 +736,55 @@ impl Doc {
                     });
                 }
                 touch(&mut s);
-                // Après `after` : avant celui qui le suit.
-                let before = after.as_deref().and_then(|a| {
-                    let o = &self.rundown.order;
-                    o.iter()
-                        .position(|x| x == a)
-                        .and_then(|i| o.get(i + 1))
-                        .cloned()
-                });
-                let at_end = after.is_none() || before.is_none();
-                self.stories.push(s);
-                self.place(&id, if at_end { None } else { before.as_deref() });
+                self.insert_after(s, after.as_deref());
+                ch.rundown = true;
+                ch.stories.push(id.clone());
+                ch.created = Some(id);
+            }
+            Op::AddJingle {
+                after,
+                xml,
+                kind,
+                channel,
+                end,
+            } => {
+                if self.stories.len() >= MAX_STORIES {
+                    return Err("too many stories in this rundown".into());
+                }
+                let kind = kind.trim().to_ascii_uppercase();
+                if kind != "VIDEO" && kind != "AUDIO" {
+                    return Err("a jingle is a video or a sound".into());
+                }
+                let mut item = parse_item(&cut(&xml, MAX_TEXT))?;
+                item.kind = kind;
+                item.status.clear();
+                if !channel.trim().is_empty() {
+                    item.channel = cut(channel.trim(), 120);
+                }
+                let end = if end.trim().is_empty() && air_end(&item).is_empty() {
+                    "NEXT"
+                } else {
+                    end.as_str()
+                };
+                set_air(&mut item, end, None);
+                let id = new_id("s");
+                let mut s = Story {
+                    id: id.clone(),
+                    rundown: self.rundown.id.clone(),
+                    slug: cut(item.slug.trim(), MAX_SLUG),
+                    status: "ok".into(),
+                    jingle: true,
+                    blocks: vec![Block {
+                        id: new_id("b"),
+                        kind: "mos".into(),
+                        mos: Some(item),
+                        ..Block::default()
+                    }],
+                    ..Story::default()
+                };
+                s.sync_jingle();
+                touch(&mut s);
+                self.insert_after(s, after.as_deref());
                 ch.rundown = true;
                 ch.stories.push(id.clone());
                 ch.created = Some(id);
@@ -725,10 +834,10 @@ impl Doc {
                 if let Some(v) = fields.crew {
                     s.crew = clean_people(v);
                 }
-                if !s.brk {
+                if !s.bare() {
                     s.derive_people();
                 }
-                if let Some(v) = fields.plan {
+                if let Some(v) = fields.plan.filter(|_| !s.jingle) {
                     s.plan = v.min(24 * 3600);
                 }
                 if let Some(v) = fields.status {
@@ -741,7 +850,7 @@ impl Doc {
                     s.float = v;
                 }
                 if let Some(v) = fields.prep {
-                    s.prep = v && !s.brk;
+                    s.prep = v && !s.bare() && !s.jingle;
                 }
                 if let Some(v) = fields.hold {
                     s.hold = Some(v);
@@ -784,7 +893,7 @@ impl Doc {
                 text,
             } => {
                 let s = self.story_mut(&story)?;
-                if s.brk {
+                if s.bare() || s.jingle {
                     return Err("a break has no text".into());
                 }
                 if s.blocks.len() >= MAX_BLOCKS {
@@ -829,6 +938,9 @@ impl Doc {
             }
             Op::DeleteBlock { story, block } => {
                 let s = self.story_mut(&story)?;
+                if s.jingle {
+                    return Err("a jingle keeps its file".into());
+                }
                 let n = s.blocks.len();
                 s.blocks.retain(|b| b.id != block);
                 if s.blocks.len() == n {
@@ -843,7 +955,7 @@ impl Doc {
                 before,
             } => {
                 let s = self.story_mut(&story)?;
-                if s.brk {
+                if s.bare() || s.jingle {
                     return Err("a break has no text".into());
                 }
                 if s.blocks.len() >= MAX_BLOCKS {
@@ -887,6 +999,15 @@ impl Doc {
                 story.on_air = clean_people(std::mem::take(&mut story.on_air));
                 story.crew = clean_people(std::mem::take(&mut story.crew));
                 story.migrate_people();
+                story.seq = story.seq && !story.brk;
+                story.jingle = story.jingle && !story.bare();
+                if story.bare() || story.jingle {
+                    story.prep = false;
+                }
+                if story.bare() {
+                    story.blocks.clear();
+                }
+                story.sync_jingle();
                 touch(&mut story);
                 let id = story.id.clone();
                 self.stories.push(story);
@@ -922,7 +1043,7 @@ impl Doc {
                 let mut item = parse_item(&cut(&xml, MAX_TEXT))?;
                 set_kind(&mut item, &kind);
                 let s = self.story_mut(&story)?;
-                if s.brk {
+                if s.bare() || s.jingle {
                     return Err("a break has no items".into());
                 }
                 if s.blocks.len() >= MAX_BLOCKS {
@@ -952,12 +1073,13 @@ impl Doc {
                 source,
                 channel,
                 end,
+                audio,
             } => {
                 if !ELEMENTS.contains(&kind.as_str()) {
                     return Err("unknown element".into());
                 }
                 let s = self.story_mut(&story)?;
-                if s.brk {
+                if s.bare() || s.jingle {
                     return Err("a break has no items".into());
                 }
                 if s.blocks.len() >= MAX_BLOCKS {
@@ -983,7 +1105,7 @@ impl Doc {
                     ..Block::default()
                 };
                 if let Some(m) = b.mos.as_mut() {
-                    set_end(m, &end);
+                    set_air(m, &end, audio);
                 }
                 let at = after
                     .and_then(|a| s.blocks.iter().position(|x| x.id == a))
@@ -1002,6 +1124,7 @@ impl Doc {
                 source,
                 channel,
                 end,
+                audio,
             } => {
                 let s = self.story_mut(&story)?;
                 let m = s
@@ -1020,7 +1143,7 @@ impl Doc {
                     String::new()
                 };
                 m.channel = cut(channel.trim(), 120);
-                set_end(m, &end);
+                set_air(m, &end, audio);
                 touch(s);
                 ch.stories.push(story);
             }
@@ -1049,6 +1172,7 @@ impl Doc {
                 }
                 m.ed_start = a;
                 m.ed_dur = d;
+                s.sync_jingle();
                 touch(s);
                 ch.stories.push(story);
             }
@@ -1099,6 +1223,7 @@ impl Doc {
                     }
                 }
                 b.mos = Some(item);
+                s.sync_jingle();
                 touch(s);
                 ch.stories.push(story);
             }
@@ -1208,7 +1333,7 @@ impl Doc {
                 ch.rundown = true;
             }
             Op::AirSet { story } => {
-                if self.story_mut(&story)?.brk {
+                if self.story_mut(&story)?.bare() {
                     return Err("a break does not go on air".into());
                 }
                 self.rundown.air = Some(Air { story, since: now });
@@ -1238,20 +1363,60 @@ fn set_kind(m: &mut MosItem, kind: &str) {
 
 pub const AIR_SCHEMA: &str = "urn:strata:air";
 
-/// La fin d'une vidéo dans Air (vide : aucune ; autre chose qu'un mode connu : ignoré).
-fn set_end(m: &mut MosItem, end: &str) {
-    let end = end.trim().to_ascii_uppercase();
-    if end.is_empty()
-        || m.kind != "VIDEO"
-        || !["NEXT", "LOOP", "CUE", "STOP", "HOLD"].contains(&end.as_str())
-    {
+/// Les fins d'un élément dans Air.
+pub const AIR_ENDS: [&str; 5] = ["NEXT", "LOOP", "CUE", "STOP", "HOLD"];
+
+/// Le texte d'une balise des métadonnées d'Air d'un élément (vide : aucune).
+fn air_tag(m: &MosItem, tag: &str) -> String {
+    m.metadata
+        .iter()
+        .find(|x| x.schema == AIR_SCHEMA)
+        .and_then(|x| {
+            let a = x.payload.find(&format!("<{tag}>"))? + tag.len() + 2;
+            let b = x.payload[a..].find(&format!("</{tag}>"))? + a;
+            Some(x.payload[a..b].trim().to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// La fin dans Air d'un élément (`<end>CUE</end>` ; vide : aucune).
+pub fn air_end(m: &MosItem) -> String {
+    air_tag(m, "end").to_ascii_uppercase()
+}
+
+/// Une vidéo lue avec son son (`<audio>false</audio>` : sans).
+pub fn air_audio(m: &MosItem) -> bool {
+    !air_tag(m, "audio").eq_ignore_ascii_case("false")
+}
+
+/// La fin d'une vidéo ou d'un son dans Air (vide ou inconnue : gardée) et son son (sans valeur :
+/// gardé), dans les métadonnées d'Air (`<end>CUE</end><audio>false</audio>`).
+fn set_air(m: &mut MosItem, end: &str, audio: Option<bool>) {
+    if m.kind != "VIDEO" && m.kind != "AUDIO" {
         return;
     }
+    let end = end.trim().to_ascii_uppercase();
+    let end = if AIR_ENDS.contains(&end.as_str()) {
+        end
+    } else {
+        air_end(m)
+    };
+    let audio = audio.unwrap_or_else(|| air_audio(m)) || m.kind != "VIDEO";
+    let mut payload = String::new();
+    if AIR_ENDS.contains(&end.as_str()) {
+        payload.push_str(&format!("<end>{end}</end>"));
+    }
+    if !audio {
+        payload.push_str("<audio>false</audio>");
+    }
     m.metadata.retain(|x| x.schema != AIR_SCHEMA);
+    if payload.is_empty() {
+        return;
+    }
     m.metadata.push(Metadata {
         scope: "PLAYLIST".into(),
         schema: AIR_SCHEMA.into(),
-        payload: format!("<end>{end}</end>"),
+        payload,
     });
 }
 
@@ -1275,6 +1440,7 @@ mod tests {
             Op::AddStory {
                 after: after.map(Into::into),
                 brk: false,
+                seq: false,
                 slug: slug.into(),
                 kind: String::new(),
                 presenter: String::new(),
@@ -1325,6 +1491,138 @@ mod tests {
         d.apply(Op::DeleteStory { id: a }, "a").unwrap();
         assert_eq!(slugs(&d), ["B", "C", "D"]);
         assert_eq!(d.rundown.rev, 7);
+    }
+
+    #[test]
+    fn sequences_and_jingles() {
+        let mut d = doc();
+        let a = add(&mut d, "A", None);
+        let q = d
+            .apply(
+                Op::AddStory {
+                    after: Some(a.clone()),
+                    brk: false,
+                    seq: true,
+                    slug: "SPORT".into(),
+                    kind: String::new(),
+                    presenter: String::new(),
+                    plan: 30,
+                    text: "texte".into(),
+                    on_air: Vec::new(),
+                    crew: Vec::new(),
+                    prep: true,
+                },
+                "a",
+            )
+            .unwrap()
+            .created
+            .unwrap();
+        let sq = d.story(&q).unwrap();
+        assert!(sq.seq && !sq.prep && !sq.timed() && sq.blocks.is_empty() && sq.plan == 0);
+        assert!(d
+            .apply(
+                Op::AddBlock {
+                    story: q.clone(),
+                    after: None,
+                    cam: String::new(),
+                    text: String::new(),
+                },
+                "a"
+            )
+            .is_err());
+        // Un jingle : un sujet validé, son seul élément, la durée de son fichier.
+        let xml = "<item><itemID>1</itemID><itemSlug>Générique</itemSlug><objID>air:gen</objID><mosID>strata.mos</mosID><objDur>250</objDur><objTB>25</objTB></item>";
+        let j = d
+            .apply(
+                Op::AddJingle {
+                    after: Some(q.clone()),
+                    xml: xml.into(),
+                    kind: "video".into(),
+                    channel: String::new(),
+                    end: String::new(),
+                },
+                "a",
+            )
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(slugs(&d), ["A", "SPORT", "Générique"]);
+        let js = d.story(&j).unwrap();
+        assert!(js.jingle && js.timed() && js.status == "ok");
+        assert_eq!((js.plan, js.blocks.len()), (10, 1));
+        let m = js.blocks[0].mos.as_ref().unwrap();
+        assert_eq!((air_end(m).as_str(), air_audio(m)), ("NEXT", true));
+        let jb = js.blocks[0].id.clone();
+        assert!(d
+            .apply(
+                Op::DeleteBlock {
+                    story: j.clone(),
+                    block: jb.clone()
+                },
+                "a"
+            )
+            .is_err());
+        assert!(d
+            .apply(
+                Op::AddBlock {
+                    story: j.clone(),
+                    after: None,
+                    cam: String::new(),
+                    text: String::new(),
+                },
+                "a"
+            )
+            .is_err());
+        assert!(d
+            .apply(
+                Op::AddJingle {
+                    after: None,
+                    xml: xml.into(),
+                    kind: "CG".into(),
+                    channel: String::new(),
+                    end: String::new(),
+                },
+                "a"
+            )
+            .is_err());
+        // Le prévu d'un jingle suit son fichier.
+        let patch: Op = serde_json::from_str(&format!(
+            r#"{{"op":"patchStory","id":"{j}","fields":{{"plan":99}}}}"#
+        ))
+        .unwrap();
+        d.apply(patch, "a").unwrap();
+        assert_eq!(d.story(&j).unwrap().plan, 10);
+        d.apply(
+            Op::TrimMos {
+                story: j.clone(),
+                block: jb,
+                ed_start: 0,
+                ed_dur: 125,
+            },
+            "a",
+        )
+        .unwrap();
+        assert_eq!(d.story(&j).unwrap().plan, 5);
+    }
+
+    #[test]
+    fn the_sound_of_a_video() {
+        let mut m = MosItem {
+            kind: "VIDEO".into(),
+            ..Default::default()
+        };
+        set_air(&mut m, "CUE", Some(false));
+        assert_eq!(m.metadata[0].payload, "<end>CUE</end><audio>false</audio>");
+        // La fin changée garde le son ; le son changé garde la fin.
+        set_air(&mut m, "LOOP", None);
+        assert_eq!((air_end(&m).as_str(), air_audio(&m)), ("LOOP", false));
+        set_air(&mut m, "", Some(true));
+        assert_eq!(m.metadata.len(), 1);
+        assert_eq!(m.metadata[0].payload, "<end>LOOP</end>");
+        // Un son garde toujours le sien.
+        m.kind = "AUDIO".into();
+        set_air(&mut m, "", Some(false));
+        assert!(air_audio(&m));
     }
 
     #[test]
@@ -1503,6 +1801,7 @@ mod tests {
             source: String::new(),
             channel: String::new(),
             end: "cue".into(),
+            audio: None,
         };
         assert!(d.apply(op("NOPE"), "a").is_err());
         let b = d.apply(op("VIDEO"), "a").unwrap().created.unwrap();
@@ -1525,6 +1824,7 @@ mod tests {
                 source: String::new(),
                 channel: String::new(),
                 end: "LOOP".into(),
+                audio: None,
             },
             "a",
         )
@@ -1638,6 +1938,7 @@ mod tests {
             Op::AddStory {
                 after: None,
                 brk: false,
+                seq: false,
                 slug: "A".into(),
                 kind: String::new(),
                 presenter: String::new(),

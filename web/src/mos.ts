@@ -72,6 +72,8 @@ interface MosState {
   plugin: string | null;
   /** L'élément rouvert dans un plugin. */
   editing: { story: string; block: string; plugin: string } | null;
+  /** Où va l'élément du plugin ouvert : après ce morceau (undefined : à la fin). */
+  at?: string | null;
 }
 
 export const useMos = create<MosState>(() => ({ info: null, plugin: null, editing: null }));
@@ -84,9 +86,9 @@ export async function loadMos() {
   }
 }
 
-/** Ouvre un plugin HTML5 (null : le ferme). */
-export function openPlugin(id: string | null) {
-  useMos.setState({ plugin: id, editing: null });
+/** Ouvre un plugin HTML5 (null : le ferme) ; ce qu'il envoie va après `at` (sinon à la fin). */
+export function openPlugin(id: string | null, at?: string | null) {
+  useMos.setState({ plugin: id, editing: null, at: id ? at : undefined });
 }
 
 export async function objects(device: string, q: string): Promise<MosObj[]> {
@@ -286,8 +288,8 @@ export async function putItem(xml: string, after?: string | null) {
     return;
   }
   const { sel, stories } = useLive.getState();
-  const open = stories.find((x) => x.id === sel && !x.brk);
-  await dropItem(xml, open?.id ?? null, after ?? null);
+  const open = stories.find((x) => x.id === sel && !x.brk && !x.seq && !x.jingle);
+  await dropItem(xml, open?.id ?? null, after ?? useMos.getState().at ?? null);
 }
 
 /** Rouvre un élément dans son plugin. */
@@ -336,8 +338,14 @@ const channelsOf = (pred: (c: Connector) => boolean, kinds?: string[]): ChannelO
     .filter(pred)
     .flatMap((c) => c.channels.filter((ch) => !kinds || !ch.kind || kinds.includes(ch.kind)).map((ch) => ({ value: ch.id, label: ch.name || ch.id, key: `${c.id}/${ch.id}` })));
 
+const isPlayer = (c: Connector) => c.id === 'recplay' || ['playout', 'player', 'playback'].includes(c.kind);
 /** Les lecteurs vidéo (RecPlay et autres serveurs de lecture). */
-export const playerChannels = () => channelsOf((c) => c.id === 'recplay' || ['playout', 'player', 'playback'].includes(c.kind), ['player']);
+export const playerChannels = () => channelsOf(isPlayer, ['player']);
+/** Les lecteurs son : ceux d'un plugin de son, ou le canal `audio` d'un lecteur. */
+export const soundChannels = (): ChannelOpt[] =>
+  (useMos.getState().info?.connectors ?? []).flatMap((c) =>
+    c.channels.filter((ch) => (c.kind === 'audio' && (!ch.kind || ch.kind === 'player')) || (isPlayer(c) && ch.kind === 'audio')).map((ch) => ({ value: ch.id, label: ch.name || ch.id, key: `${c.id}/${ch.id}` })),
+  );
 /** Les sorties de Graphics. */
 export const graphicsChannels = () => channelsOf((c) => c.id === 'graphics');
 
@@ -353,7 +361,7 @@ export function gfxTiming(m: { metadata?: { payload: string }[] }): { in: number
 
 /** Un `<item>` changé : son titre, son canal, ses points d'entrée et de durée, et pour Graphics
  *  ses champs et sa tenue. */
-export function editItemXml(xml: string, c: { slug?: string; channel?: string; edStart?: number; edDur?: number; fields?: Record<string, string>; hold?: number; end?: string }): string {
+export function editItemXml(xml: string, c: { slug?: string; channel?: string; edStart?: number; edDur?: number; fields?: Record<string, string>; hold?: number; end?: string; audio?: boolean }): string {
   const i = xml.search(/<item[\s>]/);
   const j = xml.lastIndexOf('</item>');
   if (i < 0 || j < 0) return xml;
@@ -376,21 +384,30 @@ export function editItemXml(xml: string, c: { slug?: string; channel?: string; e
     tag('itemEdStart', c.edDur ? String(Math.round(c.edStart ?? 0)) : null);
     tag('itemEdDur', c.edDur ? String(Math.round(c.edDur)) : null);
   }
-  // La fin dans Air : ses métadonnées à elle, remplacées.
-  if (c.end) {
-    for (const m of [...item.children].filter((x) => x.tagName === 'mosExternalMetadata')) if (m.getElementsByTagName('mosSchema')[0]?.textContent?.trim() === AIR_SCHEMA) m.remove();
-    const m = doc.createElement('mosExternalMetadata');
-    for (const [n, v] of [['mosScope', 'PLAYLIST'], ['mosSchema', AIR_SCHEMA]]) {
-      const e = doc.createElement(n);
-      e.textContent = v;
-      m.appendChild(e);
+  // La fin et le son dans Air : ses métadonnées à elle, refaites (ce qui n'est pas dit reste).
+  if (c.end || c.audio !== undefined) {
+    const old = [...item.children].filter((x) => x.tagName === 'mosExternalMetadata' && x.getElementsByTagName('mosSchema')[0]?.textContent?.trim() === AIR_SCHEMA);
+    const was = (tag: string) => old.map((m) => m.getElementsByTagName(tag)[0]?.textContent?.trim() ?? '').find(Boolean) ?? '';
+    const end = c.end || was('end').toUpperCase();
+    const audio = c.audio ?? was('audio').toLowerCase() !== 'false';
+    old.forEach((m) => m.remove());
+    if (end || !audio) {
+      const m = doc.createElement('mosExternalMetadata');
+      for (const [n, v] of [['mosScope', 'PLAYLIST'], ['mosSchema', AIR_SCHEMA]]) {
+        const e = doc.createElement(n);
+        e.textContent = v;
+        m.appendChild(e);
+      }
+      const p = doc.createElement('mosPayload');
+      for (const [n, v] of [['end', end], ['audio', audio ? '' : 'false']]) {
+        if (!v) continue;
+        const e = doc.createElement(n);
+        e.textContent = v;
+        p.appendChild(e);
+      }
+      m.appendChild(p);
+      item.appendChild(m);
     }
-    const p = doc.createElement('mosPayload');
-    const e = doc.createElement('end');
-    e.textContent = c.end;
-    p.appendChild(e);
-    m.appendChild(p);
-    item.appendChild(m);
   }
   const strata = item.getElementsByTagName('strata')[0];
   if (strata) {
@@ -411,6 +428,12 @@ export function editItemXml(xml: string, c: { slug?: string; channel?: string; e
 /** Les métadonnées MOS d'Air. */
 export const AIR_SCHEMA = 'urn:strata:air';
 export const AIR_ENDS = ['NEXT', 'LOOP', 'CUE', 'STOP', 'HOLD'];
+/** Une vidéo lue avec son son (`<audio>false</audio>` dans les métadonnées d'Air : sans). */
+export function airAudio(metadata?: { schema: string; payload: string }[]): boolean {
+  const p = metadata?.find((m) => m.schema === AIR_SCHEMA)?.payload ?? '';
+  return !/<audio>\s*false\s*<\/audio>/i.test(p);
+}
+
 /** La fin d'une vidéo dans Air, lue dans ses métadonnées (vide : aucune). */
 export function airEnd(metadata?: { schema: string; payload: string }[]): string {
   const p = metadata?.find((m) => m.schema === AIR_SCHEMA)?.payload ?? '';

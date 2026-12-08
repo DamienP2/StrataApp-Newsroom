@@ -67,6 +67,14 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
   let cum = 0;
   let n = 0;
   const rows = list.map((s) => {
+    if (s.seq) {
+      return (
+        <tr key={s.id} className="b sq">
+          <td className="n">{pg.get(s.id)}</td>
+          <td colSpan={9}>{(s.slug || t('Sequence')).toUpperCase()}</td>
+        </tr>
+      );
+    }
     if (s.brk) {
       at += s.plan;
       cum += s.plan;
@@ -94,7 +102,7 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
         <td className="n">{counted ? pg.get(s.id) : '—'}</td>
         <td className="t">
           <b>{(s.slug || t('Untitled')).toUpperCase()}</b>
-          <small>{[s.kind, s.presenter].filter(Boolean).join(' · ')}</small>
+          <small>{s.jingle ? 'JINGLE' : [s.kind, s.presenter].filter(Boolean).join(' · ')}</small>
           {texts.map((b) => (
             <p key={b.id}>
               {b.cam.trim() && <em>{b.cam}</em>}
