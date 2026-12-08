@@ -102,7 +102,7 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
         <td className="n">{counted ? pg.get(s.id) : '—'}</td>
         <td className="t">
           <b>{(s.slug || t('Untitled')).toUpperCase()}</b>
-          <small>{s.jingle ? 'JINGLE' : [s.kind, s.presenter].filter(Boolean).join(' · ')}</small>
+          <small>{s.jingle ? t('MEDIA') : [s.kind, s.presenter].filter(Boolean).join(' · ')}</small>
           {texts.map((b) => (
             <p key={b.id}>
               {b.cam.trim() && <em>{b.cam}</em>}

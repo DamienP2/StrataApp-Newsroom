@@ -26,7 +26,7 @@ export function says(e: Entry): string {
   const item = String(d.item ?? '');
   switch (e.what) {
     case 'story.add':
-      return d.brk ? t('Added a break') : d.seq ? t('Added a sequence') : d.jingle ? t('Added a jingle') : t('Created the story');
+      return d.brk ? t('Added a break') : d.seq ? t('Added a sequence') : d.jingle ? t('Added a media item') : t('Created the story');
     case 'story.delete':
       return t('Deleted the story');
     case 'story.move':

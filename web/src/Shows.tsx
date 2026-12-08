@@ -10,6 +10,7 @@ import { can, roomNames, useLive } from './live';
 import { allObjects, loadMos, projectOf, objKind, playerChannels, useMos, type MosObj } from './mos';
 import { initials, useShows, watchShows, type Show } from './shows';
 import { PeoplePick } from './pick';
+import { Grip } from './parts';
 import { fmt, hm, parseHm } from './time';
 
 /** Le logo d'une émission (ses initiales sans image). */
@@ -77,6 +78,19 @@ function ShowForm({ show, write }: { show: Show; write: boolean }) {
   const toggle = (k: 'graphics' | 'players', v: string) => set(k, s[k].includes(v) ? s[k].filter((x) => x !== v) : [...s[k], v]);
   const players = playerChannels();
   void info;
+  // Les médias de l'émission, dans l'ordre du menu du conducteur (glissés pour le changer).
+  const media = s.jingles ?? [];
+  const [drag, setDrag] = useState<string | null>(null);
+  /** Où va le média glissé : avant celui-ci (null : à la fin). */
+  const [at, setAt] = useState<string | null | undefined>(undefined);
+  const moveMedia = (id: string, before: string | null) => {
+    const m = media.find((x) => x.id === id);
+    if (!m || id === before) return;
+    const rest = media.filter((x) => x.id !== id);
+    const i = before === null ? rest.length : rest.findIndex((x) => x.id === before);
+    rest.splice(i < 0 ? rest.length : i, 0, m);
+    if (rest.some((x, n) => x.id !== media[n].id)) set('jingles', rest);
+  };
   const row = (label: string, body: React.ReactNode) => (
     <div className="nr-set">
       <span>{t(label)}</span>
@@ -180,12 +194,39 @@ function ShowForm({ show, write }: { show: Show; write: boolean }) {
             </div>,
           )}
         {row(
-          'Jingles',
-          <div className="nr-jgl">
-            {(s.jingles ?? []).map((j) => {
+          'Media items',
+          <div className="nr-jgl" onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setAt(undefined)}>
+            {media.map((j, i) => {
               const I = jingleIcon(j.kind);
               return (
-                <div key={j.id} className={`jgi k-${j.kind}`}>
+                <div
+                  key={j.id}
+                  className={`jgi k-${j.kind}${drag === j.id ? ' dragging' : ''}${drag && at === j.id ? ' at' : ''}${drag && at === null && i === media.length - 1 ? ' atend' : ''}`}
+                  draggable={write}
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', j.id);
+                    setDrag(j.id);
+                  }}
+                  onDragOver={(e) => {
+                    if (!drag) return;
+                    e.preventDefault();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setAt(e.clientY < r.top + r.height / 2 ? j.id : (media[i + 1]?.id ?? null));
+                  }}
+                  onDrop={(e) => {
+                    if (!drag) return;
+                    e.preventDefault();
+                    if (at !== undefined) moveMedia(drag, at);
+                    setDrag(null);
+                    setAt(undefined);
+                  }}
+                  onDragEnd={() => {
+                    setDrag(null);
+                    setAt(undefined);
+                  }}
+                >
+                  <Grip on={write} />
                   <span className="ki">
                     <I size={12} />
                   </span>
@@ -195,7 +236,7 @@ function ShowForm({ show, write }: { show: Show; write: boolean }) {
                     type="button"
                     className="st-icon-btn ghost small"
                     title={t('Remove')}
-                    onClick={() => set('jingles', (s.jingles ?? []).filter((x) => x.id !== j.id))}
+                    onClick={() => set('jingles', media.filter((x) => x.id !== j.id))}
                   >
                     <X size={13} />
                   </button>

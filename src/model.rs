@@ -753,7 +753,7 @@ impl Doc {
                 }
                 let kind = kind.trim().to_ascii_uppercase();
                 if kind != "VIDEO" && kind != "AUDIO" {
-                    return Err("a jingle is a video or a sound".into());
+                    return Err("a media item is a video or a sound".into());
                 }
                 let mut item = parse_item(&cut(&xml, MAX_TEXT))?;
                 item.kind = kind;
@@ -939,7 +939,7 @@ impl Doc {
             Op::DeleteBlock { story, block } => {
                 let s = self.story_mut(&story)?;
                 if s.jingle {
-                    return Err("a jingle keeps its file".into());
+                    return Err("a media item keeps its file".into());
                 }
                 let n = s.blocks.len();
                 s.blocks.retain(|b| b.id != block);

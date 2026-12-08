@@ -7,7 +7,7 @@ import { Badge, Dropdown, Modal, Segmented, Switch, confirmDialog, locale, openC
 import { api } from './api';
 import { can, onEvent, open, select, send, useLive } from './live';
 import { getPref, setPref } from './prefs';
-import { Avatar } from './parts';
+import { Avatar, Grip } from './parts';
 import { addDays, dayLabel, today } from './time';
 
 export interface Plan {
@@ -137,7 +137,7 @@ type Mode = 'day' | 'week';
 function Card({ p, week, edit, drag, setDrag, onEdit, onMenu }: { p: Plan; week?: boolean; edit: boolean; drag: string | null; setDrag: (id: string | null) => void; onEdit: () => void; onMenu: (e: React.MouseEvent) => void }) {
   return (
     <div
-      className={`nr-card${drag === p.id ? ' dragging' : ''}`}
+      className={`nr-card${edit ? ' mv' : ''}${drag === p.id ? ' dragging' : ''}`}
       draggable={edit}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
@@ -148,6 +148,7 @@ function Card({ p, week, edit, drag, setDrag, onEdit, onMenu }: { p: Plan; week?
       onDoubleClick={() => edit && onEdit()}
       onContextMenu={onMenu}
     >
+      {edit && <Grip className="nr-cgrip" />}
       {week && <span className={`nr-stage ${p.stage}`}>{t(STAGES.find((x) => x.id === p.stage)?.label ?? '')}</span>}
       <b>{p.slug}</b>
       {(p.time || p.place || p.team) && (

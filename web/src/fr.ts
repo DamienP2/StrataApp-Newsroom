@@ -320,13 +320,15 @@ export const fr: Record<string, string> = {
   'Presentation': 'Présentation',
   // 0.16 : séquences, jingles, insertion, son des vidéos
   'Sequence': 'Séquence',
-  'Jingle': 'Jingle',
-  'Jingles': 'Jingles',
   'Library': 'Bibliothèque',
   'Insert': 'Insérer',
   'File': 'Fichier',
   'Replace': 'Remplacer',
   'Without sound': 'Sans son',
   'Added a sequence': 'A ajouté une séquence',
-  'Added a jingle': 'A ajouté un jingle',
+  // 0.16.1 : les médias (une vidéo seule ou un son seul dans le conducteur)
+  'Media item': 'Média',
+  'Media items': 'Médias',
+  'MEDIA': 'MÉDIA',
+  'Added a media item': 'A ajouté un média',
 };

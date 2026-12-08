@@ -1,8 +1,8 @@
 // Les médias d'un sujet : un direct et sa source du Core, et la liste des vidéos et des directs du
 // conducteur dans l'ordre.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { Film, Radio } from 'lucide-react';
+import { Film, LoaderCircle, Radio } from 'lucide-react';
 import { Badge, Modal, Segmented, t } from '@strata/ui';
 import { api } from './api';
 import { type MosItem, type Story } from './live';
@@ -42,6 +42,35 @@ export function mediaUrl(m: Pick<MosItem, 'objId'>, path?: string): string | nul
     return null;
   }
 }
+
+/** La copie légère d'un élément se lit-elle ? Tant que son plugin la fabrique (Air répond « pas
+ *  prête » et la commence), le lecteur réessaie toutes les 2 s : `ready` dès qu'elle se lit. À
+ *  brancher sur le `<video>` ou l'`<audio>` (`onLoadedMetadata`, `onError`). */
+export function useProxyWait(url: string | null) {
+  const [ready, setReady] = useState(false);
+  const timer = useRef(0);
+  useEffect(() => {
+    setReady(false);
+    return () => clearTimeout(timer.current);
+  }, [url]);
+  return {
+    ready,
+    onLoadedMetadata: () => setReady(true),
+    onError: (e: React.SyntheticEvent<HTMLMediaElement>) => {
+      const m = e.currentTarget;
+      setReady(false);
+      clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => m.isConnected && m.load(), 2000);
+    },
+  };
+}
+
+/** Le loader d'une lecture qui attend sa copie légère. */
+export const ProxyLoader = () => (
+  <span className="nr-pxw">
+    <LoaderCircle size={22} className="st-spin" />
+  </span>
+);
 
 /** L'image d'une source du Core, relue toutes les 5 s ; `onSignal` dit si elle arrive. */
 export function SourceThumb({ source, onSignal }: { source: string; onSignal?: (ok: boolean) => void }) {

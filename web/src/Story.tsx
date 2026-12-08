@@ -2,7 +2,7 @@
 // morceau par morceau (consigne à gauche, texte lu à droite). Un morceau où quelqu'un écrit est en
 // lecture seule pour les autres, avec son nom.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Ellipsis, FileText, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { Ellipsis, FileText, Plus, Trash2 } from 'lucide-react';
 import { Empty, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { watchDirectory } from './directory';
 import { can, endEdit, focusBlock, send, startEdit, typeBlock, useLive, type Block, type ElementKind, type Person, type Story } from './live';
@@ -12,7 +12,7 @@ import { isItem, openPlugin, useMos } from './mos';
 import { ownPlugins, pluginIcon } from './Plugins';
 import { JinglePanel } from './Jingle';
 import { Pop } from './Pop';
-import { Avatar } from './parts';
+import { Avatar, Grip } from './parts';
 import { HistoryDialog } from './History';
 import { StoryHead } from './StoryHead';
 import { fmt, readSecs } from './time';
@@ -115,11 +115,7 @@ function Reorder({ id, write, at, children }: { id: string; write: boolean; at: 
       }}
       onDragEnd={() => setArmed(false)}
     >
-      {write && (
-        <span className="nr-grip" title={t('Move')} onPointerDown={() => setArmed(true)} onPointerUp={() => setArmed(false)}>
-          <GripVertical size={13} />
-        </span>
-      )}
+      {write && <Grip className="nr-grip" onPointerDown={() => setArmed(true)} onPointerUp={() => setArmed(false)} />}
       {children}
     </div>
   );

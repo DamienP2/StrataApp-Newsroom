@@ -1,12 +1,12 @@
-// Modifier une vidéo d'un sujet, comme dans Air : sa copie légère (celle des aperçus) avec son son
-// et son vumètre ; la règle, les pistes image et son (A1, A2), la tête de lecture, les poignées IN
+// Modifier une vidéo d'un sujet, comme dans Air : sa copie légère (celle des aperçus, faite par son
+// plugin ; un loader tant qu'elle n'est pas prête) avec son son et son vumètre ; la règle, les pistes image et son (A1, A2), la tête de lecture, les poignées IN
 // et OUT ; le transport, les timecodes ; le nom, la fin dans Air, l'écoute. « Enregistrer » renvoie
 // l'élément changé (MOS replace) : points, nom, fin.
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { AudioLines, ChevronFirst, ChevronLast, Film, Headphones, Link2, Pause, Play, StepBack, StepForward } from 'lucide-react';
 import { Modal, VuLive, t, toast } from '@strata/ui';
 import { send, type Block, type Story } from './live';
-import { mediaUrl } from './Media';
+import { mediaUrl, ProxyLoader, useProxyWait } from './Media';
 import { AIR_ENDS, airEnd, editItemXml, itemXml } from './mos';
 
 const pad = (n: number) => String(Math.floor(n)).padStart(2, '0');
@@ -129,6 +129,8 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
   const tcRef = useRef<HTMLElement>(null);
   const view = useRef<HTMLDivElement>(null);
   const local = sameOrigin(url);
+  // La copie légère pas encore faite chez son plugin : le loader, et un nouvel essai.
+  const px = useProxyWait(url);
   const meter = useMeter(video, ready && local);
   const peaks = usePeaks2(url);
   useEffect(() => {
@@ -344,9 +346,11 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
               playsInline
               poster={mediaUrl(m, m.thumb) ?? undefined}
               onLoadedMetadata={(e) => {
+                px.onLoadedMetadata();
                 const d = e.currentTarget.duration;
                 if (Number.isFinite(d) && d > 0 && !durMs) setDurMs(d * 1000);
               }}
+              onError={px.onError}
               onLoadedData={() => {
                 setReady(true);
                 seek(inMs ?? 0);
@@ -360,6 +364,7 @@ export function VideoEditor({ s, b, onClose }: { s: Story; b: Block; onClose: ()
           ) : (
             <Film size={26} className="air-ed-wait" />
           )}
+          {url && !ready && <ProxyLoader />}
           <VuLive read={meter.read} names={['L', 'R']} overlay className="air-ed-vu" />
         </div>
         <div ref={tl} className="air-tl" role="slider" tabIndex={0} aria-label={t('Playhead')} aria-valuemin={0} aria-valuemax={durMs} aria-valuenow={pos}>

@@ -17,15 +17,20 @@ l'horaire, l'état (en préparation, en régie, à l'antenne) et le nombre de su
 d'un jour où l'émission passe a un « + » qui crée son conducteur. « Modèles » ouvre les modèles. Un
 clic ouvre le conducteur ; l'icône Conducteurs du rail revient à la grille.
 
-- Barre du bas du conducteur : Sujet, Pause, Séquence, Jingle (ceux de l'émission, puis
+- Barre du bas du conducteur : Sujet, Pause, Séquence, Média (ceux de l'émission, puis
   « Bibliothèque »). Le « + » entre deux lignes insère au même endroit.
+- Toutes les lignes (sujet, pause, séquence, média, préparation) ont la même hauteur. Tout ce qui
+  se déplace par glisser a la même poignée, montrée au survol : lignes du conducteur et de la
+  préparation, morceaux d'un sujet, cartes du planning, médias d'une émission.
 - Séquence : un bandeau (lettre et titre) sans durée, hors minutage, jamais envoyé. Chaque
   séquence change la lettre des pages (A avant la première, puis B, C…, numéros repris à 01) ;
   une pause ne la change pas.
-- Jingle : une vidéo ou un son de l'émission (Émissions › Jingles) ou de la bibliothèque ; il
-  compte dans le minutage (prévu = réel = durée du fichier) et part comme une vidéo, un son à un
-  lecteur son. Son panneau : aperçu, fichier, durée, lecteur (et son), fin.
-- Un clic sur le prévu d'un sujet le règle sur place.
+- Média : une ligne qui n'est pas un sujet, une vidéo seule ou un son seul, de l'émission
+  (Émissions › Médias, dans l'ordre glissé) ou de la bibliothèque ; il compte dans le minutage
+  (prévu = réel = durée du fichier) et part comme une vidéo, un son à un lecteur son. Son
+  panneau : aperçu, fichier, durée, lecteur (et son), fin. Dans les données, un média reste
+  `jingle` (conducteurs et émissions d'avant relus tels quels).
+- Un clic sur le prévu d'un sujet, ou sur la durée d'une pause, la règle sur place.
 - Sujet : la barre d'ajout reste en bas ; le « + » entre deux morceaux insère au même endroit.
 
 ## MOS
@@ -129,6 +134,10 @@ de Restream… : ce que chaque plugin déclare au Core, `[mos] kind` et `channel
 - Une vidéo qui se lit (`objProxyPath` de l'objet : LiveCut, un serveur vidéo, une médiathèque) :
   bouton ▶, lecture dans la page avec le son, points d'entrée et de sortie (ciseaux à côté de la
   durée) envoyés à l'appareil (`itemEdStart`, `itemEdDur`) ; la durée du sujet les suit.
+- « Modifier » une vidéo (la fenêtre de montage, comme dans Air) et l'aperçu d'un média lisent
+  la copie légère que donne le plugin (`proxy` de l'objet ; pour Air, faite en fond pour chaque
+  clip enregistré ou importé) : lecture en temps réel avec le son. Pas encore prête, un loader
+  et un nouvel essai toutes les 2 s.
 - Éléments d'un sujet, tous au même format, remplis ou à fournir : vignette, titre modifiable
   sur place, fichier et provenance, réglages (lecteur et fin, champs du synthé, source), durée,
   état. Un titre ou un point d'entrée changé part en REPLACE.

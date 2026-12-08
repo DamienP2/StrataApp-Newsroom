@@ -10,7 +10,6 @@ import {
   Eye,
   EyeOff,
   Film,
-  GripVertical,
   History as HistoryIcon,
   Inbox,
   LayoutTemplate,
@@ -19,7 +18,6 @@ import {
   ListOrdered,
   Lock,
   Mic,
-  Music,
   Pause,
   Pencil,
   Plus,
@@ -39,11 +37,11 @@ import { can, loadList, open, roomNames, select, send, useLive, type Block, type
 import { airEnd, channelName, dropItem, elKind, isItem, useMos, type MosObj } from './mos';
 import { jingleIcon, LibraryPick, players, sounds } from './Elements';
 import { DurPick, Pop } from './Pop';
-import { Avatar, StatusBadge, itemState, useServerNow } from './parts';
+import { Avatar, Grip, StatusBadge, itemState, useServerNow } from './parts';
 import { usePref } from './prefs';
 import { RundownTools, hasPending, type DeskView } from './Head';
 import { showOf, useShow, useShows, type ShowJingle } from './shows';
-import { actual, bare, clipSecs, dayLabel, est, fmt, held, hm, hms, jingleSecs, mosSecs, onAir, pages, parseDur, parseHm, speakSecs, today } from './time';
+import { actual, bare, clipSecs, dayLabel, est, fmt, held, hm, hms, jingleSecs, mosSecs, onAir, pages, parseHm, speakSecs, today } from './time';
 
 /** Une séquence : un bandeau, trois traits. */
 export function SeqIcon({ size = 14 }: { size?: number }) {
@@ -130,25 +128,36 @@ function Items({ s }: { s: Story }) {
 
 const T = (n: number | undefined, cls = 't') => <span className={cls}>{n === undefined ? '' : fmt(n)}</span>;
 
-/** La durée prévue d'un sujet, réglée sur place (minutes et secondes). */
-function PlanCell({ s, write }: { s: Story; write: boolean }) {
+/** La durée prévue d'une ligne (sujet, pause), réglée sur place (minutes et secondes). Ce qui se
+ *  passe dans la fenêtre ne remonte pas à la ligne (clic, double clic, glisser). */
+function PlanPick({ s, cls, btn, title, children }: { s: Story; cls: string; btn: string; title: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
-  if (!write || s.jingle) return T(s.plan);
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   return (
-    <span className="t pv" onClick={(e) => e.stopPropagation()}>
-      <button ref={ref} type="button" className={`dpk${open ? ' open' : ''}`} title={t('Planned')} onClick={() => setOpen(!open)}>
-        {fmt(s.plan)}
+    <span className={cls} onClick={stop} onDoubleClick={stop} onPointerDown={stop} onContextMenu={stop}>
+      <button ref={ref} type="button" className={`${btn}${open ? ' open' : ''}`} title={title} draggable={false} onClick={() => setOpen(!open)}>
+        {children}
       </button>
       {open && <DurPick anchor={ref.current} value={s.plan} onCommit={(v) => void send([{ op: 'patchStory', id: s.id, fields: { plan: v } }])} onClose={() => setOpen(false)} />}
     </span>
   );
 }
 
+/** La durée prévue d'un sujet. */
+function PlanCell({ s, write }: { s: Story; write: boolean }) {
+  if (!write || s.jingle) return T(s.plan);
+  return (
+    <PlanPick s={s} cls="t pv" btn="dpk" title={t('Planned')}>
+      {fmt(s.plan)}
+    </PlanPick>
+  );
+}
+
 /** Les colonnes du conducteur ; `fixed` : toujours là ; `px` : sa largeur (au moins) ; `drop` :
  *  l'ordre où elle s'efface quand la place manque (le plus petit d'abord). */
 const COLS: { id: string; label: string; w: string; px: number; drop?: number; t?: boolean; fixed?: boolean; head?: false; cell: (c: Cell) => ReactNode }[] = [
-  { id: 'grip', label: 'Columns', w: '16px', px: 16, fixed: true, head: false, cell: (c) => <span className="grip">{c.build && <GripVertical size={13} />}</span> },
+  { id: 'grip', label: 'Columns', w: '16px', px: 16, fixed: true, head: false, cell: (c) => <Grip on={c.build} /> },
   { id: 'page', label: 'Page', w: '42px', px: 42, drop: 9, cell: (c) => <span className="pg">{c.pg}</span> },
   { id: 'items', label: 'Items', w: '86px', px: 86, drop: 10, cell: (c) => <Items s={c.s} /> },
   {
@@ -171,7 +180,7 @@ const COLS: { id: string; label: string; w: string; px: number; drop?: number; t
       </span>
     ),
   },
-  { id: 'kind', label: 'Type', w: '74px', px: 74, drop: 7, cell: (c) => <span className="ty">{c.s.jingle ? 'JINGLE' : c.s.kind}</span> },
+  { id: 'kind', label: 'Type', w: '74px', px: 74, drop: 7, cell: (c) => <span className="ty">{c.s.jingle ? t('MEDIA') : c.s.kind}</span> },
   { id: 'presenter', label: 'Presenter', w: '96px', px: 96, drop: 6, cell: (c) => <span className={`who${c.s.presenter === c.dp ? ' dim' : ''}`}>{c.s.presenter}</span> },
   { id: 'assignee', label: 'Assigned', w: '96px', px: 96, drop: 5, cell: (c) => <span className="who">{c.s.assignee}</span> },
   { id: 'plan', label: 'Planned', w: '54px', px: 54, drop: 8, t: true, cell: (c) => <PlanCell s={c.s} write={c.write} /> },
@@ -447,7 +456,7 @@ function InsertMenu({ anchor, jingles, only, onPick, onClose }: { anchor: HTMLEl
           {jingles.length > 0 && (
             <>
               <div className="sp" />
-              <div className="hd">{t('Jingles')}</div>
+              <div className="hd">{t('Media items')}</div>
             </>
           )}
         </>
@@ -486,7 +495,6 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
   const [into, setInto] = useState<string | null>(null);
   const [copy, setCopy] = useState<string[] | null>(null);
   const [hist, setHist] = useState<{ story?: string; title: string } | null>(null);
-  const [brkEdit, setBrkEdit] = useState<string | null>(null);
   /** Le « + » ouvert entre deux lignes (après celle-ci), ou le menu Jingle de la barre. */
   const [ins, setIns] = useState<{ after: string | null; el: HTMLElement; jingles?: boolean } | null>(null);
   const [lib, setLib] = useState<string | null | undefined>(undefined);
@@ -768,37 +776,25 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
     if (s.seq)
       return (
         <div key={s.id} className={`nr-seq${over === s.id ? ' drop' : ''}${drag === s.id ? ' dragging' : ''}`} onContextMenu={(e) => rowMenu(e, s)} onDoubleClick={() => build && void renameBreak(s)} {...dnd(s.id, false)}>
-          <span className="grip">{build && <GripVertical size={13} />}</span>
+          <Grip on={build} />
           <span className="sl">{pg.get(s.id)}</span>
           <b>{s.slug || t('Sequence')}</b>
         </div>
       );
     if (s.brk)
       return (
-        <div key={s.id} className={`nr-break${over === s.id ? ' drop' : ''}`} onContextMenu={(e) => rowMenu(e, s)} onDoubleClick={() => build && void renameBreak(s)} {...dnd(s.id, false)}>
+        <div key={s.id} className={`nr-break${over === s.id ? ' drop' : ''}${drag === s.id ? ' dragging' : ''}`} onContextMenu={(e) => rowMenu(e, s)} onDoubleClick={() => build && void renameBreak(s)} {...dnd(s.id, false)}>
+          <Grip on={build} />
           <Pause size={12} /> {s.slug || t('Break')}
           <span className="st-spacer" />
-          {brkEdit === s.id ? (
-            <input
-              className="nr-bdin"
-              autoFocus
-              defaultValue={s.plan ? fmt(s.plan) : ''}
-              placeholder="0:00"
-              onFocus={(e) => e.target.select()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-                if (e.key === 'Escape') setBrkEdit(null);
-              }}
-              onBlur={(e) => {
-                const v = e.target.value.trim() ? parseDur(e.target.value) : 0;
-                if (v !== null && v !== s.plan) void send([{ op: 'patchStory', id: s.id, fields: { plan: v } }]);
-                setBrkEdit(null);
-              }}
-            />
-          ) : (
-            <button type="button" className={`nr-bdur${s.plan ? '' : ' zero'}`} title={t('Duration')} disabled={!build} onClick={(e) => (e.stopPropagation(), setBrkEdit(s.id))}>
+          {build ? (
+            <PlanPick s={s} cls="bdw" btn={`nr-bdur${s.plan ? '' : ' zero'}`} title={t('Duration')}>
               <Timer size={12} /> {fmt(s.plan)}
-            </button>
+            </PlanPick>
+          ) : (
+            <span className={`nr-bdur${s.plan ? '' : ' zero'}`}>
+              <Timer size={12} /> {fmt(s.plan)}
+            </span>
           )}
           {!!parts.get(s.id) && <span className="sub">{fmt(parts.get(s.id)!)}</span>}
         </div>
@@ -898,7 +894,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
             <SeqIcon size={13} /> {t('Sequence')}
           </button>
           <button type="button" className={`st-btn small ghost${ins?.jingles ? ' open' : ''}`} onClick={(e) => setIns(ins?.jingles ? null : { after: null, el: e.currentTarget, jingles: true })}>
-            <Music size={13} /> {t('Jingle')}
+            <Film size={13} /> {t('Media item')}
             <ChevronDown size={11} className="cv" />
           </button>
         </div>

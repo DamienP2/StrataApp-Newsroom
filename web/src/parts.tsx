@@ -1,5 +1,6 @@
 // Les petites pièces partagées : la pastille d'une personne, l'état d'un sujet.
 import { useEffect, useState } from 'react';
+import { GripVertical } from 'lucide-react';
 import { t } from '@strata/ui';
 import type { Story } from './live';
 import { serverNow } from './servertime';
@@ -9,6 +10,16 @@ export function Avatar({ id, name, size }: { id: string; name: string; size?: nu
   return (
     <span className="st-avatar" style={{ background: colorOf(id), ...(size ? { width: size, height: size, fontSize: size * 0.42 } : {}) }} title={name}>
       {initials(name)}
+    </span>
+  );
+}
+
+/** La poignée de ce qui se déplace par glisser, la même partout : montrée au survol de ce qu'elle
+ *  tient (`on` : vide sans le droit de déplacer). */
+export function Grip({ on = true, className, ...p }: { on?: boolean } & React.HTMLAttributes<HTMLSpanElement>) {
+  return (
+    <span {...p} className={`nr-hdl${className ? ` ${className}` : ''}`} title={on ? t('Move') : undefined}>
+      {on && <GripVertical size={13} />}
     </span>
   );
 }

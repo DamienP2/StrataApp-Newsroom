@@ -1,4 +1,4 @@
-// Un jingle du conducteur : son aperçu (lu dans la page), son fichier (remplaçable), sa durée, son
+// Un média du conducteur (une vidéo seule ou un son seul) : son aperçu (lu dans la page), son fichier (remplaçable), sa durée, son
 // lecteur (et le son d'une vidéo), sa fin dans Air.
 import { useEffect, useRef, useState } from 'react';
 import { File, History as HistoryIcon, Pause, Play, RefreshCw, Trash2 } from 'lucide-react';
@@ -7,7 +7,7 @@ import { can, endEdit, send, startEdit, typeSlug, type Story } from './live';
 import { jingleIcon, LibraryPick, players, sounds, usePeaks } from './Elements';
 import { Ends, fileName, Pick, Snd } from './Item';
 import { HistoryDialog } from './History';
-import { mediaUrl } from './Media';
+import { mediaUrl, ProxyLoader, useProxyWait } from './Media';
 import { airAudio, airEnd, channelName, editItemXml, itemXml, useMos, type MosObj } from './mos';
 import { fmt, jingleSecs } from './time';
 
@@ -18,6 +18,7 @@ function Preview({ kind, url, thumb, from, len, muted }: { kind: 'VIDEO' | 'AUDI
   const [playing, setPlaying] = useState(false);
   const peaks = usePeaks(kind === 'AUDIO' ? url : null);
   const Icon = jingleIcon(kind);
+  const px = useProxyWait(url);
   useEffect(() => {
     const m = media.current;
     if (m) m.currentTime = from;
@@ -35,6 +36,8 @@ function Preview({ kind, url, thumb, from, len, muted }: { kind: 'VIDEO' | 'AUDI
     src: url ?? undefined,
     preload: 'metadata' as const,
     muted,
+    onLoadedMetadata: px.onLoadedMetadata,
+    onError: px.onError,
     onPlay: () => setPlaying(true),
     onPause: () => setPlaying(false),
     onEnded: () => setPlaying(false),
@@ -68,9 +71,10 @@ function Preview({ kind, url, thumb, from, len, muted }: { kind: 'VIDEO' | 'AUDI
           </>
         )}
         {kind === 'VIDEO' && !url && !thumb && <Icon size={36} />}
+        {url && !px.ready && <ProxyLoader />}
       </div>
       <div className="jbar">
-        <button type="button" className="pb" title={playing ? t('Pause') : t('Play')} disabled={!url} onClick={toggle}>
+        <button type="button" className="pb" title={playing ? t('Pause') : t('Play')} disabled={!url || !px.ready} onClick={toggle}>
           {playing ? <Pause size={14} /> : <Play size={14} />}
         </button>
         <span
@@ -118,7 +122,7 @@ export function JinglePanel({ s }: { s: Story }) {
     if (await send([{ op: 'replaceMos', story: s.id, block: b.id, xml, kind }, ...(same ? [{ op: 'patchStory' as const, id: s.id, fields: { slug: o.slug } }] : [])])) setLib(false);
   };
   const remove = async () => {
-    if (await confirmDialog({ title: t('Delete {name}?', { name: s.slug || t('Jingle') }), confirm: t('Delete'), danger: true })) void send([{ op: 'deleteStory', id: s.id }]);
+    if (await confirmDialog({ title: t('Delete {name}?', { name: s.slug || t('Media item') }), confirm: t('Delete'), danger: true })) void send([{ op: 'deleteStory', id: s.id }]);
   };
   return (
     <section className={`nr-story nr-jg k-${k}`}>
@@ -127,7 +131,7 @@ export function JinglePanel({ s }: { s: Story }) {
           <span className={`ki k-${k}`}>
             <Icon size={13} />
           </span>
-          <span className="tyl">JINGLE</span>
+          <span className="tyl">{t('MEDIA')}</span>
           <span className="sp" />
           <button type="button" className="nr-ib" title={t('History')} onClick={() => setHist(true)}>
             <HistoryIcon size={15} />
@@ -141,7 +145,7 @@ export function JinglePanel({ s }: { s: Story }) {
         <input
           className="ttl"
           value={s.slug}
-          placeholder={t('Jingle')}
+          placeholder={t('Media item')}
           readOnly={!write}
           onFocus={() => startEdit(`slug:${s.id}`)}
           onBlur={() => endEdit(`slug:${s.id}`)}
@@ -178,7 +182,7 @@ export function JinglePanel({ s }: { s: Story }) {
           </div>
         </div>
       </div>
-      {hist && <HistoryDialog story={s.id} title={s.slug || t('Jingle')} onClose={() => setHist(false)} />}
+      {hist && <HistoryDialog story={s.id} title={s.slug || t('Media item')} onClose={() => setHist(false)} />}
       {lib && <LibraryPick kinds={k === 'AUDIO' ? ['AUDIO', 'VIDEO'] : ['VIDEO', 'AUDIO']} onPick={replace} onClose={() => setLib(false)} />}
     </section>
   );

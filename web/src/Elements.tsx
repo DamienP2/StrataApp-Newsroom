@@ -39,7 +39,7 @@ export function players(): ChannelOpt[] {
   return mine.length ? mine : all;
 }
 
-/** Les lecteurs son proposés (un jingle son) : ceux de la régie, sinon tous ; sans lecteur son, les
+/** Les lecteurs son proposés (un média son) : ceux de la régie, sinon tous ; sans lecteur son, les
  *  lecteurs. */
 export function sounds(): ChannelOpt[] {
   const all = soundChannels();
@@ -50,7 +50,7 @@ export function sounds(): ChannelOpt[] {
   return mine.length ? mine : all;
 }
 
-/** L'icône d'un jingle : une vidéo, ou un son. */
+/** L'icône d'un média : une vidéo, ou un son. */
 export const jingleIcon = (k?: string): LucideIcon => (k === 'AUDIO' ? Music : Film);
 
 /** Les sorties de Graphics proposées : celles de la régie du conducteur (sinon toutes). */
