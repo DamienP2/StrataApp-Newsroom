@@ -187,6 +187,22 @@ de Restream… : ce que chaque plugin déclare au Core, `[mos] kind` et `channel
   l'antenne reste visible).
 - Planning : recherche, filtre par personne, par étape en vue semaine.
 
+## Invités Call
+
+- Avec le plugin Call et le droit « Inviter des invités Call » (`newsroom.call`) : « Call » dans
+  les éléments d'un sujet ouvre la fenêtre de l'invitation (nom, e-mail pris dans l'annuaire,
+  Direct ou Off, canal Attente ou 1 à 4, 16:9 ou 9:16, heures d'envoi, d'ouverture et de
+  fermeture). Les préréglages partent de l'heure d'antenne du sujet et la suivent quand le sujet
+  bouge ; une heure saisie reste fixe. Un e-mail déjà parti ne repart que par « Renvoyer » (ou
+  vers une autre adresse).
+- Le serveur parle à l'API interne de Call (`/api/ext/*`, `X-Strata-App: newsroom`) à l'adresse
+  `STRATA_CALL_URL` (par défaut `http://127.0.0.1:8107`) et suit ses événements
+  (`/api/ext/events`) : l'état de chaque invitation est montré en direct dans le sujet, l'équipe
+  (rôle Invité) et la colonne Éléments du conducteur.
+- L'élément est un objet MOS `call:<id>` (mosID du Core, canal = canal Call, métadonnées
+  `urn:strata:call` et `urn:strata:newsroom:call`) : il part en régie comme Graphics et Air et
+  figure dans le PDF. Le retirer propose de révoquer l'invitation.
+
 ## Minutage et lisibilité
 
 - Durée tenue (cadenas du sujet ; par défaut DUPLEX, PLATEAU, ITW — réglage « Types à durée

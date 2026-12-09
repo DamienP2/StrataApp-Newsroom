@@ -311,6 +311,8 @@ export const SRC_LABEL = { ext: 'Excerpts', med: 'Media' } as const;
 
 /** Le genre d'un objet : un modèle Graphics, une vidéo, un son (vide : autre). */
 export function objKind(o: { objId: string; kind: string; metadata?: { payload: string }[] }): ElementKind | '' {
+  // Un invité Call se met par sa fenêtre, pas comme une vidéo.
+  if (objApp(o.objId) === 'call') return '';
   if (o.objId.startsWith('graphics:') || o.metadata?.some((m) => m.payload.includes('<strata'))) return 'CG';
   if (o.kind === 'AUDIO') return 'AUDIO';
   if (o.kind === 'VIDEO' || elKind(o.objId) === 'VIDEO') return 'VIDEO';

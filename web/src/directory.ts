@@ -12,6 +12,8 @@ export interface Contact {
   /** La fonction, telle que dans un synthé. */
   title: string;
   phone: string;
+  /** Proposé pour une invitation Call. */
+  email?: string;
   notes: string;
 }
 

@@ -3,7 +3,7 @@
 // d'un son). Depuis une place à fournir : à gauche ce qui peut la remplir, à droite l'élément
 // choisi ; « Ajouter » le met à sa place.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronFirst, ChevronLast, Film, Layers, Library, Mic, Music, Pause, Play, Radio, Search, StepBack, StepForward, Volume1, Volume2, VolumeX, type LucideIcon } from 'lucide-react';
+import { ChevronFirst, ChevronLast, Film, Layers, Library, Mic, Music, Pause, Phone, Play, Radio, Search, StepBack, StepForward, Volume1, Volume2, VolumeX, type LucideIcon } from 'lucide-react';
 import { Dropdown, Modal, Segmented, Switch, t, toast } from '@strata/ui';
 import { send, useLive, type Block, type ElementKind } from './live';
 import { AIR_ENDS, airAudio, airEnd, allObjects, editItemXml, elKind, gfxAllowed, gfxTiming, graphic, graphicPreview, graphicsChannels, graphicsOrigin, itemXml, objKind, openEl, playerChannels, soundChannels, srcOf, SRC_LABEL, useEl, useMos, type ChannelOpt, type ElOpen, type Gfx, type MosObj } from './mos';
@@ -17,6 +17,7 @@ export const EL: Record<ElementKind, { label: string; Icon: LucideIcon }> = {
   CG: { label: 'Graphics', Icon: Layers },
   AUDIO: { label: 'Sound', Icon: Mic },
   LIVE: { label: 'Live', Icon: Radio },
+  CALL: { label: 'Call', Icon: Phone },
 };
 
 /** m:ss.d */

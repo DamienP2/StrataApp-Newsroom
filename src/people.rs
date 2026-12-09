@@ -31,6 +31,8 @@ pub struct Person {
     /// La fonction, telle que dans un synthé (« Ministre de l'Économie »).
     pub title: String,
     pub phone: String,
+    /// L'e-mail (proposé pour une invitation Call).
+    pub email: String,
     pub notes: String,
     pub updated: u64,
 }
@@ -47,6 +49,7 @@ impl Person {
         }
         self.title = cut(&self.title, 160);
         self.phone = cut(&self.phone, 40);
+        self.email = cut(&self.email, 200);
         self.notes = self.notes.chars().take(2000).collect();
         Ok(())
     }

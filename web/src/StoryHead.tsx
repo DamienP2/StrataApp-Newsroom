@@ -7,6 +7,7 @@ import { Badge, openContextMenu, t } from '@strata/ui';
 import { useDirectory, type Contact } from './directory';
 import { endEdit, send, startEdit, typeSlug, useLive, type Story, type StoryPatch, type StoryPerson } from './live';
 import { Avatar, STATUS_LABEL } from './parts';
+import { GuestCall } from './Call';
 import { DurPick, PeoplePop, type PersonOpt } from './Pop';
 import { mayValidate, useShow } from './shows';
 import { abbr, actual, clipSecs, fmt, held, initials, pages, speakSecs } from './time';
@@ -35,7 +36,7 @@ function roleOf(c: Contact | undefined, air: boolean): string {
 }
 
 /** Les personnes d'un groupe : une par ligne, son rôle (changeable), « + » pour en ajouter. */
-function Group({ label, Icon, list, air, write, groups, onChange }: { label: string; Icon: LucideIcon; list: StoryPerson[]; air: boolean; write: boolean; groups: { label: string; list: PersonOpt[] }[]; onChange: (v: StoryPerson[]) => void }) {
+function Group({ label, Icon, list, air, write, groups, onChange, extra }: { label: string; Icon: LucideIcon; list: StoryPerson[]; air: boolean; write: boolean; groups: { label: string; list: PersonOpt[] }[]; onChange: (v: StoryPerson[]) => void; extra?: (p: StoryPerson) => React.ReactNode }) {
   const directory = useDirectory((x) => x.people);
   const [open, setOpen] = useState(false);
   const add = useRef<HTMLButtonElement>(null);
@@ -87,6 +88,7 @@ function Group({ label, Icon, list, air, write, groups, onChange }: { label: str
             ) : (
               <small>{roleLabel(p.role)}</small>
             )}
+            {extra?.(p)}
             {write && (
               <button type="button" className="x" title={t('Remove')} onClick={() => onChange(list.filter((q) => q.name !== p.name))}>
                 <X size={12} />
@@ -175,7 +177,7 @@ export function StoryHead({ s, eds, write, onHistory }: { s: Story; eds: [string
           </div>
         </div>
         <div className="ppl">
-          <Group label={t('On-air people')} Icon={Tv} list={s.onAir ?? []} air write={write} groups={airGroups} onChange={(v) => patch({ onAir: v })} />
+          <Group label={t('On-air people')} Icon={Tv} list={s.onAir ?? []} air write={write} groups={airGroups} onChange={(v) => patch({ onAir: v })} extra={(p) => <GuestCall s={s} name={p.name} />} />
           <Group label={t('Team')} Icon={Users} list={s.crew ?? []} air={false} write={write} groups={crewGroups} onChange={(v) => patch({ crew: v })} />
         </div>
       </div>

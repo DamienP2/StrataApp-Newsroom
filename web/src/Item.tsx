@@ -120,7 +120,7 @@ function Wave({ url, Icon }: { url: string | null; Icon: typeof Film }) {
 }
 
 /** Une durée réglée à la fenêtre des minutes et secondes. */
-function DurButton({ value, title, write, onCommit }: { value: number; title: string; write: boolean; onCommit: (v: number) => void }) {
+export function DurButton({ value, title, write, onCommit }: { value: number; title: string; write: boolean; onCommit: (v: number) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
   return (
@@ -134,7 +134,7 @@ function DurButton({ value, title, write, onCommit }: { value: number; title: st
 }
 
 /** Retirer un élément : confirmé, avec sa vignette, son titre, sa durée et son fichier. */
-function RemoveConfirm({ thumb, thumbCls, title, info, onYes, onClose }: { thumb: React.ReactNode; thumbCls: string; title: string; info: string; onYes: () => void; onClose: () => void }) {
+export function RemoveConfirm({ thumb, thumbCls, title, info, extra, onYes, onClose }: { thumb: React.ReactNode; thumbCls: string; title: string; info: string; extra?: React.ReactNode; onYes: () => void; onClose: () => void }) {
   const yes = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     yes.current?.focus();
@@ -157,6 +157,7 @@ function RemoveConfirm({ thumb, thumbCls, title, info, onYes, onClose }: { thumb
             {info && <small className="mono">{info}</small>}
           </div>
         </div>
+        {extra}
         <div className="f">
           <button type="button" className="st-btn" onClick={onClose}>
             {t('Cancel')}

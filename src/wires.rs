@@ -490,6 +490,11 @@ mod tests {
         assert_eq!(a[0].link, "https://example.com/2");
         assert!(parse_feed("x", "pas du xml").is_err());
         let store = Wires::memory();
+        // Récentes, sinon le ménage (7 jours) les retire aussitôt.
+        let mut w = w;
+        for x in &mut w {
+            x.at = crate::now_ms();
+        }
         assert_eq!(store.add(&w).unwrap(), 2);
         assert_eq!(store.add(&w).unwrap(), 0);
         assert_eq!(store.list("intercités", "").unwrap().len(), 1);

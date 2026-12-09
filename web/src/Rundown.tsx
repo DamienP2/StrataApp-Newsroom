@@ -20,6 +20,7 @@ import {
   Mic,
   Pause,
   Pencil,
+  Phone,
   Plus,
   RefreshCw,
   Timer,
@@ -33,6 +34,7 @@ import {
 import { Dropdown, Empty, Modal, confirmDialog, locale, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { HistoryDialog } from './History';
+import { inviteId, stateOf, useCall } from './call';
 import { can, loadList, open, roomNames, select, send, useLive, type Block, type Op, type Rundown, type Story } from './live';
 import { airEnd, channelName, dropItem, elKind, isItem, useMos, type MosObj } from './mos';
 import { jingleIcon, LibraryPick, players, sounds } from './Elements';
@@ -74,7 +76,7 @@ interface Cell {
   chg: boolean;
 }
 
-const EL_ICON: Record<string, LucideIcon> = { VIDEO: Film, CG: Layers, LIVE: Radio, AUDIO: Mic };
+const EL_ICON: Record<string, LucideIcon> = { VIDEO: Film, CG: Layers, LIVE: Radio, AUDIO: Mic, CALL: Phone };
 
 
 /** Le lecteur d'un jingle (sans choix : le premier proposé). */
@@ -103,14 +105,17 @@ function Items({ s }: { s: Story }) {
       </span>
     );
   }
+  const invites = useCall((x) => x.invites);
   const out: { key: string; Icon: LucideIcon; todo: boolean; tip: string; k: string; st: string }[] = [];
   const cam = s.blocks.find((b) => b.kind === 'text' && b.cam);
   if (cam) out.push({ key: 'cam', Icon: Video, todo: false, tip: cam.cam, k: 'CAM', st: '' });
   for (const b of s.blocks as Block[]) {
     if (b.kind !== 'mos' || !b.mos) continue;
-    const todo = !b.mos.mosId;
     const k = elKind(b.mos.objId, b.mos.kind);
-    const [st, label] = todo ? ['', 'To supply'] : itemState(b.mos.status);
+    const todo = !b.mos.mosId && k !== 'CALL';
+    // Un invité Call : son état chez Call (programmée, envoyée, en test, prêt…).
+    let [st, label] = todo ? ['', 'To supply'] : itemState(b.mos.status);
+    if (k === 'CALL') [label, st] = stateOf(invites[inviteId(b.mos)]?.state);
     out.push({ key: b.id, Icon: EL_ICON[k] || Box, todo, k, st, tip: [b.mos.slug, mosSecs(b) ? fmt(mosSecs(b)) : '', label && t(label)].filter(Boolean).join(' · ') });
   }
   return (

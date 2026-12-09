@@ -14,12 +14,13 @@ function ContactDialog({ edit, onClose }: { edit?: Contact; onClose: () => void 
   const [role, setRole] = useState<Role>(edit?.role ?? 'guest');
   const [title, setTitle] = useState(edit?.title ?? '');
   const [phone, setPhone] = useState(edit?.phone ?? '');
+  const [email, setEmail] = useState(edit?.email ?? '');
   const [notes, setNotes] = useState(edit?.notes ?? '');
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     if (!name.trim() || busy) return;
     setBusy(true);
-    const body = { name: name.trim(), role, title, phone, notes };
+    const body = { name: name.trim(), role, title, phone, email: email.trim(), notes };
     try {
       await (edit ? api('PUT', `/api/people/${edit.id}`, body) : api('POST', '/api/people', body));
       onClose();
@@ -63,6 +64,10 @@ function ContactDialog({ edit, onClose }: { edit?: Contact; onClose: () => void 
         <label>
           {t('Phone')}
           <input value={phone} onChange={(x) => setPhone(x.target.value)} />
+        </label>
+        <label>
+          {t('E-mail')}
+          <input type="email" value={email} onChange={(x) => setEmail(x.target.value)} />
         </label>
         <label className="top">
           {t('Notes')}

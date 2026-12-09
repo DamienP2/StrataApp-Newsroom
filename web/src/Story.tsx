@@ -2,12 +2,14 @@
 // morceau par morceau (consigne à gauche, texte lu à droite). Un morceau où quelqu'un écrit est en
 // lecture seule pour les autres, avec son nom.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Ellipsis, FileText, Plus, Trash2 } from 'lucide-react';
+import { Ellipsis, FileText, Phone, Plus, Trash2 } from 'lucide-react';
 import { Empty, confirmDialog, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { watchDirectory } from './directory';
 import { can, endEdit, focusBlock, pickBlock, send, startEdit, typeBlock, useLive, type Block, type ElementKind, type Person, type Story } from './live';
 import { EL } from './Elements';
 import { ItemBlock, REMOVE, nextBlock } from './Item';
+import { CallBlock, openCall } from './Call';
+import { isCall, useCallAllowed } from './call';
 import { isItem, openPlugin, useMos } from './mos';
 import { ownPlugins, pluginIcon } from './Plugins';
 import { JinglePanel } from './Jingle';
@@ -174,6 +176,7 @@ export function StoryView() {
   /** Le « + » ouvert entre deux morceaux (après celui-ci). */
   const [ins, setIns] = useState<{ after: string; el: HTMLElement } | null>(null);
   const plugins = ownPlugins(useMos((x) => x.info?.plugins));
+  const call = useCallAllowed();
   useEffect(watchDirectory, []);
   // Retour arrière ou Suppr : le morceau choisi (avec la même confirmation que Retirer).
   const delBlock = useRef<() => void>(() => {});
@@ -225,6 +228,7 @@ export function StoryView() {
   const insert = (after: string, k: 'TEXT' | ElementKind | 'PLUGINS', el: HTMLElement) => {
     setIns(null);
     if (k === 'TEXT') void addText(s.id, after);
+    else if (k === 'CALL') openCall({ story: s.id, after });
     else if (k === 'PLUGINS') pluginMenu({ currentTarget: el }, after);
     else void addPlace(s.id, k, after);
   };
@@ -303,7 +307,7 @@ export function StoryView() {
                 {g.map((b) => (
                   <Reorder key={b.id} id={b.id} write={write} at={moveAt === b.id}>
                     {band(b.id)}
-                    <ItemBlock s={s} b={b} write={write} />
+                    {isCall(b.mos) ? <CallBlock s={s} b={b} write={write} /> : <ItemBlock s={s} b={b} write={write} />}
                   </Reorder>
                 ))}
               </div>
@@ -330,6 +334,11 @@ export function StoryView() {
               </button>
             );
           })}
+          {call && (
+            <button type="button" className="st-btn small ghost k-CALL" onClick={() => openCall({ story: s.id })}>
+              <Phone size={13} /> Call
+            </button>
+          )}
           <button type="button" className="st-icon-btn ghost" title={t('Plugins')} disabled={!plugins.length} onClick={(e) => pluginMenu(e)}>
             <Ellipsis size={15} />
           </button>
@@ -350,6 +359,12 @@ export function StoryView() {
               </button>
             );
           })}
+          {call && (
+            <button type="button" className="it k-CALL" onClick={(e) => insert(ins.after, 'CALL', e.currentTarget)}>
+              <Phone size={14} />
+              <span className="nm">Call</span>
+            </button>
+          )}
           <div className="sp" />
           <button type="button" className="it" disabled={!plugins.length} onClick={() => insert(ins.after, 'PLUGINS', ins.el)}>
             <Ellipsis size={14} />

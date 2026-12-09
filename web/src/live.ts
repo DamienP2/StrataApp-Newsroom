@@ -60,7 +60,7 @@ export interface MosItem {
   source?: string;
 }
 
-export type ElementKind = 'VIDEO' | 'CG' | 'LIVE' | 'AUDIO';
+export type ElementKind = 'VIDEO' | 'CG' | 'LIVE' | 'AUDIO' | 'CALL';
 
 export interface Block {
   id: string;

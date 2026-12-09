@@ -4,6 +4,7 @@
 //! connecté (`X-Strata-*`).
 mod api;
 mod audit;
+mod call;
 mod hub;
 mod model;
 mod mos;
@@ -305,6 +306,8 @@ pub struct App {
     pub people: people::People,
     pub shows: shows::Shows,
     pub wires: wires::Wires,
+    /// Les invités du plugin Call.
+    pub call: call::Call,
     settings: RwLock<Settings>,
     /// Ce que le Core partage (fuseau horaire), gardé un instant.
     shared: Mutex<Option<(Instant, Value)>>,
@@ -391,6 +394,7 @@ pub fn router(app: Arc<App>) -> axum::Router {
         .merge(people::routes())
         .merge(shows::routes())
         .merge(wires::routes())
+        .merge(call::routes())
         .fallback(web)
         .with_state(app)
 }
@@ -445,6 +449,7 @@ async fn main() {
         wires,
         people,
         shows,
+        call: call::Call::default(),
         settings: RwLock::new(Settings::load(&data_dir)),
         shared: Mutex::new(None),
     });
@@ -464,6 +469,7 @@ async fn main() {
     };
     tokio::spawn(mos::run(app.clone()));
     tokio::spawn(wires::run(app.clone()));
+    tokio::spawn(call::run(app.clone()));
     let shutdown = async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("SIGTERM");

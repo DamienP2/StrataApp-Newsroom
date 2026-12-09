@@ -776,6 +776,9 @@ fn ro_parts(
                 player.filter(|_| to_core).map(str::to_string)
             } else if s.jingle && m.kind == "AUDIO" {
                 sound.or(player).filter(|_| to_core).map(str::to_string)
+            } else if m.obj_id.starts_with("call:") {
+                // Un invité Call sans canal attend (Call le place sur le canal voulu).
+                None
             } else {
                 channel_of(&m.obj_id)
             };
@@ -2026,6 +2029,7 @@ mod tests {
             people: crate::people::People::memory(),
             shows: crate::shows::Shows::memory(),
             wires: crate::wires::Wires::memory(),
+            call: crate::call::Call::new("http://127.0.0.1:1"),
             settings: RwLock::new(set),
             shared: Mutex::new(None),
         });
@@ -2924,6 +2928,7 @@ mod tests {
             people: crate::people::People::memory(),
             shows: crate::shows::Shows::memory(),
             wires: crate::wires::Wires::memory(),
+            call: crate::call::Call::new("http://127.0.0.1:1"),
             settings: RwLock::new(set),
             shared: Mutex::new(None),
         })

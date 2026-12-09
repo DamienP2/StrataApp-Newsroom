@@ -8,6 +8,7 @@ import { Printer, X } from 'lucide-react';
 import { locale, t } from '@strata/ui';
 import { useLive, type Block, type Rundown, type Story } from './live';
 import { channelName, elKind, graphic, graphicPreview } from './mos';
+import { callCfg, describe, hmOf, useCall } from './call';
 import { loadSources, useSources } from './Media';
 import { ShowLogo } from './Shows';
 import { useShow } from './shows';
@@ -21,6 +22,28 @@ function Media({ b }: { b: Block }) {
     <div className="pr-el">
       <b>{m.slug || m.objId || '—'}</b>
       <small>{[channelName(m.channel), d ? fmt(d) : ''].filter(Boolean).join(' · ')}</small>
+    </div>
+  );
+}
+
+/** Un invité Call : son nom, « Call · Direct · Canal 2 · 16:9 », l'ouverture et la fermeture du lien. */
+function CallPaper({ b }: { b: Block }) {
+  const m = b.mos!;
+  const c = callCfg(m);
+  const inv = useCall((x) => x.invites[c.id]);
+  const opens = inv?.opens ?? c.opens;
+  const closes = inv?.closes ?? c.closes;
+  const d = mosSecs(b);
+  const parts = describe(inv?.kind ?? c.kind, inv ? inv.target : c.target, inv?.fmt ?? c.fmt);
+  return (
+    <div className="pr-el">
+      <b>{m.slug || c.name || '—'}</b>
+      <small>{['Call', ...parts, d ? fmt(d) : ''].filter(Boolean).join(' · ')}</small>
+      {opens !== null && closes !== null && (
+        <small>
+          {hmOf(opens)} → {hmOf(closes)}
+        </small>
+      )}
     </div>
   );
 }
@@ -149,6 +172,9 @@ export function Paper({ rd, stories, onClose }: { rd: Rundown; stories: Story[];
             <div key={b.id} className="pr-el">
               <b>{b.mos!.slug || live(b.mos!.source) || '—'}</b>
             </div>
+          ))}
+          {of('CALL').map((b) => (
+            <CallPaper key={b.id} b={b} />
           ))}
         </td>
         <td className="n">{d ? fmt(d) : ''}</td>

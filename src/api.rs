@@ -313,6 +313,7 @@ async fn me(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> Json<Val
         "newsroom.air",
         "newsroom.plan",
         "newsroom.people",
+        crate::call::RIGHT,
     ]
     .into_iter()
     .filter(|r| me.can(r))
@@ -481,6 +482,7 @@ mod tests {
             people: crate::people::People::memory(),
             shows: crate::shows::Shows::memory(),
             wires: crate::wires::Wires::memory(),
+            call: crate::call::Call::new("http://127.0.0.1:1"),
             settings: RwLock::new(Settings::default()),
             shared: Mutex::new(None),
         }))

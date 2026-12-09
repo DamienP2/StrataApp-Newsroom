@@ -2,12 +2,12 @@
 // fenêtre. Ils envoient leurs éléments par postMessage (`ncsItem`) : mis dans le sujet ouvert, ou
 // à la place de l'élément qu'on y a rouvert.
 import { useEffect, useRef } from 'react';
-import { Film, Layers, Mic, MonitorPlay, Radio, type LucideIcon } from 'lucide-react';
+import { Film, Layers, Mic, MonitorPlay, Phone, Radio, type LucideIcon } from 'lucide-react';
 import { Modal } from '@strata/ui';
 import { useLive } from './live';
 import { appInfo, isItem, itemXml, openPlugin, putItem, useMos, withMosId, type Plugin } from './mos';
 
-const ICONS: Record<string, LucideIcon> = { layers: Layers, film: Film, radio: Radio, mic: Mic };
+const ICONS: Record<string, LucideIcon> = { layers: Layers, film: Film, radio: Radio, mic: Mic, phone: Phone };
 export const pluginIcon = (name: string): LucideIcon => ICONS[name] ?? MonitorPlay;
 
 /** Les plugins HTML5 des réglages (ceux des plugins Strata ont leurs boutons). */

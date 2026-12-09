@@ -9,6 +9,8 @@ import { getPref, setPref, setPrefUser, usePref } from './prefs';
 import { loadMos } from './mos';
 import { ElementHost } from './Elements';
 import { PluginHost } from './Plugins';
+import { CallFollow, CallHost } from './Call';
+import { watchCall } from './call';
 import { ShowLogo, ShowsView } from './Shows';
 import { useShow, watchShows } from './shows';
 import { connect, loadList, onEvent, open, useLive, type Me, type Settings } from './live';
@@ -113,6 +115,7 @@ function Desk() {
   // Les appareils, leurs plugins et les canaux : pour les éléments du sujet.
   useEffect(() => {
     void loadMos();
+    watchCall();
     const every = setInterval(() => void loadMos(), 10_000);
     return () => clearInterval(every);
   }, []);
@@ -270,6 +273,8 @@ function Main({ me }: { me: Me }) {
       </div>
       <ElementHost />
       <PluginHost />
+      <CallHost />
+      <CallFollow />
     </div>
   );
 }

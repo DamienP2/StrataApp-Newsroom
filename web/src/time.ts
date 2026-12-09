@@ -13,9 +13,11 @@ export const mosSecs = (b: Block) => (b.mos && b.mos.tb ? Math.round((b.mos.edDu
 /** Le type d'un élément : celui donné (à fournir), sinon d'après le plugin Strata qui l'a fait
  *  (`graphics:` synthé, `livecut:` vidéo), sinon inconnu. */
 export function elKind(objId: string, kind = ''): string {
+  if (objId.startsWith('call:')) return 'CALL';
   if (kind === 'VIDEO' || kind === 'CG' || kind === 'LIVE' || kind === 'AUDIO') return kind;
   if (objId.startsWith('graphics:')) return 'CG';
   if (objId.startsWith('livecut:') || objId.startsWith('air:')) return 'VIDEO';
+  if (objId.startsWith('call:')) return 'CALL';
   return '';
 }
 

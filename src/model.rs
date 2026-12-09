@@ -1190,8 +1190,9 @@ impl Doc {
                     .iter_mut()
                     .find(|b| b.id == block && b.kind == "mos")
                     .ok_or("this item no longer exists")?;
-                // Sans canal, il garde celui qui lui était donné (le lecteur d'une vidéo à fournir).
-                if item.channel.is_empty() {
+                // Sans canal, il garde celui qui lui était donné (le lecteur d'une vidéo à fournir) ;
+                // un invité Call sans canal est en attente.
+                if item.channel.is_empty() && !item.obj_id.starts_with("call:") {
                     item.channel = b
                         .mos
                         .as_ref()

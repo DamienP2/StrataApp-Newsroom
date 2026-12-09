@@ -55,3 +55,9 @@ id = "newsroom.people"
 group = "Rédaction"
 name = "Gérer l'annuaire"
 default = true
+
+[[rights]]
+id = "newsroom.call"
+group = "Rédaction"
+name = "Inviter des invités Call"
+default = true
