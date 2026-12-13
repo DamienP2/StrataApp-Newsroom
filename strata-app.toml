@@ -12,6 +12,63 @@ core = ">=0.5.98, <1"
 [run]
 command = "bin/strata-newsroom"
 
+# API, montrée par le Core (Réglages › Newsroom › API). Pas de [control] : Newsroom n'écoute ni
+# OSC ni TCP (son port TCP est celui de MOS). Ses chemins passent par le Core avec une session.
+[api]
+http = "/api"
+events = "/api/ws"
+
+[[api.commands]]
+id = "air"
+group = "Antenne"
+name = "Antenne"
+description = "airStart : début au premier sujet ; airNext : sujet suivant ; airStop : fin."
+http = "POST /rundowns/{rundown}/ops"
+body = '{"ops": [{"op": "{op}"}]}'
+params = [
+  { id = "rundown", name = "Conducteur", description = "id du conducteur", example = "r1" },
+  { id = "op", name = "Action", description = "airStart, airNext ou airStop", example = "airNext" },
+]
+
+[[api.commands]]
+id = "air-set"
+group = "Antenne"
+name = "Sujet à l'antenne"
+description = "Passe un sujet à l'antenne."
+http = "POST /rundowns/{rundown}/ops"
+body = '{"ops": [{"op": "airSet", "story": "{story}"}]}'
+params = [
+  { id = "rundown", name = "Conducteur", description = "id du conducteur", example = "r1" },
+  { id = "story", name = "Sujet", description = "id du sujet", example = "s1" },
+]
+
+[[api.commands]]
+id = "send-room"
+group = "Régie"
+name = "Envoyer en régie"
+description = "Envoie le conducteur à une régie."
+http = "POST /rundowns/{rundown}/ops"
+body = '{"ops": [{"op": "sendRoom", "room": "{room}"}]}'
+params = [
+  { id = "rundown", name = "Conducteur", description = "id du conducteur", example = "r1" },
+  { id = "room", name = "Régie", description = "nom de la régie", example = "Régie A" },
+]
+
+[[api.commands]]
+id = "rundowns"
+group = "État"
+name = "Conducteurs"
+description = "Les conducteurs."
+http = "GET /rundowns"
+
+[[api.commands]]
+id = "rundown"
+group = "État"
+name = "Conducteur"
+description = "Un conducteur, ses sujets et l'antenne."
+http = "GET /rundowns/{rundown}"
+params = [{ id = "rundown", name = "Conducteur", description = "id du conducteur", example = "r1" }]
+
 [[rights]]
 id = "newsroom.access"
 group = "Rédaction"
