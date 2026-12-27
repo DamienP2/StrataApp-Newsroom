@@ -2,7 +2,7 @@
 //! champs et leurs valeurs (`GET /strata/settings`), les valeurs changées (`PUT`), et le Core qui
 //! dit que ses réglages ont changé (`POST /strata/changed`).
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::StatusCode,
     routing::{get, post},
     Json, Router,
@@ -11,12 +11,104 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-use crate::{user::User, ApiResult, App, Device, Feed, RoomChannel};
+use crate::{model::valid_day, user::User, ApiResult, App, Device, Feed, RoomChannel};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/strata/settings", get(get_settings).put(put_settings))
         .route("/strata/changed", post(changed))
+        .route("/strata/day", get(day))
+}
+
+#[derive(Deserialize)]
+struct Day {
+    #[serde(default)]
+    day: String,
+}
+
+/// Le jour, pour les plugins du serveur (Dashboard, Display…) : les éditions et les émissions
+/// prévues, avec leur régie et leurs présentateurs, et ceux qui y travaillent. `/strata/…` n'est
+/// jamais relayé à un navigateur.
+async fn day(State(s): State<Arc<App>>, Query(q): Query<Day>) -> ApiResult<Json<Value>> {
+    if !valid_day(&q.day) {
+        return Err((StatusCode::BAD_REQUEST, "day: AAAA-MM-JJ".into()));
+    }
+    let shows = s
+        .shows
+        .all()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let name_of = |id: &str| shows.iter().find(|x| x.id == id);
+    let mut out: Vec<Value> = Vec::new();
+    let mut team: Vec<(String, String, String)> = Vec::new();
+    let mut done: Vec<String> = Vec::new();
+    for r in s.hub.list(Some(&q.day))? {
+        if r.template || r.day != q.day {
+            continue;
+        }
+        let doc = s.hub.doc(&r.id)?;
+        let show = name_of(&r.show);
+        let name = show.map_or(r.name.clone(), |x| x.name.clone());
+        for p in &doc.rundown.presenters {
+            team.push((p.clone(), "presenter".into(), name.clone()));
+        }
+        for p in doc
+            .ordered()
+            .iter()
+            .flat_map(|st| st.on_air.iter().chain(&st.crew))
+        {
+            team.push((p.name.clone(), p.role.clone(), name.clone()));
+        }
+        done.push(r.show.clone());
+        out.push(json!({ "id": r.id, "name": name, "room": r.room, "start": r.start, "end": r.end, "air": r.air, "people": doc.rundown.presenters }));
+    }
+    // Une émission de ce jour dont le conducteur n'existe pas encore.
+    let week = weekday(&q.day);
+    for x in shows
+        .iter()
+        .filter(|x| x.days.get(week) == Some(&true) && !done.contains(&x.id))
+    {
+        for p in &x.presenters {
+            team.push((p.clone(), "presenter".into(), x.name.clone()));
+        }
+        out.push(json!({ "id": x.id, "name": x.name, "room": x.room, "start": x.start, "end": x.end, "air": false, "people": x.presenters }));
+    }
+    out.sort_by_key(|x| x["start"].as_u64());
+    let mut people: Vec<Value> = Vec::new();
+    for (name, role, show) in team {
+        match people
+            .iter_mut()
+            .find(|p| p["name"] == name.as_str() && p["role"] == role.as_str())
+        {
+            Some(p) => {
+                let l = p["shows"].as_array_mut().expect("a list");
+                if !l.iter().any(|x| x == show.as_str()) {
+                    l.push(json!(show));
+                }
+            }
+            None => people.push(json!({ "name": name, "role": role, "shows": [show] })),
+        }
+    }
+    Ok(Json(json!({ "shows": out, "people": people })))
+}
+
+/// Le jour de la semaine d'une date (0 : lundi).
+fn weekday(day: &str) -> usize {
+    let n = |r: std::ops::Range<usize>| day[r].parse::<i64>().unwrap_or(1);
+    let (y, m, d) = (n(0..4), n(5..7), n(8..10));
+    let (y, m) = if m < 3 { (y - 1, m + 12) } else { (y, m) };
+    // Zeller, ramené à lundi = 0.
+    let h = (d + 13 * (m + 1) / 5 + y + y / 4 - y / 100 + y / 400).rem_euclid(7);
+    ((h + 5) % 7) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn weekdays() {
+        assert_eq!(super::weekday("2026-12-28"), 0);
+        assert_eq!(super::weekday("2026-12-27"), 6);
+        assert_eq!(super::weekday("2028-02-29"), 1);
+    }
 }
 
 async fn changed() -> StatusCode {

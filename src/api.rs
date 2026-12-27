@@ -508,6 +508,30 @@ mod tests {
         (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }
 
+    /// Le jour, pour les autres plugins : sans session (jamais relayé), les éditions et leur équipe.
+    #[tokio::test]
+    async fn the_day() {
+        let app = app();
+        let all = crate::rights::RIGHTS.join(",");
+        let new = json!({ "name": "Le 20h", "day": "2026-12-28", "start": 72_000, "end": 74_400, "presenters": ["Ann"], "room": "Régie A" });
+        assert_eq!(
+            call(&app, "POST", "/api/rundowns", &all, Some(new)).await.0,
+            200
+        );
+        let (code, v) = call(&app, "GET", "/strata/day?day=2026-12-28", "", None).await;
+        assert_eq!(
+            (code, v["shows"][0]["name"].as_str()),
+            (200, Some("Le 20h"))
+        );
+        assert_eq!(v["shows"][0]["start"], 72_000);
+        let (_, v) = call(&app, "GET", "/strata/day?day=2026-12-29", "", None).await;
+        assert_eq!(v["shows"], json!([]));
+        assert_eq!(
+            call(&app, "GET", "/strata/day?day=x", "", None).await.0,
+            400
+        );
+    }
+
     #[tokio::test]
     async fn rundown_flow() {
         let app = app();
