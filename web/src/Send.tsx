@@ -268,7 +268,7 @@ function SendModal({ rd, room, onClose }: { rd: Rundown; room: string; onClose: 
 
 function RoomModal({ rd, onClose }: { rd: Rundown; onClose: () => void }) {
   const [log, setLog] = useState<Entry[] | null>(null);
-  const write = can('newsroom.rundown');
+  const write = can('newsroom.send');
   useEffect(() => {
     api<{ entries: Entry[] }>('GET', `/api/rundowns/${rd.id}/history`)
       .then((r) => setLog(r.entries.filter((e) => e.at >= (rd.sentAt ?? 0))))
@@ -344,7 +344,7 @@ export function SendButton({ rd, stories }: { rd: Rundown; stories: Story[] }) {
   const sent = !!(rd.mos && rd.sentAt);
   const n = changedSince(rd, stories).length;
   const waiting = unvalidated(stories);
-  if (!sent && !can('newsroom.rundown')) return null;
+  if (!sent && !can('newsroom.send')) return null;
   if (!sent)
     return (
       <>

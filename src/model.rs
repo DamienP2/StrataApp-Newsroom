@@ -448,38 +448,7 @@ pub enum Op {
     AirStop,
 }
 
-/// Ce dont un changement a besoin, pour vérifier les droits.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub enum Need {
-    /// Écrire dans un sujet.
-    Write,
-    /// Construire le conducteur : sujets ajoutés, retirés, déplacés, horaires.
-    Rundown,
-    /// Valider un sujet.
-    Validate,
-    /// Piloter l'antenne.
-    Air,
-}
-
 impl Op {
-    pub fn need(&self) -> Need {
-        match self {
-            Op::AddStory { .. }
-            | Op::AddJingle { .. }
-            | Op::DeleteStory { .. }
-            | Op::RestoreStory { .. }
-            | Op::MoveStory { .. }
-            | Op::PatchRundown { .. }
-            | Op::SendRoom { .. } => Need::Rundown,
-            Op::PatchStory { fields, .. } if fields.status.as_deref() == Some("ok") => {
-                Need::Validate
-            }
-            Op::PatchStory { fields, .. } if fields.prep.is_some() => Need::Rundown,
-            Op::AirStart | Op::AirNext | Op::AirSet { .. } | Op::AirStop => Need::Air,
-            _ => Need::Write,
-        }
-    }
-
     /// Le texte d'un morceau qu'il change (pour le verrou de celui qui y écrit).
     pub fn block(&self) -> Option<(&str, &str)> {
         match self {
@@ -511,11 +480,11 @@ const MAX_SLUG: usize = 200;
 /// Les éléments à fournir.
 const ELEMENTS: [&str; 4] = ["VIDEO", "CG", "LIVE", "AUDIO"];
 const MAX_FIELD: usize = 120;
-const MAX_TEXT: usize = 100_000;
+pub const MAX_TEXT: usize = 100_000;
 const MAX_BLOCKS: usize = 400;
 pub const MAX_STORIES: usize = 1000;
 
-fn cut(s: &str, n: usize) -> String {
+pub fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
@@ -571,7 +540,13 @@ fn opt_one_or_many<'de, D: serde::Deserializer<'de>>(
 pub struct Doc {
     pub rundown: Rundown,
     pub stories: Vec<Story>,
+    /// Les derniers sujets retirés, tels qu'ils étaient (en mémoire seulement) : ce qui revient
+    /// par « Annuler » leur est comparé (`rights.rs`).
+    pub removed: Vec<Story>,
 }
+
+/// Combien de sujets retirés un conducteur garde en mémoire.
+const MAX_REMOVED: usize = 100;
 
 /// Un identifiant court, unique sur ce serveur.
 pub fn new_id(prefix: &str) -> String {
@@ -869,10 +844,15 @@ impl Doc {
                         .cloned();
                     self.rundown.air = next.map(|story| Air { story, since: now });
                 }
-                let n = self.stories.len();
-                self.stories.retain(|s| s.id != id);
-                if self.stories.len() == n {
-                    return Err("this story no longer exists".into());
+                let i = self
+                    .stories
+                    .iter()
+                    .position(|s| s.id == id)
+                    .ok_or("this story no longer exists")?;
+                let gone = self.stories.remove(i);
+                self.removed.push(gone);
+                if self.removed.len() > MAX_REMOVED {
+                    self.removed.remove(0);
                 }
                 self.rundown.order.retain(|x| *x != id);
                 ch.rundown = true;
@@ -1010,6 +990,7 @@ impl Doc {
                 story.sync_jingle();
                 touch(&mut story);
                 let id = story.id.clone();
+                self.removed.retain(|s| s.id != id);
                 self.stories.push(story);
                 self.place(&id, before.as_deref());
                 ch.rundown = true;
@@ -1424,6 +1405,7 @@ fn set_air(m: &mut MosItem, end: &str, audio: Option<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rights::{needs, Need};
 
     fn doc() -> Doc {
         Doc {
@@ -1432,7 +1414,7 @@ mod tests {
                 name: "JT".into(),
                 ..Rundown::default()
             },
-            stories: vec![],
+            ..Doc::default()
         }
     }
 
@@ -1638,7 +1620,7 @@ mod tests {
         ]))
         .unwrap();
         for op in into_prep {
-            assert_eq!(op.need(), Need::Rundown);
+            assert_eq!(needs(&op, &d), [Need::Rundown]);
             d.apply(op, "a").unwrap();
         }
         assert!(d.story(&a).unwrap().prep);
@@ -1742,7 +1724,8 @@ mod tests {
             id: s.clone(),
             fields: f,
         };
-        assert_eq!(op.need(), Need::Validate);
+        // La validation et la durée : un droit chacune.
+        assert_eq!(needs(&op, &d), [Need::Validate, Need::Write]);
         d.apply(op, "a").unwrap();
         assert_eq!(d.story(&s).unwrap().plan, 99);
         assert!(d
@@ -1762,7 +1745,7 @@ mod tests {
         let a = add(&mut d, "A", None);
         let b = add(&mut d, "B", Some(&a));
         let c = add(&mut d, "C", Some(&b));
-        assert_eq!(Op::AirNext.need(), Need::Air);
+        assert_eq!(needs(&Op::AirNext, &d), [Need::Air]);
         assert!(d.apply(Op::AirNext, "a").is_err());
         let fields = StoryFields {
             float: Some(true),
@@ -2205,7 +2188,7 @@ mod tests {
         assert_eq!(slugs(&d), ["A", "C"]);
         let c = d.rundown.order[1].clone();
         let back = op(serde_json::json!({"op":"restoreStory","story":st,"before":c}));
-        assert_eq!(back.need(), Need::Rundown);
+        assert_eq!(needs(&back, &d), [Need::Remove]);
         d.apply(back.clone(), "a").unwrap();
         assert_eq!(slugs(&d), ["A", "B", "C"]);
         assert_eq!(d.story(&b).unwrap().blocks, st.blocks);

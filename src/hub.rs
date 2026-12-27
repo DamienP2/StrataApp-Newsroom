@@ -24,7 +24,8 @@ use std::{
 use tokio::sync::{broadcast, watch};
 
 use crate::{
-    model::{new_id, valid_day, Block, Change, Doc, Need, Op, Rundown, Story},
+    model::{new_id, valid_day, Block, Change, Doc, Op, Rundown, Story},
+    rights::{needs, Need},
     store::{RundownInfo, Store},
     user::User,
     ApiResult, App,
@@ -76,6 +77,20 @@ fn fail(code: StatusCode, e: impl Into<String>) -> (StatusCode, String) {
 fn db(e: String) -> (StatusCode, String) {
     tracing::error!("ERROR {e}");
     (StatusCode::INTERNAL_SERVER_ERROR, e)
+}
+
+/// Un morceau où quelqu'un d'autre écrit ne se change pas.
+fn unlocked(op: &Op, locked: &[(String, String, String)]) -> ApiResult<()> {
+    let who = op
+        .block()
+        .and_then(|(story, block)| locked.iter().find(|(s, b, _)| s == story && b == block));
+    match who {
+        Some((_, _, name)) => Err(fail(
+            StatusCode::CONFLICT,
+            format!("{name} is writing here"),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Un nouveau conducteur.
@@ -170,6 +185,26 @@ impl Hub {
             }
             None => me.can("newsroom.validate"),
         }
+    }
+
+    /// Tous les droits qu'un changement demande sur ce conducteur (403 sinon).
+    fn allow(&self, me: &User, op: &Op, doc: &Doc, show: &str) -> ApiResult<()> {
+        for n in needs(op, doc) {
+            if n == Need::Validate {
+                if !self.may_validate(me, show) {
+                    return Err(fail(
+                        StatusCode::FORBIDDEN,
+                        "only the editors-in-chief validate the stories",
+                    ));
+                }
+            } else if !n.rights().iter().any(|r| me.can(r)) {
+                return Err(fail(
+                    StatusCode::FORBIDDEN,
+                    format!("missing right: {}", n.rights().join(" / ")),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn bump(&self) {
@@ -355,7 +390,7 @@ impl Hub {
                 by: me.shown().to_string(),
                 ..Rundown::default()
             },
-            stories: Vec::new(),
+            ..Doc::default()
         };
         if doc.rundown.end <= doc.rundown.start {
             doc.rundown.end = doc.rundown.start + 30 * 60;
@@ -538,44 +573,16 @@ impl Hub {
 
     /// Des changements d'un coup, dans l'ordre : tous ou aucun.
     pub fn apply(&self, me: &User, rd: &str, ops: Vec<Op>) -> ApiResult<Value> {
-        for op in &ops {
-            let right = match op.need() {
-                Need::Write => "newsroom.write",
-                Need::Rundown => "newsroom.rundown",
-                // Vérifié plus bas, d'après l'émission du conducteur.
-                Need::Validate => continue,
-                Need::Air => "newsroom.air",
-            };
-            if !me.can(right) {
-                return Err(fail(
-                    StatusCode::FORBIDDEN,
-                    format!("missing right: {right}"),
-                ));
-            }
-        }
         let mut g = self.inner.lock().unwrap();
-        // Un morceau où quelqu'un d'autre écrit ne se change pas.
-        for op in &ops {
-            if let Some((story, block)) = op.block() {
-                if let Some(p) = g.people.values().find(|p| {
-                    p.id != me.id
-                        && p.story.as_deref() == Some(story)
-                        && p.block.as_deref() == Some(block)
-                }) {
-                    return Err(fail(
-                        StatusCode::CONFLICT,
-                        format!("{} is writing here", p.name),
-                    ));
-                }
-            }
-        }
+        // Les morceaux où quelqu'un d'autre écrit.
+        let locked: Vec<(String, String, String)> = g
+            .people
+            .values()
+            .filter(|p| p.id != me.id)
+            .filter_map(|p| Some((p.story.clone()?, p.block.clone()?, p.name.clone())))
+            .collect();
+        // Celle du départ : un changement d'émission ne sert pas à valider dans le même envoi.
         let show = g.doc(rd)?.rundown.show.clone();
-        if ops.iter().any(|o| o.need() == Need::Validate) && !self.may_validate(me, &show) {
-            return Err(fail(
-                StatusCode::FORBIDDEN,
-                "only the editors-in-chief validate the stories",
-            ));
-        }
         let before = g.doc(rd)?.clone();
         let doc = g.doc(rd)?;
         let mut all = Change::default();
@@ -583,6 +590,14 @@ impl Hub {
         let mut entries = Vec::new();
         let now = crate::now_ms();
         for op in ops {
+            // Les droits de ce qu'il change vraiment, puis les verrous : un refus défait tout.
+            if let Err(e) = self
+                .allow(me, &op, doc, &show)
+                .and_then(|()| unlocked(&op, &locked))
+            {
+                *doc = before;
+                return Err(e);
+            }
             let entry = crate::audit::describe(&op, doc);
             match doc.apply(op, me.shown()) {
                 Ok(ch) => {
@@ -769,7 +784,7 @@ async fn run(app: Arc<App>, me: User, sock: WebSocket) {
     let mut sub = app.hub.subscribe();
     let conn = app.hub.join(&me);
     let can_write = me.can("newsroom.write");
-    let can_air = me.can("newsroom.air");
+    let can_prompt = me.can("newsroom.prompter");
     let mut rd: Option<String> = None;
     let mut ping = tokio::time::interval(Duration::from_secs(25));
     loop {
@@ -786,7 +801,7 @@ async fn run(app: Arc<App>, me: User, sock: WebSocket) {
                                     break;
                                 }
                             }
-                        } else if w.t == "prompt" && can_air {
+                        } else if w.t == "prompt" && can_prompt {
                             if let Ok(p) = serde_json::from_str::<Prompt>(&t) {
                                 if rd.as_deref() == Some(p.rd.as_str()) {
                                     app.hub.prompt(conn, &p);
@@ -984,6 +999,68 @@ mod tests {
         assert_eq!(hub.list(Some("2026-12-01")).unwrap().len(), 2);
         hub.delete(&boss, &r.id).unwrap();
         assert_eq!(hub.get(&r.id).unwrap_err().0, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn a_change_of_several_things_and_the_editors_in_chief() {
+        let hub = Hub::new(Store::memory());
+        let all = user("boss", &crate::rights::RIGHTS);
+        let n = json!({ "name": "JT", "day": "2026-12-05", "show": "e1" });
+        let r = hub
+            .create(&all, serde_json::from_value(n).unwrap())
+            .unwrap();
+        let ops = |v: Value| serde_json::from_value::<Vec<Op>>(v).unwrap();
+        let out = hub
+            .apply(
+                &all,
+                &r.id,
+                ops(json!([{ "op": "addStory", "slug": "UN" }])),
+            )
+            .unwrap();
+        let sid = out["created"][0].as_str().unwrap().to_string();
+        let code = |u: &User, v: Value| hub.apply(u, &r.id, ops(v)).err().map(|e| e.0.as_u16());
+        let marc = user("marc", &["newsroom.access", "newsroom.write"]);
+        let val = user("val", &["newsroom.access", "newsroom.validate"]);
+        let patch = |f: Value| json!([{ "op": "patchStory", "id": sid, "fields": f }]);
+        // Le titre et la validation d'un coup : les deux droits, et rien de fait sinon.
+        let both = patch(json!({ "slug": "X", "status": "ok" }));
+        assert_eq!(code(&marc, both.clone()), Some(403));
+        assert_eq!(code(&val, both), Some(403));
+        assert_eq!(hub.doc(&r.id).unwrap().story(&sid).unwrap().slug, "UN");
+        // Une suite refusée en route : rien n'est gardé.
+        let two = json!([
+            { "op": "patchStory", "id": sid, "fields": { "slug": "X" } },
+            { "op": "deleteStory", "id": sid },
+        ]);
+        assert_eq!(code(&marc, two), Some(403));
+        assert_eq!(hub.doc(&r.id).unwrap().story(&sid).unwrap().slug, "UN");
+        // Une émission avec ses rédacteurs en chef : eux seuls valident, même sans le droit ; et
+        // changer l'émission du conducteur dans le même envoi n'y change rien.
+        hub.set_chiefs(&[crate::shows::Show {
+            id: "e1".into(),
+            chiefs: vec!["Marc".into()],
+            ..Default::default()
+        }]);
+        let ok = patch(json!({ "status": "ok" }));
+        assert_eq!(code(&val, ok.clone()), Some(403));
+        let around = json!([
+            { "op": "patchRundown", "show": "" },
+            { "op": "patchStory", "id": sid, "fields": { "status": "ok" } },
+        ]);
+        assert_eq!(code(&all, around), Some(403));
+        assert_eq!(code(&marc, ok), None);
+        // Retiré puis remis validé, tel quel : sans valider de nouveau.
+        let was = hub.doc(&r.id).unwrap().story(&sid).unwrap().clone();
+        let tidy = user("tidy", &["newsroom.access", "newsroom.rundown.delete"]);
+        assert_eq!(
+            code(&tidy, json!([{ "op": "deleteStory", "id": sid }])),
+            None
+        );
+        assert_eq!(
+            code(&tidy, json!([{ "op": "restoreStory", "story": was }])),
+            None
+        );
+        assert_eq!(hub.doc(&r.id).unwrap().story(&sid).unwrap().status, "ok");
     }
 
     #[test]

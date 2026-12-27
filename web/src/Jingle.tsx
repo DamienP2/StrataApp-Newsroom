@@ -99,7 +99,8 @@ function Preview({ kind, url, thumb, from, len, muted }: { kind: 'VIDEO' | 'AUDI
 export function JinglePanel({ s }: { s: Story }) {
   const b = s.blocks.find((x) => x.mos);
   const write = can('newsroom.write');
-  const build = can('newsroom.rundown');
+  const media = can('newsroom.media');
+  const mayDelete = can('newsroom.rundown.delete');
   useMos((x) => x.info);
   const [hist, setHist] = useState(false);
   const [lib, setLib] = useState(false);
@@ -136,7 +137,7 @@ export function JinglePanel({ s }: { s: Story }) {
           <button type="button" className="nr-ib" title={t('History')} onClick={() => setHist(true)}>
             <HistoryIcon size={15} />
           </button>
-          {build && (
+          {mayDelete && (
             <button type="button" className="nr-ib" title={t('Delete')} onClick={() => void remove()}>
               <Trash2 size={15} />
             </button>
@@ -146,7 +147,7 @@ export function JinglePanel({ s }: { s: Story }) {
           className="ttl"
           value={s.slug}
           placeholder={t('Media item')}
-          readOnly={!write}
+          readOnly={!write && !media}
           onFocus={() => startEdit(`slug:${s.id}`)}
           onBlur={() => endEdit(`slug:${s.id}`)}
           onChange={(e) => typeSlug(s.id, e.target.value)}
@@ -161,7 +162,7 @@ export function JinglePanel({ s }: { s: Story }) {
               <File size={12} />
               <span>{fileName(m)}</span>
             </span>
-            {write && (
+            {media && (
               <button type="button" className="nr-ib sm" title={t('Replace')} onClick={() => setLib(true)}>
                 <RefreshCw size={13} />
               </button>
@@ -173,12 +174,12 @@ export function JinglePanel({ s }: { s: Story }) {
           </div>
           <span className="l">{t('Player')}</span>
           <div className="v">
-            {chans.length > 0 ? <Pick value={channel} label={chans.find((c) => c.value === channel)?.label ?? channelName(channel)} title={t('Player')} options={chans} disabled={!write} onPick={(v) => set({ channel: v })} /> : <span className="nr-dd empty">—</span>}
-            {k === 'VIDEO' && <Snd on={audio} disabled={!write} onChange={(v) => set({ audio: v })} />}
+            {chans.length > 0 ? <Pick value={channel} label={chans.find((c) => c.value === channel)?.label ?? channelName(channel)} title={t('Player')} options={chans} disabled={!media} onPick={(v) => set({ channel: v })} /> : <span className="nr-dd empty">—</span>}
+            {k === 'VIDEO' && <Snd on={audio} disabled={!media} onChange={(v) => set({ audio: v })} />}
           </div>
           <span className="l">{t('End')}</span>
           <div className="v">
-            <Ends value={end} disabled={!write} onChange={(v) => set({ end: v })} />
+            <Ends value={end} disabled={!media} onChange={(v) => set({ end: v })} />
           </div>
         </div>
       </div>

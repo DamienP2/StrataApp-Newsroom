@@ -3,7 +3,7 @@
 //! créé pour une émission en reprend tout.
 //!
 //! - `GET /api/shows` : toutes, par horaire ;
-//! - `POST /api/shows`, `PUT /api/shows/{id}`, `DELETE /api/shows/{id}` (droit `newsroom.manage`) ;
+//! - `POST /api/shows`, `PUT /api/shows/{id}`, `DELETE /api/shows/{id}` (droit `newsroom.shows`) ;
 //!   chaque changement est dit à tous (`{"t":"shows"}`).
 use axum::{
     extract::{Path, State},
@@ -242,7 +242,7 @@ async fn create(
     me: User,
     Json(mut x): Json<Show>,
 ) -> ApiResult<Json<Show>> {
-    need(&me, "newsroom.manage")?;
+    need(&me, "newsroom.shows")?;
     if s.shows.all().map_err(db)?.len() >= MAX {
         return Err((StatusCode::BAD_REQUEST, "too many shows".into()));
     }
@@ -260,7 +260,7 @@ async fn update(
     Path(id): Path<String>,
     Json(mut x): Json<Show>,
 ) -> ApiResult<Json<Show>> {
-    need(&me, "newsroom.manage")?;
+    need(&me, "newsroom.shows")?;
     if s.shows.get(&id).map_err(db)?.is_none() {
         return Err((StatusCode::NOT_FOUND, "no such show".into()));
     }
@@ -277,7 +277,7 @@ async fn remove(
     me: User,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    need(&me, "newsroom.manage")?;
+    need(&me, "newsroom.shows")?;
     s.shows.delete(&id).map_err(db)?;
     told(&s);
     Ok(StatusCode::NO_CONTENT)

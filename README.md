@@ -9,6 +9,41 @@ Un plugin derrière le Core (voir `docs/APPLIS.md` du Core).
 
 Développement : `STRATA_NEWSROOM_DEV=1 cargo run` puis `cd web && npm run dev`.
 
+## Droits
+
+Ils sont déclarés dans `strata-app.toml` et donnés par groupe dans le Core ; un administrateur a
+tout. Le serveur vérifie chaque geste (`src/rights.rs`), la page cache ou grise ce qui manque.
+
+| Droit | Gestes |
+|---|---|
+| `newsroom.access` | ouvrir Newsroom, lire les conducteurs, le planning, les dépêches, l'annuaire |
+| `newsroom.write` | titre, type, personnes, durée et état d'un sujet, ses textes |
+| `newsroom.media` | mettre, changer et retirer vidéos, habillages, sons et directs ; réserver chez LiveCut |
+| `newsroom.validate` | passer un sujet à « validé » |
+| `newsroom.call` | inviter (avec `newsroom.write`), renvoyer et révoquer une invitation Call |
+| `newsroom.rundown` | ajouter, copier et déplacer des sujets, pauses, séquences et médias ; préparation |
+| `newsroom.rundown.delete` | retirer un sujet, remettre un sujet retiré |
+| `newsroom.rundown.setup` | nom, jour, horaires, présentateurs, émission et régie du conducteur |
+| `newsroom.send` | envoyer en régie, renvoyer, retirer de la régie |
+| `newsroom.manage` | créer un conducteur ou un modèle, dupliquer |
+| `newsroom.manage.delete` | supprimer un conducteur ou un modèle |
+| `newsroom.shows` | créer, modifier et supprimer les émissions |
+| `newsroom.air` | commencer, avancer et finir l'antenne |
+| `newsroom.prompter` | piloter le prompteur |
+| `newsroom.plan` | modifier le planning |
+| `newsroom.people` | ajouter et modifier l'annuaire |
+| `newsroom.people.delete` | supprimer de l'annuaire |
+
+- Un changement qui touche plusieurs choses demande le droit de chacune ; une valeur renvoyée
+  telle quelle ne demande rien. Un envoi de plusieurs changements passe en entier ou pas du tout.
+- Une émission qui a des rédacteurs en chef : eux seuls (et les administrateurs) valident ses
+  sujets, avec ou sans le droit de valider.
+- Un élément se déplace dans son sujet, et le titre d'un média se change, avec `newsroom.media` ou
+  `newsroom.write` ; une pause ou une séquence se renomme et se règle avec `newsroom.rundown` ou
+  `newsroom.write`.
+- Un sujet retiré revient tel quel avec `newsroom.rundown.delete` seul ; changé au passage, il
+  demande aussi le droit de ce qui a changé.
+
 ## Conducteurs
 
 L'arrivée est une grille : une ligne par émission (puis « Sans émission »), une colonne par jour
@@ -60,9 +95,9 @@ retirés.
 
 ## Antenne et prompteur
 
-- « Antenne » (droit « Piloter l'antenne et le prompteur ») : le sujet en cours, son temps restant,
+- « Antenne » (droit « Piloter l'antenne ») : le sujet en cours, son temps restant,
   le suivant ; la fin et l'écart suivent l'heure du serveur. Tout le monde le voit en direct.
-- Prompteur (rail de gauche) : défilement (Espace, flèches pour la vitesse, Page suivante /
+- Prompteur (rail de gauche ; droit « Piloter le prompteur ») : défilement (Espace, flèches pour la vitesse, Page suivante /
   précédente), miroir. « Écran » ouvre l'écran du plateau (`/?screen=1&rd=<conducteur>`), qui
   suit le pilote depuis n'importe quel poste ; double-clic pour le plein écran.
 
@@ -71,7 +106,7 @@ retirés.
 - Planning (rail de gauche) : vue Jour, les sujets en quatre colonnes (idées, affecté, en
   tournage, prêt) ; vue Semaine, un jour par colonne. On glisse une carte pour changer son étape ou
   son jour ; clic droit pour modifier, ajouter au conducteur ouvert (la carte garde le lien et
-  l'ouvre ensuite) ou supprimer. Droit « Gérer le planning ».
+  l'ouvre ensuite) ou supprimer. Droit « Modifier le planning ».
   `GET /api/plans?day=` ou `?from=&to=` (31 jours au plus), `POST/PUT/DELETE /api/plans`.
 - Dépêches : les flux RSS ou Atom réglés dans le Core (Newsroom › Dépêches), relus chaque minute
   et gardés sept jours ; FLASH, URGENT et ALERTE repérés au titre. Recherche, filtre par source,
@@ -89,7 +124,8 @@ retirés.
   création d'un conducteur pour repartir du modèle (horaires et nom repris).
 - Annuaire (rail de gauche) : présentateurs, journalistes, invités, technique, avec leur fonction.
   Les présentateurs sont proposés dans les sujets, « Nom — Fonction » dans les titres des synthés.
-  Droit « Gérer l'annuaire ». `GET /api/people`, `POST/PUT/DELETE /api/people`.
+  Droits « Ajouter et modifier l'annuaire » et « Supprimer de
+  l'annuaire ». `GET /api/people`, `POST/PUT/DELETE /api/people`.
 
 ## Préparation, colonnes, historique
 
@@ -111,7 +147,7 @@ retirés.
 - Retour arrière ou Suppr retire ce qui est choisi, avec la même confirmation que le menu
   (Entrée, Échap) : une ligne du conducteur ou de la préparation (sujet, pause, séquence, média),
   ou un morceau du sujet (un clic hors de ses champs le choisit : vidéo, son, Graphics, direct,
-  texte). Rien dans un champ ni sans le droit d'écrire ; ensuite le suivant (sinon le précédent)
+  texte). Rien dans un champ ni sans le droit de le retirer ; ensuite le suivant (sinon le précédent)
   est choisi. Annuler le remet.
 - Colonnes au choix (bouton en tête du tableau) : page, éléments (icônes, pâles si à fournir),
   type, présentateur, affecté, prévu, lecture, clips, réel, cumul, heure, heure à tenir.

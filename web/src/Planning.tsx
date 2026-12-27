@@ -258,7 +258,8 @@ export function Planning({ toRundown }: { toRundown: () => void }) {
     const r = await send([{ op: 'addStory', after: stories.at(-1)?.id ?? null, slug: p.slug.toUpperCase(), kind: useLive.getState().settings.kinds[0] ?? '', text: p.notes }]);
     const id = r?.created[0];
     if (!id) return;
-    await save(p.id, { story: id, rundown: rd.id, rundownName: rd.name });
+    // La carte garde le lien, si l'on peut modifier le planning.
+    if (edit) await save(p.id, { story: id, rundown: rd.id, rundownName: rd.name });
     toRundown();
     select(id);
   };

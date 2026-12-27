@@ -159,7 +159,7 @@ async fn reserve(
     Path(id): Path<String>,
     Json(b): Json<Reserve>,
 ) -> ApiResult<Json<Value>> {
-    need(&me, "newsroom.write")?;
+    need(&me, "newsroom.media")?;
     let slug: String = b.slug.trim().chars().take(120).collect();
     if slug.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "a title is needed".into()));
@@ -305,19 +305,11 @@ async fn me(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> Json<Val
         .await
         .ok()
         .flatten();
-    let rights: Vec<&str> = [
-        "newsroom.write",
-        "newsroom.rundown",
-        "newsroom.validate",
-        "newsroom.manage",
-        "newsroom.air",
-        "newsroom.plan",
-        "newsroom.people",
-        crate::call::RIGHT,
-    ]
-    .into_iter()
-    .filter(|r| me.can(r))
-    .collect();
+    // L'accès va de soi : la page est ouverte.
+    let rights: Vec<&str> = crate::rights::RIGHTS
+        .into_iter()
+        .filter(|r| *r != "newsroom.access" && me.can(r))
+        .collect();
     Json(json!({
         "user": me,
         "can": rights,
@@ -396,7 +388,7 @@ async fn remove(
     me: User,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    need(&me, "newsroom.manage")?;
+    need(&me, "newsroom.manage.delete")?;
     s.hub.delete(&me, &id)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -519,8 +511,8 @@ mod tests {
     #[tokio::test]
     async fn rundown_flow() {
         let app = app();
-        let all =
-            "newsroom.access,newsroom.write,newsroom.rundown,newsroom.validate,newsroom.manage";
+        let all = crate::rights::RIGHTS.join(",");
+        let all = all.as_str();
         // Sans en-têtes du Core : refusé.
         let res = app
             .clone()
@@ -619,11 +611,212 @@ mod tests {
         assert_eq!(c, 204);
     }
 
+    /// Chaque droit ouvre son geste, et lui seul.
+    #[tokio::test]
+    async fn each_right_opens_its_own_routes() {
+        let app = app();
+        let all = crate::rights::RIGHTS.join(",");
+        let but = |r: &str| {
+            crate::rights::RIGHTS
+                .into_iter()
+                .filter(|x| *x != r)
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let new = json!({ "name": "JT", "day": "2026-12-05", "start": 100, "end": 200 });
+        let (_, r) = call(&app, "POST", "/api/rundowns", &all, Some(new.clone())).await;
+        let id = r["id"].as_str().unwrap().to_string();
+        let ops = format!("/api/rundowns/{id}/ops");
+        let (_, out) = call(
+            &app,
+            "POST",
+            &ops,
+            &all,
+            Some(json!({ "ops": [{ "op": "addStory", "slug": "UN" }] })),
+        )
+        .await;
+        let s = out["created"][0].as_str().unwrap().to_string();
+        let one = |v: Value| Some(json!({ "ops": [v] }));
+        let patch = |f: Value| one(json!({ "op": "patchStory", "id": s, "fields": f }));
+        let (_, h) = call(
+            &app,
+            "POST",
+            "/api/people",
+            &all,
+            Some(json!({ "name": "Ada" })),
+        )
+        .await;
+        let person = format!("/api/people/{}", h["id"].as_str().unwrap());
+        let (_, e) = call(
+            &app,
+            "POST",
+            "/api/shows",
+            &all,
+            Some(json!({ "name": "JT" })),
+        )
+        .await;
+        let show = format!("/api/shows/{}", e["id"].as_str().unwrap());
+        let doc = format!("/api/rundowns/{id}");
+        let places = format!("/api/rundowns/{id}/places");
+        // Refusé sans le droit de ce geste, même avec tous les autres.
+        for (right, method, path, body) in [
+            ("newsroom.manage", "POST", "/api/rundowns", Some(new)),
+            ("newsroom.manage.delete", "DELETE", doc.as_str(), None),
+            (
+                "newsroom.shows",
+                "POST",
+                "/api/shows",
+                Some(json!({ "name": "X" })),
+            ),
+            ("newsroom.shows", "PUT", &show, Some(json!({ "name": "X" }))),
+            ("newsroom.shows", "DELETE", &show, None),
+            (
+                "newsroom.people",
+                "POST",
+                "/api/people",
+                Some(json!({ "name": "X" })),
+            ),
+            (
+                "newsroom.people",
+                "PUT",
+                &person,
+                Some(json!({ "name": "X" })),
+            ),
+            ("newsroom.people.delete", "DELETE", &person, None),
+            (
+                "newsroom.media",
+                "POST",
+                &places,
+                Some(json!({ "story": s, "connector": "livecut", "slug": "X" })),
+            ),
+            (
+                "newsroom.media",
+                "POST",
+                &ops,
+                one(json!({ "op": "addElement", "story": s, "kind": "VIDEO" })),
+            ),
+            (
+                "newsroom.write",
+                "POST",
+                &ops,
+                patch(json!({ "slug": "X" })),
+            ),
+            (
+                "newsroom.write",
+                "POST",
+                &ops,
+                one(json!({ "op": "addBlock", "story": s })),
+            ),
+            (
+                "newsroom.validate",
+                "POST",
+                &ops,
+                patch(json!({ "status": "ok" })),
+            ),
+            (
+                "newsroom.rundown",
+                "POST",
+                &ops,
+                one(json!({ "op": "addStory" })),
+            ),
+            (
+                "newsroom.rundown",
+                "POST",
+                &ops,
+                one(json!({ "op": "moveStory", "id": s })),
+            ),
+            (
+                "newsroom.rundown",
+                "POST",
+                &ops,
+                patch(json!({ "prep": true })),
+            ),
+            (
+                "newsroom.rundown.delete",
+                "POST",
+                &ops,
+                one(json!({ "op": "deleteStory", "id": s })),
+            ),
+            (
+                "newsroom.rundown.setup",
+                "POST",
+                &ops,
+                one(json!({ "op": "patchRundown", "start": 5 })),
+            ),
+            (
+                "newsroom.send",
+                "POST",
+                &ops,
+                one(json!({ "op": "patchRundown", "mos": true })),
+            ),
+            (
+                "newsroom.send",
+                "POST",
+                &ops,
+                one(json!({ "op": "sendRoom" })),
+            ),
+            (
+                "newsroom.air",
+                "POST",
+                &ops,
+                one(json!({ "op": "airStart" })),
+            ),
+        ] {
+            let (c, _) = call(&app, method, path, &but(right), body).await;
+            assert_eq!(c, 403, "{method} {path} without {right}");
+        }
+        // Et ouvert avec lui seul.
+        for (right, body) in [
+            (
+                "newsroom.write",
+                patch(json!({ "slug": "DEUX", "status": "review" })),
+            ),
+            (
+                "newsroom.media",
+                one(json!({ "op": "addElement", "story": s, "kind": "VIDEO" })),
+            ),
+            (
+                "newsroom.validate",
+                patch(json!({ "slug": "DEUX", "status": "ok" })),
+            ),
+            (
+                "newsroom.rundown",
+                patch(json!({ "prep": true, "slug": "DEUX" })),
+            ),
+            (
+                "newsroom.rundown.setup",
+                one(json!({ "op": "patchRundown", "start": 5, "room": "B" })),
+            ),
+            (
+                "newsroom.send",
+                one(json!({ "op": "patchRundown", "mos": true, "start": 5 })),
+            ),
+            (
+                "newsroom.rundown.delete",
+                one(json!({ "op": "deleteStory", "id": s })),
+            ),
+        ] {
+            let (c, _) = call(
+                &app,
+                "POST",
+                &ops,
+                &format!("newsroom.access,{right}"),
+                body,
+            )
+            .await;
+            assert_eq!(c, 200, "{right}");
+        }
+        let (c, _) = call(&app, "DELETE", &person, "newsroom.people.delete", None).await;
+        assert_eq!(c, 204);
+        let (c, _) = call(&app, "DELETE", &doc, "newsroom.manage.delete", None).await;
+        assert_eq!(c, 204);
+    }
+
     #[tokio::test]
     async fn the_send_preview_and_the_show_graphics_playlists() {
         let app = app();
-        let all =
-            "newsroom.access,newsroom.write,newsroom.rundown,newsroom.validate,newsroom.manage";
+        let all = crate::rights::RIGHTS.join(",");
+        let all = all.as_str();
         let (_, r) = call(
             &app,
             "POST",

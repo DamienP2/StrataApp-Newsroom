@@ -280,7 +280,7 @@ function ShowForm({ show, write }: { show: Show; write: boolean }) {
 export function ShowsView() {
   const list = useShows((s) => s.list);
   const [sel, setSel] = useState<string | null>(null);
-  const write = can('newsroom.manage');
+  const write = can('newsroom.shows');
   useEffect(watchShows, []);
   useEffect(watchDirectory, []);
   useEffect(() => void loadMos(), []);

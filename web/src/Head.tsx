@@ -308,6 +308,7 @@ function Fiche({ anchor, onClose }: { anchor: HTMLElement | null; onClose: () =>
   const presRef = useRef<HTMLButtonElement>(null);
   useEffect(watchDirectory, []);
   const build = can('newsroom.rundown');
+  const setup = can('newsroom.rundown.setup');
   const manage = can('newsroom.manage');
   const sent = !!(rd.mos && rd.sentAt);
   const presenters = rd.presenters ?? [];
@@ -350,14 +351,14 @@ function Fiche({ anchor, onClose }: { anchor: HTMLElement | null; onClose: () =>
         <Pop anchor={anchor} width={400} gap={16} className="fiche" onClose={onClose}>
           <div className="f-h">
             <Logo show={show} />
-            <FicheName key={rd.id} rd={rd} write={build} />
+            <FicheName key={rd.id} rd={rd} write={setup} />
           </div>
           <div className="f-g">
             {!rd.template && (
               <>
                 <span className="l">{t('Date')}</span>
                 <div className="v">
-                  <button ref={calRef} type="button" className={`nr-chip2${cal ? ' open' : ''}`} title={t('Day')} disabled={!build} onClick={() => setCal(!cal)}>
+                  <button ref={calRef} type="button" className={`nr-chip2${cal ? ' open' : ''}`} title={t('Day')} disabled={!setup} onClick={() => setCal(!cal)}>
                     <Calendar size={14} />
                     {day}
                   </button>
@@ -371,12 +372,12 @@ function Fiche({ anchor, onClose }: { anchor: HTMLElement | null; onClose: () =>
               </>
             )}
             <span className="l">{t('Schedule')}</span>
-            <FicheHours key={rd.id} rd={rd} write={build} />
+            <FicheHours key={rd.id} rd={rd} write={setup} />
             <span className="l">{t('Control room')}</span>
             <div className="v">
-              <button type="button" className="nr-chip2" title={t('Control room')} disabled={!build || sent} onClick={roomMenu}>
+              <button type="button" className="nr-chip2" title={t('Control room')} disabled={!setup || sent} onClick={roomMenu}>
                 <SlidersHorizontal size={13} /> {rd.room || '—'}
-                {build && !sent && <ChevronDown size={13} className="cv" />}
+                {setup && !sent && <ChevronDown size={13} className="cv" />}
               </button>
             </div>
             <span className="l">{t('Presentation')}</span>
@@ -385,14 +386,14 @@ function Fiche({ anchor, onClose }: { anchor: HTMLElement | null; onClose: () =>
                 <span key={n} className="nr-pp" title={n}>
                   <Avatar id={n} name={n} size={20} />
                   <span className="nm">{abbr(n)}</span>
-                  {build && (
+                  {setup && (
                     <button type="button" className="x" title={t('Remove')} onClick={() => setPresenters(presenters.filter((x) => x !== n))}>
                       <X size={12} />
                     </button>
                   )}
                 </span>
               ))}
-              {build && (
+              {setup && (
                 <button ref={presRef} type="button" className={`add${pres ? ' on' : ''}`} title={t('Add')} onClick={() => setPres(!pres)}>
                   <Plus size={13} />
                 </button>
@@ -404,7 +405,7 @@ function Fiche({ anchor, onClose }: { anchor: HTMLElement | null; onClose: () =>
             {manage && act(Copy, t('Duplicate'), () => setDialog('dup'))}
             {build && act(CopyPlus, t('Copy the stories to…'), () => setDialog('copy'), { off: !storyIds.length })}
             {manage && !rd.template && act(LayoutTemplate, t('Save as a template'), () => setDialog('template'))}
-            {manage && (
+            {can('newsroom.manage.delete') && (
               <>
                 <span className="sp" />
                 {act(Trash2, t('Delete'), () => void remove(), { cls: 'dg' })}
@@ -462,7 +463,7 @@ export function RundownHead() {
   const show = useShow();
   const [fiche, setFiche] = useState(false);
   const logoRef = useRef<HTMLButtonElement>(null);
-  const build = can('newsroom.rundown');
+  const setup = can('newsroom.rundown.setup');
   const counted = stories.filter((x) => !x.prep).filter(timed);
   const planned = counted.reduce((n, s) => n + s.plan, 0);
   const total = counted.reduce((n, s) => n + est(s, rate), 0);
@@ -481,7 +482,7 @@ export function RundownHead() {
         </button>
         <div className="idt">
           <div className="l1">
-            <NameEdit rd={rd} write={build} />
+            <NameEdit rd={rd} write={setup} />
             {rd.template && <Badge>{t('TEMPLATE')}</Badge>}
           </div>
           <span className="sub">{sub}</span>

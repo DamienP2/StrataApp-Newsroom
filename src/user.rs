@@ -74,7 +74,13 @@ impl User {
     pub fn can(&self, right: &str) -> bool {
         match &self.rights {
             Some(r) => self.admin || r.iter().any(|x| x == right),
-            None => self.admin || matches!(right, "newsroom.access" | "newsroom.write"),
+            None => {
+                self.admin
+                    || matches!(
+                        right,
+                        "newsroom.access" | "newsroom.write" | "newsroom.media"
+                    )
+            }
         }
     }
 

@@ -2037,11 +2037,7 @@ mod tests {
         let me = User {
             id: "u1".into(),
             name: "ann".into(),
-            rights: Some(
-                ["newsroom.access", "newsroom.write", "newsroom.rundown"]
-                    .map(String::from)
-                    .to_vec(),
-            ),
+            rights: Some(crate::rights::RIGHTS.map(String::from).to_vec()),
             ..User::default()
         };
         // Les objets de l'appareil.
@@ -2272,11 +2268,7 @@ mod tests {
         let me = User {
             id: "u1".into(),
             name: "ann".into(),
-            rights: Some(
-                ["newsroom.access", "newsroom.write", "newsroom.rundown"]
-                    .map(String::from)
-                    .to_vec(),
-            ),
+            rights: Some(crate::rights::RIGHTS.map(String::from).to_vec()),
             ..User::default()
         };
         let rd = app
@@ -3257,16 +3249,7 @@ mod tests {
         let me = User {
             id: "u1".into(),
             name: "ann".into(),
-            rights: Some(
-                [
-                    "newsroom.access",
-                    "newsroom.write",
-                    "newsroom.rundown",
-                    "newsroom.validate",
-                ]
-                .map(String::from)
-                .to_vec(),
-            ),
+            rights: Some(crate::rights::RIGHTS.map(String::from).to_vec()),
             ..User::default()
         };
         let rd = app

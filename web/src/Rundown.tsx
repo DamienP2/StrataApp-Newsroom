@@ -584,7 +584,9 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
     if (follow && airStory) document.querySelector('.nr-row.air')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [follow, airStory]);
   const write = can('newsroom.write');
+  const media = can('newsroom.media');
   const build = can('newsroom.rundown');
+  const mayDelete = can('newsroom.rundown.delete');
   // Flèches haut / bas : sujet précédent / suivant (hors champs de texte).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -706,7 +708,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
         icon: s.float ? <Eye size={14} /> : <EyeOff size={14} />,
         onClick: () => void send([{ op: 'patchStory', id: s.id, fields: { float: !s.float } }]),
       });
-    if (build) {
+    if (mayDelete) {
       items.push('sep');
       items.push({
         label: t('Delete'),
@@ -734,7 +736,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
   const prepShown = prepList.filter(keep);
   delRow.current = async () => {
     const s = stories.find((x) => x.id === useLive.getState().sel);
-    if (!build || !s) return;
+    if (!mayDelete || !s) return;
     const list = s.prep && !bare(s) ? prepShown : readyShown;
     const i = list.findIndex((x) => x.id === s.id);
     const next = i < 0 ? undefined : (list[i + 1] ?? list[i - 1]);
@@ -756,10 +758,11 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
   };
   // Un élément MOS (appareil, plugin) glissé sur une ligne va dans ce sujet ; en fin de liste, il
   // devient un nouveau sujet.
-  const mayDrop = (e: React.DragEvent) => !drag && write && e.dataTransfer.types.includes('text/plain');
+  const takesItem = (id: string | null) => media && (id !== null || build);
+  const mayDrop = (e: React.DragEvent, id: string | null) => !drag && takesItem(id) && e.dataTransfer.types.includes('text/plain');
   const itemDnd = (id: string | null) => ({
     onDragOver: (e: React.DragEvent) => {
-      if (!mayDrop(e)) return;
+      if (!mayDrop(e, id)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
       setInto(id ?? '__end');
@@ -771,7 +774,7 @@ export function RundownView({ width: fixed, view }: { width?: number; view: Desk
       setInto(null);
       if (drag) return;
       const data = e.dataTransfer.getData('text/plain');
-      if (!write || !isItem(data)) return;
+      if (!takesItem(id) || !isItem(data)) return;
       e.preventDefault();
       e.stopPropagation();
       void dropItem(data, id);

@@ -2,8 +2,9 @@
 //! fonction (celle des synthés) ; repris dans les sujets, le planning et les éléments.
 //!
 //! - `GET /api/people` : tous, par nom ;
-//! - `POST /api/people`, `PUT /api/people/{id}`, `DELETE /api/people/{id}` (droit
-//!   `newsroom.people`) ; chaque changement est dit à tous (`{"t":"directory"}`).
+//! - `POST /api/people`, `PUT /api/people/{id}` (droit `newsroom.people`), `DELETE
+//!   /api/people/{id}` (droit `newsroom.people.delete`) ; chaque changement est dit à tous
+//!   (`{"t":"directory"}`).
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -203,7 +204,7 @@ async fn remove(
     me: User,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    need(&me, "newsroom.people")?;
+    need(&me, "newsroom.people.delete")?;
     s.people.delete(&id).map_err(db)?;
     told(&s);
     Ok(StatusCode::NO_CONTENT)

@@ -7,7 +7,7 @@ access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.98, <1"
+core = ">=0.5.222, <1"
 
 [run]
 command = "bin/strata-newsroom"
@@ -71,50 +71,99 @@ params = [{ id = "rundown", name = "Conducteur", description = "id du conducteur
 
 [[rights]]
 id = "newsroom.access"
-group = "Rédaction"
 name = "Accès"
 default = true
 
 [[rights]]
 id = "newsroom.write"
-group = "Rédaction"
-name = "Écrire les sujets"
+group = "Sujets"
+name = "Écrire et modifier les sujets"
+default = true
+
+[[rights]]
+id = "newsroom.media"
+group = "Sujets"
+name = "Ajouter vidéos et habillages"
+default = true
+was = ["newsroom.write"]
+
+[[rights]]
+id = "newsroom.validate"
+group = "Sujets"
+name = "Valider les sujets"
+
+[[rights]]
+id = "newsroom.call"
+group = "Sujets"
+name = "Inviter des invités Call"
 default = true
 
 [[rights]]
 id = "newsroom.rundown"
-group = "Rédaction"
-name = "Construire les conducteurs (sujets, ordre, pauses)"
+group = "Conducteurs"
+name = "Ajouter et déplacer des sujets"
 
 [[rights]]
-id = "newsroom.validate"
-group = "Rédaction"
-name = "Valider les sujets"
+id = "newsroom.rundown.delete"
+group = "Conducteurs"
+name = "Retirer et restaurer des sujets"
+was = ["newsroom.rundown"]
+
+[[rights]]
+id = "newsroom.rundown.setup"
+group = "Conducteurs"
+name = "Changer les horaires et les présentateurs"
+was = ["newsroom.rundown"]
+
+[[rights]]
+id = "newsroom.send"
+group = "Conducteurs"
+name = "Envoyer vers la régie"
+was = ["newsroom.rundown"]
 
 [[rights]]
 id = "newsroom.manage"
-group = "Rédaction"
-name = "Créer et supprimer les conducteurs"
+group = "Conducteurs"
+name = "Créer un conducteur"
+
+[[rights]]
+id = "newsroom.manage.delete"
+group = "Conducteurs"
+name = "Supprimer un conducteur"
+was = ["newsroom.manage"]
+
+[[rights]]
+id = "newsroom.shows"
+group = "Conducteurs"
+name = "Gérer les émissions"
+was = ["newsroom.manage"]
 
 [[rights]]
 id = "newsroom.air"
-group = "Rédaction"
-name = "Piloter l'antenne et le prompteur"
+group = "Antenne"
+name = "Piloter l'antenne"
+
+[[rights]]
+id = "newsroom.prompter"
+group = "Antenne"
+name = "Piloter le prompteur"
+was = ["newsroom.air"]
 
 [[rights]]
 id = "newsroom.plan"
-group = "Rédaction"
-name = "Gérer le planning"
+group = "Équipe"
+name = "Modifier le planning"
 default = true
 
 [[rights]]
 id = "newsroom.people"
-group = "Rédaction"
-name = "Gérer l'annuaire"
+group = "Équipe"
+name = "Ajouter et modifier l'annuaire"
 default = true
 
 [[rights]]
-id = "newsroom.call"
-group = "Rédaction"
-name = "Inviter des invités Call"
+id = "newsroom.people.delete"
+group = "Équipe"
+name = "Supprimer de l'annuaire"
 default = true
+was = ["newsroom.people"]

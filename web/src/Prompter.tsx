@@ -27,7 +27,7 @@ interface Pos {
 export function Prompter({ screen }: { screen?: boolean }) {
   const rd = useLive((s) => s.rd);
   const stories = useLive((s) => s.stories);
-  const pilot = !screen && can('newsroom.air');
+  const pilot = !screen && can('newsroom.prompter');
   const box = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const y = useRef(0);

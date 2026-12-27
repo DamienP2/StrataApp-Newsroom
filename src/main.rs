@@ -10,6 +10,7 @@ mod model;
 mod mos;
 mod people;
 mod plan;
+mod rights;
 mod shows;
 mod store;
 mod strata;

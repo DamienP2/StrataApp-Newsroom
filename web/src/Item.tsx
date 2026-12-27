@@ -9,7 +9,7 @@ import { openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { EL, GraphicTest, editElement, players, usePeaks } from './Elements';
 import { VideoEditor } from './Editor';
-import { pickBlock, send, useLive, type Block, type ElementKind, type MosItem, type Story } from './live';
+import { can, pickBlock, send, useLive, type Block, type ElementKind, type MosItem, type Story } from './live';
 import { loadSources, mediaUrl, SourceThumb, useSources } from './Media';
 import { AIR_ENDS, airAudio, airEnd, channelName, deviceName, editItem, editItemXml, elKind, extractUrl, gfxTiming, graphic, graphicPreview, itemXml, pluginFor, srcOf, SRC_LABEL, useMos, withField } from './mos';
 import { itemState } from './parts';
@@ -228,14 +228,14 @@ export function ItemBlock({ s, b, write }: { s: Story; b: Block; write: boolean 
   const reserve = (connector: string) =>
     void api('POST', `/api/rundowns/${s.rundown}/places`, { story: s.id, block: b.id, connector, slug: m.slug || s.slug || t(E?.label ?? 'Video'), secs }).catch((e: Error) => toast(e.message, 'error'));
   const menu = (e: React.MouseEvent) => {
-    if (!write) return;
+    const text = can('newsroom.write');
+    if (!write && !text) return;
     e.preventDefault();
-    const items: MenuEntry[] = [{ label: t('Edit'), icon: <Pencil size={14} />, disabled: !edit, onClick: () => edit?.() }];
-    if (todo && k === 'VIDEO') for (const p of places) items.push({ label: t('Reserve in {name}', { name: p.name }), icon: <Video size={14} />, onClick: () => reserve(p.id) });
-    items.push(
-      { label: t('Text after'), icon: <Plus size={14} />, onClick: () => void send([{ op: 'addBlock', story: s.id, after: b.id }]) },
-      { label: t('Remove'), icon: <Trash2 size={14} />, danger: true, disabled: !canDelete, onClick: remove },
-    );
+    const items: MenuEntry[] = [];
+    if (write) items.push({ label: t('Edit'), icon: <Pencil size={14} />, disabled: !edit, onClick: () => edit?.() });
+    if (write && todo && k === 'VIDEO') for (const p of places) items.push({ label: t('Reserve in {name}', { name: p.name }), icon: <Video size={14} />, onClick: () => reserve(p.id) });
+    if (text) items.push({ label: t('Text after'), icon: <Plus size={14} />, onClick: () => void send([{ op: 'addBlock', story: s.id, after: b.id }]) });
+    if (write) items.push({ label: t('Remove'), icon: <Trash2 size={14} />, danger: true, disabled: !canDelete, onClick: remove });
     openContextMenu(e, items);
   };
 

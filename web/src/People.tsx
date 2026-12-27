@@ -84,24 +84,25 @@ export function PeopleView() {
   const [role, setRole] = useState<'' | Role>('');
   const [dialog, setDialog] = useState<{ edit?: Contact } | null>(null);
   const edit = can('newsroom.people');
+  const mayDelete = can('newsroom.people.delete');
   useEffect(watchDirectory, []);
   const needle = q.trim().toLowerCase();
   const list = people.filter((p) => (!role || p.role === role) && (!needle || `${p.name} ${p.title}`.toLowerCase().includes(needle)));
   const menu = (e: React.MouseEvent, p: Contact) => {
-    if (!edit) return;
+    if (!edit && !mayDelete) return;
     e.preventDefault();
-    const items: MenuEntry[] = [
-      { label: t('Edit'), icon: <Pencil size={14} />, onClick: () => setDialog({ edit: p }) },
-      'sep',
-      {
+    const items: MenuEntry[] = [];
+    if (edit) items.push({ label: t('Edit'), icon: <Pencil size={14} />, onClick: () => setDialog({ edit: p }) });
+    if (edit && mayDelete) items.push('sep');
+    if (mayDelete)
+      items.push({
         label: t('Delete'),
         icon: <Trash2 size={14} />,
         danger: true,
         onClick: async () => {
           if (await confirmDialog({ title: t('Delete {name}?', { name: p.name }), confirm: t('Delete'), danger: true })) await api('DELETE', `/api/people/${p.id}`).catch(() => {});
         },
-      },
-    ];
+      });
     openContextMenu(e, items);
   };
   return (

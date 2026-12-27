@@ -200,13 +200,16 @@ export function StoryView() {
     );
   const s = story;
   const write = can('newsroom.write');
+  const media = can('newsroom.media');
+  /** Change ce morceau : un texte ou un invité Call, ou un élément. */
+  const mayEdit = (b?: Block) => (b?.mos && !isCall(b.mos) ? media : write);
   const rate = settings.readRate;
   const here = people.filter((p) => p.story === s.id && p.id !== me?.user.id);
   const eds = [...new Map(here.map((p) => [p.id, p.name])).entries()];
   const writerOf = (b: Block) => here.find((p) => p.block === b.id);
   delBlock.current = async () => {
     const b = s.blocks.find((x) => x.id === useLive.getState().pick);
-    if (!b || !write || s.blocks.length < 2) return;
+    if (!b || !mayEdit(b) || s.blocks.length < 2) return;
     // Un élément : sa fenêtre Retirer, qui passe ensuite au morceau voisin.
     if (b.mos) return void dispatchEvent(new CustomEvent(REMOVE, { detail: b.id }));
     if (writerOf(b)) return;
@@ -233,9 +236,10 @@ export function StoryView() {
     else void addPlace(s.id, k, after);
   };
   const first = s.blocks[0]?.id;
+  const places = media ? ADD : [];
   /** Le « + » au-dessus d'un morceau (sauf le premier). */
   const band = (id: string) => {
-    if (!write || id === first) return null;
+    if (!(write || media) || id === first) return null;
     const i = s.blocks.findIndex((b) => b.id === id);
     const after = s.blocks[i - 1]?.id;
     if (!after) return null;
@@ -255,7 +259,7 @@ export function StoryView() {
         className={`nr-script${drop ? ' drop' : ''}`}
         onDragEnd={() => setMoveAt(undefined)}
         onDragOver={(e) => {
-          if (write && e.dataTransfer.types.includes(BLK)) {
+          if ((write || media) && e.dataTransfer.types.includes(BLK)) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
             const el = (e.target as HTMLElement).closest('[data-ro]') as HTMLElement | null;
@@ -266,7 +270,7 @@ export function StoryView() {
             setMoveAt(e.clientY < r.top + r.height / 2 ? id : (s.blocks[i + 1]?.id ?? null));
             return;
           }
-          if (!write || !e.dataTransfer.types.includes('text/plain')) return;
+          if (!media || !e.dataTransfer.types.includes('text/plain')) return;
           e.preventDefault();
           setDrop(true);
           // Une place à fournir : elle sera remplie.
@@ -286,13 +290,13 @@ export function StoryView() {
             e.preventDefault();
             const before = moveAt ?? null;
             setMoveAt(undefined);
-            if (write && moved !== before) void send([{ op: 'moveBlock', story: s.id, block: moved, before }]);
+            if ((write || media) && moved !== before) void send([{ op: 'moveBlock', story: s.id, block: moved, before }]);
             return;
           }
           setDrop(false);
           document.querySelectorAll('.nr-mb.over').forEach((x) => x.classList.remove('over'));
           const data = e.dataTransfer.getData('text/plain');
-          if (!write || !isItem(data)) return;
+          if (!media || !isItem(data)) return;
           e.preventDefault();
           const target = (e.target as HTMLElement).closest('[data-blk]');
           const at = target?.getAttribute('data-blk');
@@ -305,9 +309,9 @@ export function StoryView() {
             <div key={g[0].id} className="nr-blk full">
               <div className="nr-items">
                 {g.map((b) => (
-                  <Reorder key={b.id} id={b.id} write={write} at={moveAt === b.id}>
+                  <Reorder key={b.id} id={b.id} write={write || mayEdit(b)} at={moveAt === b.id}>
                     {band(b.id)}
-                    {isCall(b.mos) ? <CallBlock s={s} b={b} write={write} /> : <ItemBlock s={s} b={b} write={write} />}
+                    {isCall(b.mos) ? <CallBlock s={s} b={b} write={write} /> : <ItemBlock s={s} b={b} write={media} />}
                   </Reorder>
                 ))}
               </div>
@@ -321,12 +325,14 @@ export function StoryView() {
         )}
         <div className={`nr-end${moveAt === null ? ' at' : ''}`} />
       </div>
-      {write && (
+      {(write || media) && (
         <div className="nr-addbar">
-          <button type="button" className="st-btn small ghost" onClick={() => void addText(s.id)}>
-            <Plus size={13} /> {t('Text')}
-          </button>
-          {ADD.map((k) => {
+          {write && (
+            <button type="button" className="st-btn small ghost" onClick={() => void addText(s.id)}>
+              <Plus size={13} /> {t('Text')}
+            </button>
+          )}
+          {places.map((k) => {
             const E = EL[k];
             return (
               <button key={k} type="button" className={`st-btn small ghost k-${k}`} onClick={() => void addPlace(s.id, k)}>
@@ -339,18 +345,22 @@ export function StoryView() {
               <Phone size={13} /> Call
             </button>
           )}
-          <button type="button" className="st-icon-btn ghost" title={t('Plugins')} disabled={!plugins.length} onClick={(e) => pluginMenu(e)}>
-            <Ellipsis size={15} />
-          </button>
+          {media && (
+            <button type="button" className="st-icon-btn ghost" title={t('Plugins')} disabled={!plugins.length} onClick={(e) => pluginMenu(e)}>
+              <Ellipsis size={15} />
+            </button>
+          )}
         </div>
       )}
       {ins && (
         <Pop anchor={ins.el} width={176} gap={4} className="insm" onClose={() => setIns(null)}>
-          <button type="button" className="it" onClick={(e) => insert(ins.after, 'TEXT', e.currentTarget)}>
-            <Plus size={14} />
-            <span className="nm">{t('Text')}</span>
-          </button>
-          {ADD.map((k) => {
+          {write && (
+            <button type="button" className="it" onClick={(e) => insert(ins.after, 'TEXT', e.currentTarget)}>
+              <Plus size={14} />
+              <span className="nm">{t('Text')}</span>
+            </button>
+          )}
+          {places.map((k) => {
             const E = EL[k];
             return (
               <button key={k} type="button" className={`it k-${k}`} onClick={(e) => insert(ins.after, k, e.currentTarget)}>
@@ -365,11 +375,15 @@ export function StoryView() {
               <span className="nm">Call</span>
             </button>
           )}
-          <div className="sp" />
-          <button type="button" className="it" disabled={!plugins.length} onClick={() => insert(ins.after, 'PLUGINS', ins.el)}>
-            <Ellipsis size={14} />
-            <span className="nm">{t('Plugins')}</span>
-          </button>
+          {media && (
+            <>
+              <div className="sp" />
+              <button type="button" className="it" disabled={!plugins.length} onClick={() => insert(ins.after, 'PLUGINS', ins.el)}>
+                <Ellipsis size={14} />
+                <span className="nm">{t('Plugins')}</span>
+              </button>
+            </>
+          )}
         </Pop>
       )}
       {hist && <HistoryDialog story={s.id} title={s.slug || t('Untitled')} onClose={() => setHist(false)} />}

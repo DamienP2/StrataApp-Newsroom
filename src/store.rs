@@ -140,7 +140,11 @@ impl Store {
                 Err(e) => tracing::warn!("story of {id} unreadable: {e}"),
             }
         }
-        Ok(Some(Doc { rundown, stories }))
+        Ok(Some(Doc {
+            rundown,
+            stories,
+            ..Doc::default()
+        }))
     }
 
     pub fn save_rundown(&self, r: &Rundown) -> Res<()> {
