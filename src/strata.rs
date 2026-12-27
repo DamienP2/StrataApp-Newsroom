@@ -101,16 +101,6 @@ fn weekday(day: &str) -> usize {
     ((h + 5) % 7) as usize
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn weekdays() {
-        assert_eq!(super::weekday("2026-12-28"), 0);
-        assert_eq!(super::weekday("2026-12-27"), 6);
-        assert_eq!(super::weekday("2028-02-29"), 1);
-    }
-}
-
 async fn changed() -> StatusCode {
     StatusCode::NO_CONTENT
 }
@@ -344,4 +334,14 @@ async fn put_settings(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     tracing::info!("settings changed by {} (in the Core)", me.name);
     Ok(Json(doc(&s, speaks_french(&me))))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn weekdays() {
+        assert_eq!(super::weekday("2026-12-28"), 0);
+        assert_eq!(super::weekday("2026-12-27"), 6);
+        assert_eq!(super::weekday("2028-02-29"), 1);
+    }
 }
